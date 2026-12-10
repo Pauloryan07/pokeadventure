@@ -44,20 +44,24 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
   const angleToPlayer = Math.atan2(dy, dx);
   enemy.facingAngle = angleToPlayer;
   enemy.flipX = dx < 0;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    enemy.facingDir = dx >= 0 ? 'right' : 'left';
+  } else {
+    enemy.facingDir = dy >= 0 ? 'down' : 'up';
+  }
 
   // Vetor desejado: aproxima se longe, orbita na média distância, recua um pouco se colado
   let moveX = 0;
   let moveY = 0;
-  const preferredDist = 230;
+  const preferredDist = 240;
 
-  if (dist > preferredDist + 45) {
+  if (dist > preferredDist + 50) {
     moveX = dx / dist;
     moveY = dy / dist;
   } else if (dist < 135) {
     moveX = -dx / dist;
     moveY = -dy / dist;
   } else {
-    // Strafe tático
     moveX = (-dy / dist) * state.enemyAi.strafeDir;
     moveY = (dx / dist) * state.enemyAi.strafeDir;
   }
@@ -67,7 +71,7 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
     const odx = enemy.x - obs.x;
     const ody = enemy.y - obs.y;
     const oDist = Math.hypot(odx, ody) || 1;
-    const avoidRange = obs.radius + enemy.radius + 48;
+    const avoidRange = obs.radius + enemy.radius + 46;
     if (oDist < avoidRange) {
       const weight = ((avoidRange - oDist) / avoidRange) * 2.1;
       moveX += (odx / oDist) * weight;
@@ -77,14 +81,17 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
 
   const mLen = Math.hypot(moveX, moveY) || 1;
   const slowFactor = enemy.slowTimer > 0 ? 0.55 : 1;
-  const aiSpeed = enemy.moveSpeed * 0.84 * slowFactor;
-  enemy.vx = (moveX / mLen) * aiSpeed;
-  enemy.vy = (moveY / mLen) * aiSpeed;
+  const aiSpeed = enemy.moveSpeed * 0.82 * slowFactor;
+  const targetVx = (moveX / mLen) * aiSpeed;
+  const targetVy = (moveY / mLen) * aiSpeed;
+  const smooth = 1 - Math.exp(-10 * dt);
+  enemy.vx += (targetVx - enemy.vx) * smooth;
+  enemy.vy += (targetVy - enemy.vy) * smooth;
 
   const canSeePlayer = hasLineOfSight(enemy.x, enemy.y, player.x, player.y, state.obstacles);
 
   // Ataque básico direcional quando há linha de visão
-  if (state.enemyAi.basicCd <= 0 && canSeePlayer && dist < 520) {
+  if (state.enemyAi.basicCd <= 0 && canSeePlayer && dist < 560) {
     const damage = computeActionDamage({ attacker: enemy, defender: player, power: 26 });
     cb.spawnProjectile({
       owner: 'OPPONENT',
@@ -92,22 +99,22 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
       y: enemy.y + Math.sin(angleToPlayer) * (enemy.radius + 8),
       angle: angleToPlayer,
       speed: 440,
-      radius: 10,
+      radius: 7,
       damage,
       color: '#fb7185',
-      glowColor: 'rgba(244, 63, 94, 0.55)',
+      glowColor: '#f43f5e',
       knockback: 140,
       life: 1.5,
     });
-    cb.announceMove('Disparo Selvagem');
+    cb.announceMove('DISPARO SELVAGEM');
     state.enemyAi.basicCd = 1.45 + Math.random() * 0.65;
   }
 
-  // Ataque forte com Telegraph (aviso visual no chão por 0.72s antes do impacto)
-  if (state.enemyAi.heavyCd <= 0 && dist < 430) {
+  // Ataque forte com Telegraph (aviso visual no chão antes do impacto)
+  if (state.enemyAi.heavyCd <= 0 && dist < 440) {
     const useCone = dist < 240;
     const damage = computeActionDamage({ attacker: enemy, defender: player, power: 44 });
-    const moveName = useCone ? 'Investida Brutal' : 'Impacto Sísmico';
+    const moveName = useCone ? 'INVESTIDA BRUTAL' : 'IMPACTO SISMICO';
 
     state.telegraphs.push({
       id: state.nextEntityId++,
@@ -116,7 +123,7 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
       x: useCone ? enemy.x : player.x,
       y: useCone ? enemy.y : player.y,
       angle: angleToPlayer,
-      radius: useCone ? 175 : 88,
+      radius: useCone ? 175 : 86,
       spread: Math.PI * 0.52,
       elapsed: 0,
       duration: 0.75,

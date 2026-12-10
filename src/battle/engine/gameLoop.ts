@@ -14,12 +14,9 @@ import {
 import { ArenaRenderer } from './renderer';
 import { ArenaHudSnapshot, ArenaState, Fighter, TeamSide } from './types';
 
-const WORLD_WIDTH = 1280;
-const WORLD_HEIGHT = 720;
-
 const DASH_COOLDOWN = 2.1;
 const DASH_DURATION = 0.2;
-const DASH_SPEED = 760;
+const DASH_SPEED = 780;
 const LMB_COOLDOWN = 0.42;
 const RMB_COOLDOWN = 1.85;
 const Q_COOLDOWN = 4.5;
@@ -43,7 +40,21 @@ const TYPE_COLORS: Record<string, string> = {
 };
 
 function getTypeColor(typeName: string): string {
-  return TYPE_COLORS[typeName.toLowerCase()] || '#38bdf8';
+  return TYPE_COLORS[typeName.toLowerCase()] || '#22c55e';
+}
+
+function computeArenaBounds(w: number, h: number) {
+  const sideMargin = Math.max(88, Math.round(w * 0.085));
+  const topMargin = Math.max(106, Math.round(h * 0.15));
+  const bottomMargin = Math.max(92, Math.round(h * 0.13));
+  return {
+    left: sideMargin,
+    right: w - sideMargin,
+    top: topMargin,
+    bottom: h - bottomMargin,
+    width: Math.max(320, w - sideMargin * 2),
+    height: Math.max(220, h - topMargin - bottomMargin),
+  };
 }
 
 function createFighter(side: TeamSide, pokemon: PlayerPokemon, x: number, y: number): Fighter {
@@ -55,11 +66,13 @@ function createFighter(side: TeamSide, pokemon: PlayerPokemon, x: number, y: num
     z: 0,
     vx: 0,
     vy: 0,
-    radius: 26,
+    radius: 17, // Hitbox compacta proporcional à altura visual (~40px)
     facingAngle: side === 'PLAYER' ? 0 : Math.PI,
+    facingDir: side === 'PLAYER' ? 'right' : 'left',
     flipX: side === 'OPPONENT',
     tilt: 0,
     bobPhase: 0,
+    animTime: 0,
     hp: Math.max(0, pokemon.current_hp),
     maxHp: Math.max(1, pokemon.max_hp),
     moveSpeed: computeMoveSpeed(pokemon.speed),
@@ -112,14 +125,9 @@ export class ArenaGameLoop {
     this.ctx = context;
     this.callbacks = callbacks;
 
-    const bounds = {
-      left: 120,
-      right: WORLD_WIDTH - 120,
-      top: 108,
-      bottom: WORLD_HEIGHT - 122,
-      width: WORLD_WIDTH - 240,
-      height: WORLD_HEIGHT - 230,
-    };
+    const worldWidth = Math.max(640, window.innerWidth);
+    const worldHeight = Math.max(420, window.innerHeight);
+    const bounds = computeArenaBounds(worldWidth, worldHeight);
 
     const theme = resolveArenaTheme(location);
     const obstacles = generateObstacles(theme, bounds);
@@ -137,14 +145,14 @@ export class ArenaGameLoop {
     const playerFighter = createFighter(
       'PLAYER',
       initialData.activePlayerPokemon,
-      bounds.left + 110,
+      bounds.left + 96,
       bounds.top + bounds.height * 0.52
     );
 
     const oppFighter = createFighter(
       'OPPONENT',
       initialData.activeOpponentPokemon,
-      bounds.right - 110,
+      bounds.right - 96,
       bounds.top + bounds.height * 0.48
     );
 
@@ -153,10 +161,11 @@ export class ArenaGameLoop {
       opponentType: initialData.battle.opponent_type,
       trainerName: trainerName || 'Treinador Rival',
       theme,
-      worldWidth: WORLD_WIDTH,
-      worldHeight: WORLD_HEIGHT,
+      worldWidth,
+      worldHeight,
       bounds,
       status: 'ONGOING',
+      countdownTimer: 3.0,
       elapsed: 0,
       screenShake: 0,
       player: playerFighter,
@@ -172,10 +181,10 @@ export class ArenaGameLoop {
       particles: [],
       floatingTexts: [],
       mouseWorld: { x: oppFighter.x, y: oppFighter.y },
-      mouseScreen: { x: 0, y: 0 },
+      mouseScreen: { x: oppFighter.x, y: oppFighter.y },
       cooldowns: { dash: 0, lmb: 0, rmb: 0, q: 0 },
       ultimateCharge: 25,
-      enemyAi: { basicCd: 1.2, heavyCd: 3.4, strafeDir: 1, strafeTimer: 1.5 },
+      enemyAi: { basicCd: 1.1, heavyCd: 3.2, strafeDir: 1, strafeTimer: 1.5 },
       opponentMoveBanner: null,
       opponentMoveBannerTimer: 0,
       nextEntityId: 1,
@@ -218,26 +227,25 @@ export class ArenaGameLoop {
 
     const savedHp = this.state.playerTeamHp.get(target.id) ?? target.current_hp;
     if (savedHp <= 0) {
-      this.callbacks.onNotice(`${target.nickname} está desmaiado!`);
+      this.callbacks.onNotice(`${target.nickname.toUpperCase()} ESTA DESMAIADO!`);
       return;
     }
 
-    // Salva HP do atual
     this.state.playerTeamHp.set(this.state.player.pokemon.id, Math.round(this.state.player.hp));
 
     const { x, y } = this.state.player;
     const nextFighter = createFighter('PLAYER', { ...target, current_hp: savedHp }, x, y);
     nextFighter.invulnTimer = 0.6;
     this.state.player = nextFighter;
-    this.spawnBurst(x, y, '#38bdf8', 18);
-    this.spawnText(x, y - 48, `Vai, ${target.nickname}!`, '#38bdf8', 1.1);
+    this.spawnBurst(x, y, '#38bdf8', 16);
+    this.spawnText(x, y - 34, `VAI ${target.nickname.toUpperCase()}!`, '#38bdf8', 1.0);
     this.emitHud();
   }
 
   public attemptFlee(): void {
     if (this.state.status !== 'ONGOING') return;
     if (this.state.opponentType === 'TRAINER') {
-      this.callbacks.onNotice('Não é possível fugir de uma batalha contra treinador!');
+      this.callbacks.onNotice('NAO E POSSIVEL FUGIR DE UM TREINADOR!');
       return;
     }
     this.finish('ESCAPED');
@@ -245,32 +253,31 @@ export class ArenaGameLoop {
 
   private handleResize = (): void => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = Math.max(640, window.innerWidth);
+    const h = Math.max(420, window.innerHeight);
+
     this.canvas.width = Math.floor(w * dpr);
     this.canvas.height = Math.floor(h * dpr);
     this.canvas.style.width = `${w}px`;
     this.canvas.style.height = `${h}px`;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.ctx.imageSmoothingEnabled = false;
+
+    this.state.worldWidth = w;
+    this.state.worldHeight = h;
+    this.state.bounds = computeArenaBounds(w, h);
+    this.state.obstacles = generateObstacles(this.state.theme, this.state.bounds);
+
+    resolveFighterCollisions(this.state.player, this.state.obstacles, this.state.bounds);
+    resolveFighterCollisions(this.state.opponent, this.state.obstacles, this.state.bounds);
   };
 
-  private screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
-    const rect = this.canvas.getBoundingClientRect();
-    const viewW = rect.width || window.innerWidth;
-    const viewH = rect.height || window.innerHeight;
-    const scale = Math.min(viewW / WORLD_WIDTH, viewH / WORLD_HEIGHT);
-    const offsetX = (viewW - WORLD_WIDTH * scale) * 0.5;
-    const offsetY = (viewH - WORLD_HEIGHT * scale) * 0.5;
-
-    return {
-      x: clamp((clientX - rect.left - offsetX) / scale, 0, WORLD_WIDTH),
-      y: clamp((clientY - rect.top - offsetY) / scale, 0, WORLD_HEIGHT),
-    };
-  }
-
   private handleMouseMove = (e: MouseEvent): void => {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = clamp(e.clientX - rect.left, 0, this.state.worldWidth);
+    const y = clamp(e.clientY - rect.top, 0, this.state.worldHeight);
     this.state.mouseScreen = { x: e.clientX, y: e.clientY };
-    this.state.mouseWorld = this.screenToWorld(e.clientX, e.clientY);
+    this.state.mouseWorld = { x, y };
   };
 
   private handleContextMenu = (e: MouseEvent): void => {
@@ -278,9 +285,13 @@ export class ArenaGameLoop {
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
-    if (this.state.status !== 'ONGOING') return;
+    if (this.state.status !== 'ONGOING' || this.state.countdownTimer > 0.6) return;
     e.preventDefault();
-    this.state.mouseWorld = this.screenToWorld(e.clientX, e.clientY);
+    const rect = this.canvas.getBoundingClientRect();
+    this.state.mouseWorld = {
+      x: clamp(e.clientX - rect.left, 0, this.state.worldWidth),
+      y: clamp(e.clientY - rect.top, 0, this.state.worldHeight),
+    };
 
     if (e.button === 0) {
       this.castLmb();
@@ -292,7 +303,6 @@ export class ArenaGameLoop {
   private handleKeyDown = (e: KeyboardEvent): void => {
     const key = e.key.toLowerCase();
 
-    // Impede vazamento de controles para o Phaser atrás do overlay
     if (
       ['w', 'a', 's', 'd', 'q', 'e', ' ', 'escape', 'shift', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', '1', '2', '3', '4', '5', '6'].includes(key)
     ) {
@@ -306,14 +316,19 @@ export class ArenaGameLoop {
 
     if (e.repeat) return;
 
+    if (key === 'escape') {
+      this.attemptFlee();
+      return;
+    }
+
+    if (this.state.countdownTimer > 0.6) return;
+
     if (key === ' ') {
       this.castDash();
     } else if (key === 'q') {
       this.castQ();
     } else if (key === 'e') {
       this.castUltimate();
-    } else if (key === 'escape') {
-      this.attemptFlee();
     } else if (key >= '1' && key <= '6') {
       const idx = Number(key) - 1;
       const member = this.state.playerTeam[idx];
@@ -372,17 +387,17 @@ export class ArenaGameLoop {
       owner: 'PLAYER',
       x: p.x + Math.cos(angle) * (p.radius + 8),
       y: p.y + Math.sin(angle) * (p.radius + 8),
-      z: 18,
-      vx: Math.cos(angle) * 620,
-      vy: Math.sin(angle) * 620,
-      radius: 9,
+      z: 16,
+      vx: Math.cos(angle) * 640,
+      vy: Math.sin(angle) * 640,
+      radius: 7,
       damage,
       color,
       glowColor: color,
-      knockback: 110,
+      knockback: 115,
       slowDuration: 0,
-      life: 1.15,
-      maxLife: 1.15,
+      life: 1.2,
+      maxLife: 1.2,
       ultGain: 10,
     });
 
@@ -398,15 +413,15 @@ export class ArenaGameLoop {
     this.state.projectiles.push({
       id: this.state.nextEntityId++,
       owner: 'PLAYER',
-      x: p.x + Math.cos(angle) * (p.radius + 12),
-      y: p.y + Math.sin(angle) * (p.radius + 12),
-      z: 20,
-      vx: Math.cos(angle) * 470,
-      vy: Math.sin(angle) * 470,
-      radius: 16,
+      x: p.x + Math.cos(angle) * (p.radius + 10),
+      y: p.y + Math.sin(angle) * (p.radius + 10),
+      z: 18,
+      vx: Math.cos(angle) * 480,
+      vy: Math.sin(angle) * 480,
+      radius: 12,
       damage,
-      color: '#f59e0b',
-      glowColor: 'rgba(245, 158, 11, 0.85)',
+      color: '#a855f7',
+      glowColor: '#a855f7',
       knockback: 260,
       slowDuration: 0,
       life: 1.45,
@@ -434,20 +449,20 @@ export class ArenaGameLoop {
       angle,
       radius,
       spread,
-      color: 'rgba(56, 189, 248, 0.85)',
+      color: 'rgba(56, 189, 248, 0.65)',
       life: 0.34,
       maxLife: 0.34,
     });
 
     if (isTargetInCone({ originX: p.x, originY: p.y, angle, radius, spread, target: this.state.opponent })) {
       const damage = computeActionDamage({ attacker: p, defender: this.state.opponent, power: 36 });
-      this.applyDamage(this.state.opponent, damage, angle, 320, 2.2);
+      this.applyDamage(this.state.opponent, damage, angle, 310, 2.2);
       this.state.ultimateCharge = Math.min(100, this.state.ultimateCharge + 18);
-      this.spawnText(this.state.opponent.x, this.state.opponent.y - 54, 'LENTO!', '#38bdf8', 0.95);
+      this.spawnText(this.state.opponent.x, this.state.opponent.y - 46, 'SLOW!', '#38bdf8', 0.95);
     }
 
-    this.spawnBurst(p.x + Math.cos(angle) * 70, p.y + Math.sin(angle) * 70, '#38bdf8', 16);
-    this.state.screenShake = Math.max(this.state.screenShake, 0.35);
+    this.spawnBurst(p.x + Math.cos(angle) * 70, p.y + Math.sin(angle) * 70, '#38bdf8', 14);
+    this.state.screenShake = Math.max(this.state.screenShake, 0.32);
     this.state.cooldowns.q = Q_COOLDOWN;
   }
 
@@ -460,7 +475,6 @@ export class ArenaGameLoop {
     this.state.ultimateCharge = 0;
     this.state.screenShake = 0.85;
 
-    // Anel explosivo ao redor + projétil massivo ultimate
     this.state.areaEffects.push({
       id: this.state.nextEntityId++,
       owner: 'PLAYER',
@@ -468,7 +482,7 @@ export class ArenaGameLoop {
       x: p.x,
       y: p.y,
       angle: 0,
-      radius: 135,
+      radius: 130,
       spread: Math.PI * 2,
       color: '#facc15',
       life: 0.45,
@@ -480,13 +494,13 @@ export class ArenaGameLoop {
       owner: 'PLAYER',
       x: p.x + Math.cos(angle) * (p.radius + 14),
       y: p.y + Math.sin(angle) * (p.radius + 14),
-      z: 22,
+      z: 20,
       vx: Math.cos(angle) * 720,
       vy: Math.sin(angle) * 720,
-      radius: 26,
+      radius: 20,
       damage,
       color: '#facc15',
-      glowColor: 'rgba(250, 204, 21, 0.95)',
+      glowColor: '#facc15',
       knockback: 420,
       slowDuration: 1.5,
       life: 1.6,
@@ -495,7 +509,7 @@ export class ArenaGameLoop {
       isUltimate: true,
     });
 
-    this.spawnText(p.x, p.y - 68, 'SUPER IMPACTO!', '#facc15', 1.2);
+    this.spawnText(p.x, p.y - 52, 'ULTIMATE!', '#facc15', 1.15);
     this.spawnBurst(p.x, p.y, '#facc15', 24);
   }
 
@@ -524,11 +538,11 @@ export class ArenaGameLoop {
 
     this.spawnBurst(target.x, target.y, target.side === 'PLAYER' ? '#ef4444' : '#facc15', 12);
     this.spawnText(
-      target.x + (Math.random() - 0.5) * 20,
-      target.y - 44,
+      target.x + (Math.random() - 0.5) * 18,
+      target.y - 36,
       `-${damage}`,
       target.side === 'PLAYER' ? '#fb7185' : '#fef08a',
-      damage >= 18 ? 1.25 : 1.0
+      damage >= 18 ? 1.2 : 1.0
     );
 
     if (target.hp <= 0) {
@@ -538,8 +552,8 @@ export class ArenaGameLoop {
 
   private handleKnockout(side: TeamSide): void {
     const knocked = side === 'PLAYER' ? this.state.player : this.state.opponent;
-    this.spawnBurst(knocked.x, knocked.y, '#ffffff', 28);
-    this.state.screenShake = 0.7;
+    this.spawnBurst(knocked.x, knocked.y, '#ffffff', 24);
+    this.state.screenShake = 0.65;
 
     if (side === 'OPPONENT') {
       const nextOpp = this.state.opponentTeam.find(
@@ -551,14 +565,14 @@ export class ArenaGameLoop {
         const fresh = createFighter(
           'OPPONENT',
           { ...nextOpp, current_hp: hp },
-          this.state.bounds.right - 110,
+          this.state.bounds.right - 96,
           this.state.bounds.top + this.state.bounds.height * 0.48
         );
         fresh.invulnTimer = 0.8;
         this.state.opponent = fresh;
-        this.state.opponentMoveBanner = `${this.state.trainerName} enviou ${nextOpp.nickname}!`;
+        this.state.opponentMoveBanner = `${this.state.trainerName.toUpperCase()} ENVIOU ${nextOpp.nickname.toUpperCase()}`;
         this.state.opponentMoveBannerTimer = 2.4;
-        this.spawnBurst(fresh.x, fresh.y, '#f43f5e', 24);
+        this.spawnBurst(fresh.x, fresh.y, '#f43f5e', 20);
         this.emitHud();
         return;
       }
@@ -574,13 +588,13 @@ export class ArenaGameLoop {
         const fresh = createFighter(
           'PLAYER',
           { ...nextPlayer, current_hp: hp },
-          this.state.bounds.left + 110,
+          this.state.bounds.left + 96,
           this.state.bounds.top + this.state.bounds.height * 0.52
         );
         fresh.invulnTimer = 0.9;
         this.state.player = fresh;
-        this.spawnBurst(fresh.x, fresh.y, '#38bdf8', 24);
-        this.spawnText(fresh.x, fresh.y - 52, `Vai, ${nextPlayer.nickname}!`, '#38bdf8', 1.15);
+        this.spawnBurst(fresh.x, fresh.y, '#38bdf8', 20);
+        this.spawnText(fresh.x, fresh.y - 42, `VAI ${nextPlayer.nickname.toUpperCase()}!`, '#38bdf8', 1.0);
         this.emitHud();
         return;
       }
@@ -615,16 +629,16 @@ export class ArenaGameLoop {
   private spawnBurst(x: number, y: number, color: string, count: number): void {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = 60 + Math.random() * 190;
-      const maxLife = 0.28 + Math.random() * 0.28;
+      const spd = 65 + Math.random() * 190;
+      const maxLife = 0.26 + Math.random() * 0.24;
       this.state.particles.push({
         x,
         y,
-        z: 14 + Math.random() * 12,
+        z: 12 + Math.random() * 12,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        vz: 40 + Math.random() * 80,
-        size: 3 + Math.random() * 4.5,
+        vz: 45 + Math.random() * 85,
+        size: 4 + Math.random() * 4,
         color,
         life: maxLife,
         maxLife,
@@ -640,8 +654,8 @@ export class ArenaGameLoop {
       text,
       color,
       scale,
-      life: 0.9,
-      maxLife: 0.9,
+      life: 0.85,
+      maxLife: 0.85,
     });
   }
 
@@ -650,7 +664,7 @@ export class ArenaGameLoop {
     this.lastTime = now;
 
     this.update(dt);
-    this.renderer.render(this.ctx, this.state, window.innerWidth, window.innerHeight);
+    this.renderer.render(this.ctx, this.state);
 
     this.hudEmitAccum += dt;
     if (this.hudEmitAccum >= 0.08) {
@@ -672,6 +686,18 @@ export class ArenaGameLoop {
     }
 
     if (s.status === 'ONGOING') {
+      if (s.countdownTimer > 0) {
+        s.countdownTimer = Math.max(0, s.countdownTimer - dt);
+        s.player.animTime += dt;
+        s.opponent.animTime += dt;
+        if (s.countdownTimer > 0.6) {
+          this.updateAreaEffects(dt);
+          this.updateParticles(dt);
+          this.updateFloatingTexts(dt);
+          return;
+        }
+      }
+
       s.elapsed += dt;
       s.cooldowns.dash = Math.max(0, s.cooldowns.dash - dt);
       s.cooldowns.lmb = Math.max(0, s.cooldowns.lmb - dt);
@@ -688,7 +714,7 @@ export class ArenaGameLoop {
             owner: opts.owner,
             x: opts.x,
             y: opts.y,
-            z: 18,
+            z: 16,
             vx: Math.cos(opts.angle) * opts.speed,
             vy: Math.sin(opts.angle) * opts.speed,
             radius: opts.radius,
@@ -725,7 +751,8 @@ export class ArenaGameLoop {
 
   private updatePlayerMovement(dt: number): void {
     const p = this.state.player;
-    p.facingAngle = this.getAimAngle();
+    const aimAngle = this.getAimAngle();
+    p.facingAngle = aimAngle;
     p.flipX = this.state.mouseWorld.x < p.x;
 
     if (p.dashTimer > 0) {
@@ -736,7 +763,7 @@ export class ArenaGameLoop {
         x: p.x,
         y: p.y,
         z: p.z,
-        alpha: 0.75,
+        alpha: 0.72,
         flipX: p.flipX,
         spriteUrl: p.pokemon.species.sprite_front_url,
       });
@@ -750,18 +777,44 @@ export class ArenaGameLoop {
     if (this.keysDown.has('a')) ix -= 1;
     if (this.keysDown.has('d')) ix += 1;
 
+    let targetVx = 0;
+    let targetVy = 0;
+
     if (ix !== 0 || iy !== 0) {
       const len = Math.hypot(ix, iy);
       const slowFactor = p.slowTimer > 0 ? 0.55 : 1;
-      p.vx = (ix / len) * p.moveSpeed * slowFactor;
-      p.vy = (iy / len) * p.moveSpeed * slowFactor;
+      targetVx = (ix / len) * p.moveSpeed * slowFactor;
+      targetVy = (iy / len) * p.moveSpeed * slowFactor;
+
+      if (Math.abs(ix) >= Math.abs(iy)) {
+        p.facingDir = ix > 0 ? 'right' : 'left';
+      } else {
+        p.facingDir = iy > 0 ? 'down' : 'up';
+      }
     } else {
+      const mdx = this.state.mouseWorld.x - p.x;
+      const mdy = this.state.mouseWorld.y - p.y;
+      if (Math.abs(mdx) >= Math.abs(mdy)) {
+        p.facingDir = mdx >= 0 ? 'right' : 'left';
+      } else {
+        p.facingDir = mdy >= 0 ? 'down' : 'up';
+      }
+    }
+
+    // Aceleração e desaceleração suaves (60 FPS fluidos sem sensação travada)
+    const rate = ix !== 0 || iy !== 0 ? 18 : 15;
+    const blend = 1 - Math.exp(-rate * dt);
+    p.vx += (targetVx - p.vx) * blend;
+    p.vy += (targetVy - p.vy) * blend;
+
+    if (Math.hypot(p.vx, p.vy) < 2 && targetVx === 0 && targetVy === 0) {
       p.vx = 0;
       p.vy = 0;
     }
   }
 
   private integrateFighter(f: Fighter, dt: number): void {
+    f.animTime += dt;
     f.invulnTimer = Math.max(0, f.invulnTimer - dt);
     f.slowTimer = Math.max(0, f.slowTimer - dt);
     f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dt);
@@ -769,20 +822,25 @@ export class ArenaGameLoop {
     f.x += (f.vx + f.knockVx) * dt;
     f.y += (f.vy + f.knockVy) * dt;
 
-    // Amortecimento do knockback
-    const damp = Math.pow(0.04, dt);
+    const damp = Math.pow(0.03, dt);
     f.knockVx *= damp;
     f.knockVy *= damp;
 
-    const moving = Math.hypot(f.vx, f.vy) > 15;
-    f.bobPhase += dt * (moving ? 14 : 4.2);
-    f.z = f.dashTimer > 0 ? 14 : moving ? Math.abs(Math.sin(f.bobPhase)) * 7 : Math.sin(f.bobPhase) * 2.5 + 2.5;
+    const speedNow = Math.hypot(f.vx, f.vy);
+    const moving = speedNow > 24;
+    f.bobPhase += dt * (moving ? 13.5 : 4.2);
+    f.z =
+      f.dashTimer > 0
+        ? 12
+        : moving
+        ? Math.abs(Math.sin(f.bobPhase)) * 6.5
+        : Math.sin(f.bobPhase) * 2.2 + 2.2;
 
-    const targetTilt = clamp((f.vx / 320) * 0.14, -0.16, 0.16);
-    f.tilt += (targetTilt - f.tilt) * Math.min(1, dt * 12);
+    const targetTilt = clamp((f.vx / 320) * 0.11, -0.12, 0.12);
+    f.tilt += (targetTilt - f.tilt) * Math.min(1, dt * 14);
 
     for (let i = f.afterimages.length - 1; i >= 0; i--) {
-      f.afterimages[i].alpha -= dt * 3.8;
+      f.afterimages[i].alpha -= dt * 4.5;
       if (f.afterimages[i].alpha <= 0) f.afterimages.splice(i, 1);
     }
   }
@@ -794,7 +852,6 @@ export class ArenaGameLoop {
       t.elapsed += dt;
       if (t.elapsed < t.duration) continue;
 
-      // Detona o golpe telegrafado
       const target = t.owner === 'OPPONENT' ? s.player : s.opponent;
       s.areaEffects.push({
         id: s.nextEntityId++,
@@ -821,7 +878,7 @@ export class ArenaGameLoop {
         s.screenShake = Math.max(s.screenShake, 0.45);
       }
 
-      this.spawnBurst(t.x, t.y, '#ef4444', 16);
+      this.spawnBurst(t.x, t.y, '#ef4444', 14);
       s.telegraphs.splice(i, 1);
     }
   }
@@ -834,19 +891,17 @@ export class ArenaGameLoop {
       proj.y += proj.vy * dt;
       proj.life -= dt;
 
-      // Saiu da quadra ou expirou
       if (
         proj.life <= 0 ||
-        proj.x < s.bounds.left - 10 ||
-        proj.x > s.bounds.right + 10 ||
-        proj.y < s.bounds.top - 10 ||
-        proj.y > s.bounds.bottom + 10
+        proj.x < s.bounds.left - 8 ||
+        proj.x > s.bounds.right + 8 ||
+        proj.y < s.bounds.top - 8 ||
+        proj.y > s.bounds.bottom + 8
       ) {
         s.projectiles.splice(i, 1);
         continue;
       }
 
-      // Colisão com obstáculos (cobertura real!)
       const hitObs = hitTestProjectileObstacles(proj, s.obstacles);
       if (hitObs) {
         this.spawnBurst(proj.x, proj.y, proj.color, 9);
@@ -854,7 +909,6 @@ export class ArenaGameLoop {
         continue;
       }
 
-      // Colisão com alvo
       const target = proj.owner === 'PLAYER' ? s.opponent : s.player;
       if (hitTestProjectileFighter(proj, target)) {
         const hitAngle = Math.atan2(proj.vy, proj.vx);
@@ -900,7 +954,6 @@ export class ArenaGameLoop {
 
   private emitHud(): void {
     const s = this.state;
-    const pColor = getTypeColor(s.player.pokemon.species.type_primary);
 
     this.callbacks.onHudUpdate({
       elapsedSeconds: s.elapsed,
@@ -934,40 +987,40 @@ export class ArenaGameLoop {
         {
           key: 'SPACE',
           keyLabel: 'SPACE',
-          name: 'Dash',
-          typeColor: '#38bdf8',
+          name: 'DASH',
+          typeColor: '#d6c7a9',
           cooldown: s.cooldowns.dash,
           maxCooldown: DASH_COOLDOWN,
         },
         {
           key: 'LMB',
           keyLabel: 'LMB',
-          name: 'Disparo Rápido',
-          typeColor: pColor,
+          name: 'DISPARO',
+          typeColor: '#22c55e',
           cooldown: s.cooldowns.lmb,
           maxCooldown: LMB_COOLDOWN,
         },
         {
           key: 'RMB',
           keyLabel: 'RMB',
-          name: 'Esfera Pesada',
-          typeColor: '#f59e0b',
+          name: 'ESFERA',
+          typeColor: '#a855f7',
           cooldown: s.cooldowns.rmb,
           maxCooldown: RMB_COOLDOWN,
         },
         {
           key: 'Q',
           keyLabel: 'Q',
-          name: 'Onda Tática',
-          typeColor: '#06b6d4',
+          name: 'ONDA',
+          typeColor: '#38bdf8',
           cooldown: s.cooldowns.q,
           maxCooldown: Q_COOLDOWN,
         },
         {
           key: 'E',
           keyLabel: 'E',
-          name: 'Super Impacto',
-          typeColor: '#eab308',
+          name: 'ULTIMATE',
+          typeColor: '#facc15',
           cooldown: 0,
           maxCooldown: 1,
           charge: Math.floor(s.ultimateCharge),

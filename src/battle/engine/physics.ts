@@ -12,10 +12,10 @@ export function normalizeAngle(angle: number): number {
 }
 
 /**
- * Converte o atributo real `speed` do Pokémon em velocidade em px/s na arena.
+ * Converte o atributo real `speed` do Pokémon em velocidade fluida (px/s) na arena full-res.
  */
 export function computeMoveSpeed(speedStat: number): number {
-  return clamp(185 + speedStat * 7.5, 195, 360);
+  return clamp(210 + speedStat * 7.2, 220, 380);
 }
 
 /**

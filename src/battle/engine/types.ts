@@ -3,6 +3,7 @@ import { BattleStatus, OpponentType, PlayerPokemon } from '../types';
 export type ArenaTheme = 'GRASS' | 'CAVE' | 'ROUTE';
 export type ObstacleKind = 'TREE' | 'LOG' | 'ROCK' | 'PILLAR';
 export type TeamSide = 'PLAYER' | 'OPPONENT';
+export type FacingDir = 'down' | 'up' | 'left' | 'right';
 
 export interface Vec2 {
   x: number;
@@ -46,9 +47,11 @@ export interface Fighter {
   vy: number;
   radius: number;
   facingAngle: number;
+  facingDir: FacingDir;
   flipX: boolean;
   tilt: number;
   bobPhase: number;
+  animTime: number;
   hp: number;
   maxHp: number;
   moveSpeed: number;
@@ -180,6 +183,7 @@ export interface ArenaState {
   worldHeight: number;
   bounds: ArenaBounds;
   status: BattleStatus;
+  countdownTimer: number; // > 0 durante 3..2..1..GO!
   elapsed: number;
   screenShake: number;
   player: Fighter;

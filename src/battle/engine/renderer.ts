@@ -1,62 +1,46 @@
+import { PixelArtAssets, SpriteAsset } from './pixelArt';
 import { ArenaState, AreaEffect, Fighter, Obstacle, Projectile, Telegraph } from './types';
 
+// Altura visual padrão para TODOS os Pokémon na arena (proporcional ao treinador ~54px e ao campo)
+const TARGET_POKEMON_HEIGHT = 42;
+const MAX_POKEMON_WIDTH = 58;
+
 export class ArenaRenderer {
-  private spriteCache = new Map<string, HTMLImageElement>();
+  private pixelAssets = new PixelArtAssets();
 
-  private getSprite(url: string): HTMLImageElement | null {
-    if (!url) return null;
-    let img = this.spriteCache.get(url);
-    if (!img) {
-      img = new Image();
-      img.src = url;
-      this.spriteCache.set(url, img);
-    }
-    return img.complete && img.naturalWidth > 0 ? img : null;
-  }
+  public render(ctx: CanvasRenderingContext2D, state: ArenaState): void {
+    const w = state.worldWidth;
+    const h = state.worldHeight;
 
-  public render(ctx: CanvasRenderingContext2D, state: ArenaState, viewW: number, viewH: number): void {
     ctx.save();
 
-    // Escala responsiva mantendo a proporção lógica do mundo (1280 x 720)
-    const scaleX = viewW / state.worldWidth;
-    const scaleY = viewH / state.worldHeight;
-    const scale = Math.min(scaleX, scaleY);
-    const offsetX = (viewW - state.worldWidth * scale) * 0.5;
-    const offsetY = (viewH - state.worldHeight * scale) * 0.5;
+    const shakeX = state.screenShake > 0 ? (Math.random() - 0.5) * state.screenShake * 10 : 0;
+    const shakeY = state.screenShake > 0 ? (Math.random() - 0.5) * state.screenShake * 10 : 0;
+    ctx.translate(shakeX, shakeY);
 
-    // Fundo externo escuro (letterbox suave)
-    ctx.fillStyle = state.theme === 'CAVE' ? '#140f16' : '#0d1b1e';
-    ctx.fillRect(0, 0, viewW, viewH);
-
-    // Screen shake sutil em impactos fortes
-    const shakeX = state.screenShake > 0 ? (Math.random() - 0.5) * state.screenShake * 14 : 0;
-    const shakeY = state.screenShake > 0 ? (Math.random() - 0.5) * state.screenShake * 14 : 0;
-
-    ctx.translate(offsetX + shakeX, offsetY + shakeY);
-    ctx.scale(scale, scale);
-
-    this.drawArenaBackground(ctx, state);
+    // 1. Chão Full-Bleed estilo estádio (faixas verticais + linhas brancas nítidas)
+    this.drawStadiumGround(ctx, state, w, h);
     this.drawTelegraphs(ctx, state.telegraphs);
     this.drawAreaEffects(ctx, state.areaEffects);
 
-    // Lista Y-Sorted (2.5D: quem tem Y maior desenha na frente)
+    // 2. Y-Sorting 2.5D (sub-pixel 60 FPS fluido!)
     const drawList: Array<{ sortY: number; draw: () => void }> = [];
 
-    // Treinador do jogador (sempre na lateral esquerda)
-    const playerTrainerX = state.bounds.left - 56;
+    // Treinador do jogador na lateral esquerda (sempre presente)
+    const playerTrainerX = state.bounds.left - 44;
     const playerTrainerY = state.bounds.top + state.bounds.height * 0.52;
     drawList.push({
       sortY: playerTrainerY,
-      draw: () => this.drawTrainer(ctx, playerTrainerX, playerTrainerY, 'PLAYER', state.elapsed),
+      draw: () => this.drawTrainerSprite(ctx, playerTrainerX, playerTrainerY, 'PLAYER', state.elapsed),
     });
 
-    // Treinador oponente (APENAS em batalha TRAINER; ausente em WILD)
+    // Treinador rival na lateral direita (SOMENTE em batalha TRAINER)
     if (state.opponentType === 'TRAINER') {
-      const oppTrainerX = state.bounds.right + 56;
+      const oppTrainerX = state.bounds.right + 44;
       const oppTrainerY = state.bounds.top + state.bounds.height * 0.48;
       drawList.push({
         sortY: oppTrainerY,
-        draw: () => this.drawTrainer(ctx, oppTrainerX, oppTrainerY, 'OPPONENT', state.elapsed),
+        draw: () => this.drawTrainerSprite(ctx, oppTrainerX, oppTrainerY, 'OPPONENT', state.elapsed),
       });
     }
 
@@ -96,6 +80,10 @@ export class ArenaRenderer {
     this.drawParticles(ctx, state);
     this.drawFloatingTexts(ctx, state);
 
+    if (state.countdownTimer > 0 && state.status === 'ONGOING') {
+      this.drawCountdown(ctx, state.countdownTimer, w, h);
+    }
+
     if (state.status === 'ONGOING') {
       this.drawCrosshair(ctx, state.mouseWorld.x, state.mouseWorld.y);
     }
@@ -103,230 +91,181 @@ export class ArenaRenderer {
     ctx.restore();
   }
 
-  private drawArenaBackground(ctx: CanvasRenderingContext2D, state: ArenaState): void {
-    const { worldWidth: w, worldHeight: h, bounds, theme } = state;
+  private drawStadiumGround(
+    ctx: CanvasRenderingContext2D,
+    state: ArenaState,
+    w: number,
+    h: number
+  ): void {
+    const { bounds, theme } = state;
 
-    // Fundo panorâmico externo à quadra
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-    if (theme === 'GRASS') {
-      bgGrad.addColorStop(0, '#14532d');
-      bgGrad.addColorStop(1, '#052e16');
-    } else if (theme === 'CAVE') {
-      bgGrad.addColorStop(0, '#271a2b');
-      bgGrad.addColorStop(1, '#120b14');
-    } else {
-      bgGrad.addColorStop(0, '#1e3a5f');
-      bgGrad.addColorStop(1, '#0f172a');
+    // Faixas verticais estilo estádio (100% da viewport)
+    const stripeCount = 12;
+    const stripeW = Math.ceil(w / stripeCount);
+
+    const colors: [string, string] =
+      theme === 'GRASS'
+        ? ['#4ca650', '#419646']
+        : theme === 'CAVE'
+        ? ['#423540', '#382c36']
+        : ['#bfa271', '#b39463'];
+
+    for (let i = 0; i < stripeCount; i++) {
+      ctx.fillStyle = colors[i % 2];
+      ctx.fillRect(i * stripeW, 0, stripeW + 1, h);
     }
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, w, h);
 
-    // Moldura 2.5D elevada da arena (sombra externa + borda de profundidade)
+    // Textura pixel art sutil e espaçada (matinhos / pedrinhas / rachaduras de lava)
     ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
-    this.roundRect(ctx, bounds.left - 14, bounds.top - 4, bounds.width + 28, bounds.height + 28, 34);
-    ctx.fill();
+    for (let gy = 36; gy < h - 24; gy += 76) {
+      for (let gx = 42; gx < w - 24; gx += 92) {
+        const jitterX = ((gx * 13 + gy * 7) % 34) - 17;
+        const jitterY = ((gx * 5 + gy * 11) % 28) - 14;
+        const tx = gx + jitterX;
+        const ty = gy + jitterY;
 
-    ctx.fillStyle = theme === 'CAVE' ? '#443242' : theme === 'GRASS' ? '#3f6212' : '#475569';
-    this.roundRect(ctx, bounds.left - 10, bounds.top - 10, bounds.width + 20, bounds.height + 22, 30);
-    ctx.fill();
-
-    // Superfície principal do campo
-    const floorGrad = ctx.createRadialGradient(
-      bounds.left + bounds.width * 0.5,
-      bounds.top + bounds.height * 0.44,
-      60,
-      bounds.left + bounds.width * 0.5,
-      bounds.top + bounds.height * 0.5,
-      bounds.width * 0.65
-    );
-
-    if (theme === 'GRASS') {
-      floorGrad.addColorStop(0, '#4ade80');
-      floorGrad.addColorStop(0.55, '#22c55e');
-      floorGrad.addColorStop(1, '#15803d');
-    } else if (theme === 'CAVE') {
-      floorGrad.addColorStop(0, '#6b5b6e');
-      floorGrad.addColorStop(0.6, '#4a3d4f');
-      floorGrad.addColorStop(1, '#2f2433');
-    } else {
-      floorGrad.addColorStop(0, '#cbd5e1');
-      floorGrad.addColorStop(0.55, '#94a3b8');
-      floorGrad.addColorStop(1, '#64748b');
+        if (theme === 'GRASS') {
+          ctx.fillStyle = '#337a38';
+          ctx.fillRect(tx, ty + 4, 10, 2);
+          ctx.fillStyle = '#68c464';
+          ctx.fillRect(tx, ty, 2, 4);
+          ctx.fillRect(tx + 4, ty - 2, 2, 6);
+          ctx.fillRect(tx + 8, ty, 2, 4);
+        } else if (theme === 'CAVE') {
+          ctx.fillStyle = '#241b23';
+          ctx.fillRect(tx, ty, 12, 3);
+          ctx.fillRect(tx + 5, ty + 3, 3, 7);
+          ctx.fillStyle = '#f97316';
+          ctx.fillRect(tx + 6, ty + 3, 2, 4);
+        } else {
+          ctx.fillStyle = '#9b7d4e';
+          ctx.fillRect(tx, ty, 6, 3);
+          ctx.fillStyle = '#d4ba8b';
+          ctx.fillRect(tx, ty - 2, 6, 2);
+        }
+      }
     }
+    ctx.restore();
 
-    ctx.fillStyle = floorGrad;
-    this.roundRect(ctx, bounds.left, bounds.top, bounds.width, bounds.height, 24);
-    ctx.fill();
+    // Faixa externa levemente escurecida ao redor da quadra (destaca a área jogável)
+    ctx.fillStyle = 'rgba(10, 22, 16, 0.22)';
+    ctx.fillRect(0, 0, w, bounds.top);
+    ctx.fillRect(0, bounds.bottom, w, h - bounds.bottom);
+    ctx.fillRect(0, bounds.top, bounds.left, bounds.height);
+    ctx.fillRect(bounds.right, bounds.top, w - bounds.right, bounds.height);
 
-    // Linhas de demarcação da arena (estilo estádio competitivo)
-    ctx.strokeStyle = theme === 'CAVE' ? 'rgba(251, 146, 60, 0.28)' : 'rgba(255, 255, 255, 0.32)';
-    ctx.lineWidth = 3;
-    this.roundRect(ctx, bounds.left + 12, bounds.top + 12, bounds.width - 24, bounds.height - 24, 18);
-    ctx.stroke();
-
+    // Linhas brancas nítidas do estádio Pokémon Arena 2D
+    const lineColor = theme === 'CAVE' ? 'rgba(251, 146, 60, 0.65)' : 'rgba(255, 255, 255, 0.85)';
     const cx = bounds.left + bounds.width * 0.5;
     const cy = bounds.top + bounds.height * 0.5;
 
+    ctx.save();
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = 4;
+
+    // Retângulo externo da quadra
+    ctx.strokeRect(bounds.left, bounds.top, bounds.width, bounds.height);
+
+    // Linha do meio-campo
     ctx.beginPath();
-    ctx.moveTo(cx, bounds.top + 12);
-    ctx.lineTo(cx, bounds.bottom - 12);
+    ctx.moveTo(cx, bounds.top);
+    ctx.lineTo(cx, bounds.bottom);
     ctx.stroke();
 
+    // Áreas laterais (boxes dos lados esquerdo e direito)
+    const boxW = Math.min(110, bounds.width * 0.12);
+    const boxH = bounds.height * 0.48;
+    ctx.strokeRect(bounds.left, cy - boxH * 0.5, boxW, boxH);
+    ctx.strokeRect(bounds.right - boxW, cy - boxH * 0.5, boxW, boxH);
+
+    // Círculo central Pokébola
     ctx.beginPath();
-    ctx.ellipse(cx, cy, 110, 74, 0, 0, Math.PI * 2);
+    ctx.arc(cx, cy, Math.min(92, bounds.height * 0.2), 0, Math.PI * 2);
     ctx.stroke();
 
-    // Detalhe de profundidade superior (borda inclinada)
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = colors[0];
     ctx.beginPath();
-    ctx.moveTo(bounds.left + 26, bounds.top + 2);
-    ctx.lineTo(bounds.right - 26, bounds.top + 2);
+    ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
+
+    ctx.fillStyle = lineColor;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.restore();
   }
 
-  private drawTrainer(
+  private drawTrainerSprite(
     ctx: CanvasRenderingContext2D,
     x: number,
     y: number,
     side: 'PLAYER' | 'OPPONENT',
     elapsed: number
   ): void {
-    const bob = Math.sin(elapsed * 3.2 + (side === 'PLAYER' ? 0 : 1.5)) * 2.5;
-    ctx.save();
-
-    // Sombra elíptica no chão
+    // Sombra elíptica limpa
     ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 22, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + 6, 16, 7, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const ty = y - 16 + bob;
-    const jacketColor = side === 'PLAYER' ? '#ef4444' : '#7c3aed';
-    const accentColor = side === 'PLAYER' ? '#f8fafc' : '#fbbf24';
+    const sheet =
+      side === 'PLAYER'
+        ? this.pixelAssets.getPlayerTrainerSheet()
+        : this.pixelAssets.getRivalTrainerSheet();
 
-    // Pernas
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(x - 10, ty + 8, 7, 16);
-    ctx.fillRect(x + 3, ty + 8, 7, 16);
+    const bob = Math.sin(elapsed * 3.2 + (side === 'PLAYER' ? 0 : 1.5)) * 2;
 
-    // Tronco / Jaqueta
-    ctx.fillStyle = jacketColor;
-    this.roundRect(ctx, x - 14, ty - 14, 28, 24, 8);
-    ctx.fill();
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    if (sheet) {
+      const frameIndex = 2; // 16x32 olhando para a esquerda
+      const drawW = 28;
+      const drawH = 56; // Proporcional aos Pokémon (~42px)
 
-    // Faixa central
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(x - 3, ty - 12, 6, 20);
-
-    // Cabeça
-    ctx.fillStyle = '#fde68a';
-    ctx.beginPath();
-    ctx.arc(x, ty - 24, 12, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Boné / Cabelo
-    ctx.fillStyle = jacketColor;
-    ctx.beginPath();
-    ctx.arc(x, ty - 27, 12.5, Math.PI, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(side === 'PLAYER' ? x - 2 : x - 14, ty - 29, 16, 4);
-
-    // Etiqueta discreta abaixo do treinador
-    ctx.font = '700 11px "DM Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-    ctx.fillText(side === 'PLAYER' ? 'VOCÊ' : 'RIVAL', x, y + 26);
-
-    ctx.restore();
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(x, y - 22 + bob);
+      if (side === 'PLAYER') ctx.scale(-1, 1);
+      ctx.drawImage(sheet, frameIndex * 16, 0, 16, 32, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
+    }
   }
 
   private drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle, theme: ArenaState['theme']): void {
-    ctx.save();
+    const sprite = this.pixelAssets.getObstacleSprite(obs.kind, theme);
 
-    // Sombra elíptica 2.5D
+    // Sombra limpa no chão
     ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
     ctx.beginPath();
-    ctx.ellipse(obs.x + 6, obs.y + obs.radius * 0.45, obs.radius * 1.15, obs.radius * 0.56, 0, 0, Math.PI * 2);
+    ctx.ellipse(obs.x + 4, obs.y + obs.radius * 0.42, obs.radius * 1.12, obs.radius * 0.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    if (obs.kind === 'TREE') {
-      // Tronco
-      ctx.fillStyle = '#78350f';
-      this.roundRect(ctx, obs.x - 11, obs.y - 24, 22, 34, 6);
-      ctx.fill();
-      ctx.strokeStyle = '#451a03';
-      ctx.lineWidth = 2;
-      ctx.stroke();
+    const pixelScale = obs.kind === 'TREE' ? 3.2 : obs.kind === 'PILLAR' ? 3.0 : 2.9;
+    const drawW = sprite.width * pixelScale;
+    const drawH = sprite.height * pixelScale;
 
-      // Copa em camadas (2.5D)
-      ctx.fillStyle = '#14532d';
-      ctx.beginPath();
-      ctx.arc(obs.x, obs.y - 34, obs.radius * 1.05, 0, Math.PI * 2);
-      ctx.fill();
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(sprite, obs.x - drawW * 0.5, obs.y - drawH + obs.radius * 0.65, drawW, drawH);
+    ctx.restore();
+  }
 
-      ctx.fillStyle = '#16a34a';
-      ctx.beginPath();
-      ctx.arc(obs.x - 4, obs.y - 42, obs.radius * 0.88, 0, Math.PI * 2);
-      ctx.fill();
+  private resolvePokemonAsset(fighter: Fighter): { asset: SpriteAsset; isLocalSheet: boolean } {
+    const pokedexId = fighter.pokemon.species.pokedex_number;
+    const animated = this.pixelAssets.getAnimatedPokemon(pokedexId);
 
-      ctx.fillStyle = '#4ade80';
-      ctx.beginPath();
-      ctx.arc(obs.x - 10, obs.y - 50, obs.radius * 0.46, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (obs.kind === 'LOG') {
-      ctx.fillStyle = '#92400e';
-      this.roundRect(ctx, obs.x - obs.radius, obs.y - 16, obs.radius * 2, 26, 12);
-      ctx.fill();
-      ctx.strokeStyle = '#451a03';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-
-      // Corte do tronco
-      ctx.fillStyle = '#fde68a';
-      ctx.beginPath();
-      ctx.ellipse(obs.x + obs.radius - 6, obs.y - 3, 7, 11, 0, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (obs.kind === 'PILLAR') {
-      // Base do pilar
-      ctx.fillStyle = theme === 'CAVE' ? '#581c87' : '#475569';
-      this.roundRect(ctx, obs.x - obs.radius * 0.85, obs.y - obs.height + 14, obs.radius * 1.7, obs.height, 10);
-      ctx.fill();
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-
-      // Topo iluminado (profundidade 2.5D)
-      ctx.fillStyle = theme === 'CAVE' ? '#a855f7' : '#cbd5e1';
-      ctx.beginPath();
-      ctx.ellipse(obs.x, obs.y - obs.height + 16, obs.radius * 0.85, obs.radius * 0.4, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    } else {
-      // ROCK (pedra 2.5D facetada)
-      ctx.fillStyle = theme === 'CAVE' ? '#57534e' : '#64748b';
-      ctx.beginPath();
-      ctx.arc(obs.x, obs.y - 10, obs.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-
-      ctx.fillStyle = theme === 'CAVE' ? '#78716c' : '#94a3b8';
-      ctx.beginPath();
-      ctx.ellipse(obs.x - 6, obs.y - 20, obs.radius * 0.65, obs.radius * 0.42, -0.3, 0, Math.PI * 2);
-      ctx.fill();
+    if (animated.status === 'ready' && animated.frames.length > 0) {
+      return { asset: animated, isLocalSheet: true };
     }
 
-    ctx.restore();
+    const useBack = fighter.facingDir === 'up';
+    const fallbackUrl = useBack
+      ? fighter.pokemon.species.sprite_back_url || fighter.pokemon.species.sprite_front_url
+      : fighter.pokemon.species.sprite_front_url;
+    const cleanUrl = this.pixelAssets.getCleanPixelSpriteUrl(pokedexId, useBack, fallbackUrl);
+    const trimmed = this.pixelAssets.getTrimmedStaticSprite(cleanUrl);
+
+    return { asset: trimmed, isLocalSheet: false };
   }
 
   private drawFighter(
@@ -335,29 +274,27 @@ export class ArenaRenderer {
     isPlayer: boolean,
     mouseWorld: { x: number; y: number }
   ): void {
-    ctx.save();
+    const { asset, isLocalSheet } = this.resolvePokemonAsset(fighter);
 
-    // Afterimages do Dash
+    // Rastro nítido do Dash
     for (const ghost of fighter.afterimages) {
-      const gImg = this.getSprite(ghost.spriteUrl);
-      if (!gImg) continue;
       ctx.save();
-      ctx.globalAlpha = ghost.alpha * 0.45;
-      ctx.translate(ghost.x, ghost.y - ghost.z - 22);
-      if (ghost.flipX) ctx.scale(-1, 1);
-      ctx.filter = 'hue-rotate(150deg) brightness(1.5)';
-      ctx.drawImage(gImg, -42, -42, 84, 84);
+      ctx.globalAlpha = ghost.alpha * 0.38;
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.ellipse(ghost.x, ghost.y - ghost.z - 18, 16, 18, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
-    // Sombra elíptica dinâmica (diminui levemente conforme z sobe)
-    const shadowScale = Math.max(0.65, 1 - fighter.z * 0.012);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    // Sombra elíptica limpa no chão (acompanha altura z)
+    const shadowScale = Math.max(0.7, 1 - fighter.z * 0.02);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
     ctx.beginPath();
     ctx.ellipse(
       fighter.x,
-      fighter.y + 10,
-      fighter.radius * 1.05 * shadowScale,
+      fighter.y + 6,
+      fighter.radius * 1.12 * shadowScale,
       fighter.radius * 0.48 * shadowScale,
       0,
       0,
@@ -365,89 +302,104 @@ export class ArenaRenderer {
     );
     ctx.fill();
 
-    // Anel tático sob o Pokémon + seta direcional apontando para o mouse (jogador)
-    ctx.strokeStyle = isPlayer ? 'rgba(56, 189, 248, 0.78)' : 'rgba(244, 63, 94, 0.75)';
-    ctx.lineWidth = 2.5;
+    // Anel tático discreto sob o Pokémon
+    ctx.strokeStyle = isPlayer ? 'rgba(56, 189, 248, 0.85)' : 'rgba(244, 63, 94, 0.82)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(fighter.x, fighter.y + 8, fighter.radius * 1.18, fighter.radius * 0.56, 0, 0, Math.PI * 2);
+    ctx.ellipse(fighter.x, fighter.y + 5, fighter.radius * 1.24, fighter.radius * 0.56, 0, 0, Math.PI * 2);
     ctx.stroke();
 
+    // Seta direcional ao redor do Pokémon apontando para o mouse
     if (isPlayer) {
       const aimAngle = Math.atan2(mouseWorld.y - fighter.y, mouseWorld.x - fighter.x);
-      const arrowDist = fighter.radius + 18;
-      const ax = fighter.x + Math.cos(aimAngle) * arrowDist;
-      const ay = fighter.y + Math.sin(aimAngle) * arrowDist * 0.75 + 4;
+      const ax = fighter.x + Math.cos(aimAngle) * (fighter.radius + 14);
+      const ay = fighter.y + Math.sin(aimAngle) * (fighter.radius + 14) * 0.7 + 4;
 
       ctx.save();
       ctx.translate(ax, ay);
       ctx.rotate(aimAngle);
       ctx.fillStyle = '#38bdf8';
       ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(10, 0);
-      ctx.lineTo(-5, -6);
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-4, -5);
       ctx.lineTo(-2, 0);
-      ctx.lineTo(-5, 6);
+      ctx.lineTo(-4, 5);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.restore();
     }
 
-    // Efeito visual de lentidão (Slow)
+    // Indicador de lentidão (Slow)
     if (fighter.slowTimer > 0) {
-      ctx.strokeStyle = 'rgba(96, 165, 250, 0.9)';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = '#60a5fa';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([5, 4]);
       ctx.beginPath();
-      ctx.ellipse(fighter.x, fighter.y + 8, fighter.radius * 1.4, fighter.radius * 0.68, 0, 0, Math.PI * 2);
+      ctx.ellipse(fighter.x, fighter.y + 5, fighter.radius * 1.5, fighter.radius * 0.72, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // Sprite 2.5D com elevação, inclinação e flash de dano
-    const spriteUrl = fighter.pokemon.species.sprite_front_url;
-    const img = this.getSprite(spriteUrl);
+    // Desenho do sprite auto-trimado com altura padronizada (TARGET_POKEMON_HEIGHT = 42px)
+    const speedNow = Math.hypot(fighter.vx, fighter.vy);
+    const isMoving = speedNow > 24;
+    const squashWave = Math.sin(fighter.bobPhase * 2);
+    const scaleX = isMoving ? 1 + squashWave * 0.05 : 1 + Math.sin(fighter.animTime * 4) * 0.025;
+    const scaleY = isMoving ? 1 - squashWave * 0.05 : 1 - Math.sin(fighter.animTime * 4) * 0.025;
 
     ctx.save();
-    ctx.translate(fighter.x, fighter.y - fighter.z - 20);
+    ctx.imageSmoothingEnabled = false;
+    ctx.translate(fighter.x, fighter.y - fighter.z + 4);
     ctx.rotate(fighter.tilt);
-    if (fighter.flipX) ctx.scale(-1, 1);
-    if (fighter.invulnTimer > 0) ctx.globalAlpha = 0.7;
+    if (fighter.invulnTimer > 0 && Math.floor(fighter.animTime * 20) % 2 === 0) {
+      ctx.globalAlpha = 0.55;
+    }
+    if (fighter.hitFlashTimer > 0) {
+      ctx.filter = 'brightness(2.5) saturate(0.1)';
+    }
 
-    if (img) {
-      ctx.imageSmoothingEnabled = false;
-      if (fighter.hitFlashTimer > 0) {
-        ctx.filter = 'brightness(2.4) saturate(0.2)';
-      } else {
-        ctx.filter = 'drop-shadow(0px 6px 6px rgba(0,0,0,0.35))';
+    if (asset.status === 'ready' && asset.frames.length > 0) {
+      const fps = isMoving ? 10 : 5;
+      const frameIdx = Math.floor(fighter.animTime * fps) % asset.frames.length;
+      const frame = asset.frames[frameIdx];
+
+      // Preserva exatamente o aspectRatio real do sprite recortado!
+      let drawH = TARGET_POKEMON_HEIGHT;
+      let drawW = drawH * (frame.width / Math.max(1, frame.height));
+      if (drawW > MAX_POKEMON_WIDTH) {
+        drawW = MAX_POKEMON_WIDTH;
+        drawH = drawW / Math.max(0.25, frame.width / Math.max(1, frame.height));
       }
-      ctx.drawImage(img, -44, -44, 88, 88);
+
+      // Flip horizontal limpo conforme direção
+      const shouldFlip = isLocalSheet
+        ? fighter.facingDir === 'right' || (!fighter.flipX && fighter.facingDir !== 'left')
+        : fighter.flipX && fighter.facingDir !== 'up';
+
+      ctx.scale((shouldFlip ? -1 : 1) * scaleX, scaleY);
+      ctx.drawImage(frame.canvas, -drawW * 0.5, -drawH, drawW, drawH);
     } else {
       ctx.fillStyle = isPlayer ? '#38bdf8' : '#f43f5e';
-      ctx.beginPath();
-      ctx.arc(0, 0, fighter.radius, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(-14, -34, 28, 34);
     }
+
     ctx.restore();
 
-    // Mini barra de HP flutuante discreta sobre a cabeça
-    const barW = 58;
-    const barH = 6;
+    // Mini barra de HP pixelada limpa acima do Pokémon
+    const barW = 42;
     const bx = fighter.x - barW * 0.5;
-    const by = fighter.y - fighter.z - 68;
+    const by = fighter.y - fighter.z - TARGET_POKEMON_HEIGHT - 12;
     const pct = Math.max(0, Math.min(1, fighter.hp / Math.max(1, fighter.maxHp)));
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
-    this.roundRect(ctx, bx - 1, by - 1, barW + 2, barH + 2, 4);
-    ctx.fill();
-
-    ctx.fillStyle = pct > 0.5 ? '#22c55e' : pct > 0.2 ? '#f59e0b' : '#ef4444';
-    this.roundRect(ctx, bx, by, barW * pct, barH, 3);
-    ctx.fill();
-
-    ctx.restore();
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(bx - 1, by - 1, barW + 2, 7);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(bx, by, barW, 5);
+    ctx.fillStyle = pct > 0.5 ? '#22c55e' : pct > 0.2 ? '#facc15' : '#ef4444';
+    ctx.fillRect(bx, by, barW * pct, 5);
   }
 
   private drawTelegraphs(ctx: CanvasRenderingContext2D, telegraphs: Telegraph[]): void {
@@ -455,36 +407,28 @@ export class ArenaRenderer {
       const progress = Math.min(1, t.elapsed / Math.max(0.01, t.duration));
       ctx.save();
       if (t.kind === 'CIRCLE') {
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.18)';
+        ctx.strokeStyle = '#ef4444';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        // Anel interno crescendo até o impacto
         ctx.fillStyle = 'rgba(239, 68, 68, 0.34)';
         ctx.beginPath();
         ctx.arc(t.x, t.y, t.radius * progress, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
+        ctx.strokeStyle = '#ef4444';
         ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(t.x, t.y);
-        ctx.arc(t.x, t.y, t.radius, t.angle - t.spread * 0.5, t.angle + t.spread * 0.5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.38)';
         ctx.beginPath();
         ctx.moveTo(t.x, t.y);
         ctx.arc(t.x, t.y, t.radius * progress, t.angle - t.spread * 0.5, t.angle + t.spread * 0.5);
         ctx.closePath();
         ctx.fill();
+        ctx.stroke();
       }
       ctx.restore();
     }
@@ -496,10 +440,7 @@ export class ArenaRenderer {
       ctx.save();
       ctx.globalAlpha = alpha;
       if (fx.kind === 'CONE') {
-        const grad = ctx.createRadialGradient(fx.x, fx.y, 12, fx.x, fx.y, fx.radius);
-        grad.addColorStop(0, fx.color);
-        grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        ctx.fillStyle = grad;
+        ctx.fillStyle = fx.color;
         ctx.beginPath();
         ctx.moveTo(fx.x, fx.y);
         ctx.arc(fx.x, fx.y, fx.radius, fx.angle - fx.spread * 0.5, fx.angle + fx.spread * 0.5);
@@ -507,9 +448,9 @@ export class ArenaRenderer {
         ctx.fill();
       } else if (fx.kind === 'RING') {
         ctx.strokeStyle = fx.color;
-        ctx.lineWidth = 7 * alpha;
+        ctx.lineWidth = 5;
         ctx.beginPath();
-        ctx.arc(fx.x, fx.y, fx.radius * (1.25 - alpha * 0.45), 0, Math.PI * 2);
+        ctx.arc(fx.x, fx.y, fx.radius * (1.2 - alpha * 0.4), 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();
@@ -517,99 +458,77 @@ export class ArenaRenderer {
   }
 
   private drawProjectile(ctx: CanvasRenderingContext2D, proj: Projectile): void {
-    ctx.save();
+    const r = proj.radius;
     // Sombra no chão
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(proj.x, proj.y + 8, proj.radius * 0.9, proj.radius * 0.42, 0, 0, Math.PI * 2);
+    ctx.ellipse(proj.x, proj.y + 6, r * 0.9, r * 0.45, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Brilho externo
-    ctx.shadowColor = proj.glowColor;
-    ctx.shadowBlur = proj.isUltimate ? 26 : 14;
+    // Projétil pixel-styled nítido (contorno escuro + corpo vibrante + núcleo branco)
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(proj.x - r - 2, proj.y - proj.z - r - 2, (r + 2) * 2, (r + 2) * 2);
     ctx.fillStyle = proj.color;
-    ctx.beginPath();
-    ctx.arc(proj.x, proj.y - proj.z, proj.radius, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Núcleo claro
+    ctx.fillRect(proj.x - r, proj.y - proj.z - r, r * 2, r * 2);
+    const core = Math.max(2, r * 0.45);
     ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(proj.x, proj.y - proj.z, proj.radius * 0.46, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    ctx.fillRect(proj.x - core, proj.y - proj.z - core, core * 2, core * 2);
   }
 
   private drawParticles(ctx: CanvasRenderingContext2D, state: ArenaState): void {
     for (const p of state.particles) {
-      const alpha = Math.max(0, p.life / p.maxLife);
-      ctx.save();
-      ctx.globalAlpha = alpha;
+      const s = Math.max(2, p.size * (p.life / p.maxLife));
       ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y - p.z, p.size * alpha, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      ctx.fillRect(p.x - s * 0.5, p.y - p.z - s * 0.5, s, s);
     }
   }
 
   private drawFloatingTexts(ctx: CanvasRenderingContext2D, state: ArenaState): void {
     for (const ft of state.floatingTexts) {
-      const alpha = Math.max(0, ft.life / ft.maxLife);
       ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.font = `800 ${Math.round(18 * ft.scale)}px "DM Sans", sans-serif`;
+      ctx.font = `700 ${Math.round(13 * ft.scale)}px "Press Start 2P", monospace`;
       ctx.textAlign = 'center';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
-      ctx.strokeText(ft.text, ft.x, ft.y - ft.z);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillText(ft.text, ft.x + 2, ft.y - ft.z + 2);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, ft.x, ft.y - ft.z);
       ctx.restore();
     }
   }
 
-  private drawCrosshair(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  private drawCountdown(ctx: CanvasRenderingContext2D, timer: number, w: number, h: number): void {
+    const label = timer > 2.2 ? '3' : timer > 1.4 ? '2' : timer > 0.6 ? '1' : 'GO!';
+    const color = label === 'GO!' ? '#4ade80' : '#facc15';
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+
     ctx.save();
-    ctx.translate(x, y);
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, 12, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(-18, 0);
-    ctx.lineTo(-7, 0);
-    ctx.moveTo(7, 0);
-    ctx.lineTo(18, 0);
-    ctx.moveTo(0, -18);
-    ctx.lineTo(0, -7);
-    ctx.moveTo(0, 7);
-    ctx.lineTo(0, 18);
-    ctx.stroke();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.font = '700 54px "Press Start 2P", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#0f172a';
+    ctx.fillText(label, cx + 4, cy + 4);
+    ctx.fillStyle = color;
+    ctx.fillText(label, cx, cy);
     ctx.restore();
   }
 
-  private roundRect(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    r: number
-  ): void {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
+  private drawCrosshair(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    ctx.save();
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(x - 13, y - 2, 9, 4);
+    ctx.fillRect(x + 5, y - 2, 9, 4);
+    ctx.fillRect(x - 2, y - 13, 4, 9);
+    ctx.fillRect(x - 2, y + 5, 4, 9);
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(x - 12, y - 1, 7, 2);
+    ctx.fillRect(x + 6, y - 1, 7, 2);
+    ctx.fillRect(x - 1, y - 12, 2, 7);
+    ctx.fillRect(x - 1, y + 6, 2, 7);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x - 1, y - 1, 2, 2);
+    ctx.restore();
   }
 }

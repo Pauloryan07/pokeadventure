@@ -1,4 +1,4 @@
-import { ArenaHudSnapshot } from './types';
+import { AbilitySlotState, ArenaHudSnapshot } from './types';
 
 function esc(str: string): string {
   return str
@@ -15,11 +15,40 @@ function formatClock(seconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function hpColorClass(hp: number, maxHp: number): string {
-  const pct = (hp / Math.max(1, maxHp)) * 100;
-  if (pct < 20) return 'ah-hp--low';
-  if (pct <= 50) return 'ah-hp--mid';
-  return 'ah-hp--high';
+function segmentedHpHtml(hp: number, maxHp: number): string {
+  const totalBlocks = 14;
+  const ratio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+  const litBlocks = hp > 0 ? Math.max(1, Math.round(ratio * totalBlocks)) : 0;
+  const colorClass = ratio < 0.2 ? 'is-low' : ratio <= 0.5 ? 'is-mid' : 'is-high';
+
+  let blocks = '';
+  for (let i = 0; i < totalBlocks; i++) {
+    blocks += `<span class="px-hp-seg ${i < litBlocks ? `is-lit ${colorClass}` : ''}"></span>`;
+  }
+  return `<div class="px-hp-bar">${blocks}</div>`;
+}
+
+function abilityPixelIcon(key: AbilitySlotState['key']): string {
+  if (key === 'LMB') {
+    return `<svg class="px-key-svg" viewBox="0 0 12 14" shape-rendering="crispEdges">
+      <rect x="2" y="1" width="8" height="12" fill="#0d1526" stroke="#e2e8f0" stroke-width="1"/>
+      <rect x="2" y="1" width="4" height="5" fill="#38bdf8"/>
+      <rect x="6" y="1" width="1" height="5" fill="#e2e8f0"/>
+      <rect x="2" y="6" width="8" height="1" fill="#e2e8f0"/>
+    </svg>`;
+  }
+  if (key === 'RMB') {
+    return `<svg class="px-key-svg" viewBox="0 0 12 14" shape-rendering="crispEdges">
+      <rect x="2" y="1" width="8" height="12" fill="#0d1526" stroke="#e2e8f0" stroke-width="1"/>
+      <rect x="6" y="1" width="4" height="5" fill="#f59e0b"/>
+      <rect x="5" y="1" width="1" height="5" fill="#e2e8f0"/>
+      <rect x="2" y="6" width="8" height="1" fill="#e2e8f0"/>
+    </svg>`;
+  }
+  if (key === 'SPACE') {
+    return `<span class="px-key-cap px-key-cap--wide">SPC</span>`;
+  }
+  return `<span class="px-key-cap">${key}</span>`;
 }
 
 export interface HudCallbacks {
@@ -62,8 +91,6 @@ export class BattleHud {
     this.lastSnapshot = snap;
     const p = snap.player;
     const o = snap.opponent;
-    const pPct = Math.max(0, Math.min(100, (p.hp / Math.max(1, p.maxHp)) * 100));
-    const oPct = Math.max(0, Math.min(100, (o.hp / Math.max(1, o.maxHp)) * 100));
 
     const partySlotsHtml = snap.playerTeam
       .map((slot, idx) => {
@@ -72,15 +99,15 @@ export class BattleHud {
         return `
           <button
             type="button"
-            class="ah-party-slot ${slot.active ? 'is-active' : ''} ${fainted ? 'is-fainted' : ''}"
+            class="px-party-slot ${slot.active ? 'is-active' : ''} ${fainted ? 'is-fainted' : ''}"
             data-hud-action="switch"
             data-id="${slot.pokemon.id}"
             title="${esc(slot.pokemon.nickname)} (${slot.hp}/${slot.maxHp} HP) — Tecla ${idx + 1}"
             ${fainted || slot.active || snap.status !== 'ONGOING' ? 'disabled' : ''}
           >
-            <span class="ah-slot-key">${idx + 1}</span>
+            <span class="px-slot-num">${idx + 1}</span>
             <img src="${esc(slot.pokemon.species.sprite_icon_url)}" alt="${esc(slot.pokemon.nickname)}" />
-            <div class="ah-mini-hp"><div style="width:${pct}%"></div></div>
+            <div class="px-mini-hp"><div style="width:${pct}%"></div></div>
           </button>
         `;
       })
@@ -88,8 +115,8 @@ export class BattleHud {
 
     const oppDotsHtml =
       snap.opponentType === 'TRAINER'
-        ? `<div class="ah-opp-dots">${snap.opponentTeam
-            .map((m) => `<span class="ah-opp-dot ${m.hp > 0 ? 'is-alive' : 'is-fainted'}"></span>`)
+        ? `<div class="px-opp-dots">${snap.opponentTeam
+            .map((m) => `<span class="px-opp-dot ${m.hp > 0 ? 'is-alive' : 'is-fainted'}"></span>`)
             .join('')}</div>`
         : '';
 
@@ -103,17 +130,15 @@ export class BattleHud {
           : Math.min(100, (ab.cooldown / Math.max(0.01, ab.maxCooldown)) * 100);
 
         return `
-          <div class="ah-ability ${ready ? 'is-ready' : 'is-cooling'} ${isUlt && ready ? 'is-ult-ready' : ''}" style="--ab-color:${ab.typeColor}">
-            <div class="ah-ability-key">${esc(ab.keyLabel)}</div>
-            <div class="ah-ability-name">${esc(ab.name)}</div>
-            <div class="ah-ability-status">
-              ${isUlt ? `${ultPct}%` : ab.cooldown > 0.05 ? `${ab.cooldown.toFixed(1)}s` : 'PRONTO'}
+          <div class="px-ability ${ready ? 'is-ready' : 'is-cooling'} ${isUlt && ready ? 'is-ult-ready' : ''}" style="--ab-color:${ab.typeColor}">
+            <div class="px-ab-top">
+              ${abilityPixelIcon(ab.key)}
+              <span class="px-ab-state">
+                ${isUlt ? `${ultPct}%` : ab.cooldown > 0.05 ? `${ab.cooldown.toFixed(1)}s` : 'OK'}
+              </span>
             </div>
-            ${
-              !ready
-                ? `<div class="ah-cd-overlay" style="height:${cdPct}%"></div>`
-                : ''
-            }
+            <div class="px-ab-name">${esc(ab.name)}</div>
+            ${!ready ? `<div class="px-cd-mask" style="height:${cdPct}%"></div>` : ''}
           </div>
         `;
       })
@@ -122,31 +147,31 @@ export class BattleHud {
     const endOverlayHtml =
       snap.status !== 'ONGOING'
         ? `
-          <div class="ah-end-backdrop">
-            <div class="ah-end-card">
-              <div class="ah-end-badge ah-end-badge--${snap.status.toLowerCase()}">
+          <div class="px-end-backdrop">
+            <div class="px-end-box">
+              <div class="px-end-tag px-end-tag--${snap.status.toLowerCase()}">
                 ${
                   snap.status === 'PLAYER_WON'
-                    ? 'VITÓRIA NA ARENA!'
+                    ? 'VITORIA!'
                     : snap.status === 'OPPONENT_WON'
                     ? 'DERROTA'
-                    : 'FUGA CONCLUÍDA'
+                    : 'FUGA CONCLUIDA'
                 }
               </div>
               <h3>${
                 snap.status === 'PLAYER_WON'
-                  ? `Você derrotou ${esc(o.pokemon.nickname)}!`
+                  ? `${esc(o.pokemon.nickname.toUpperCase())} DERROTADO!`
                   : snap.status === 'OPPONENT_WON'
-                  ? 'Sua equipe ficou sem energia.'
-                  : 'Você recuou em segurança.'
+                  ? 'EQUIPE SEM ENERGIA'
+                  : 'VOCE RECUOU EM SEGURANCA'
               }</h3>
-              <p>Tempo de combate: <strong>${formatClock(snap.elapsedSeconds)}</strong> · Resultado salvo no banco local.</p>
-              <div class="ah-end-actions">
-                <button type="button" class="ah-btn ah-btn--primary" data-hud-action="return-map">
-                  Voltar ao Mapa (ESPAÇO)
+              <p>TEMPO: ${formatClock(snap.elapsedSeconds)} · SALVO NO BANCO</p>
+              <div class="px-end-actions">
+                <button type="button" class="px-btn px-btn--primary" data-hud-action="return-map">
+                  VOLTAR AO MAPA (ESPACO)
                 </button>
-                <button type="button" class="ah-btn ah-btn--secondary" data-hud-action="heal-team">
-                  Curar Equipe no Centro Pokémon
+                <button type="button" class="px-btn px-btn--secondary" data-hud-action="heal-team">
+                  CURAR EQUIPE
                 </button>
               </div>
             </div>
@@ -155,86 +180,74 @@ export class BattleHud {
         : '';
 
     this.container.innerHTML = `
-      <div class="ah-top-row">
-        <!-- Topo Esquerdo: Jogador + Mini Slots da Equipe -->
-        <div class="ah-player-col">
-          <div class="ah-fighter-card ah-fighter-card--player">
-            <div class="ah-portrait">
+      <div class="px-top-row">
+        <!-- Topo Esquerdo: Card Retrô do Jogador + Mini Slots -->
+        <div class="px-player-col">
+          <div class="px-card px-card--player">
+            <div class="px-portrait">
               <img src="${esc(p.pokemon.species.sprite_front_url)}" alt="${esc(p.pokemon.nickname)}" />
             </div>
-            <div class="ah-fighter-meta">
-              <div class="ah-fighter-head">
-                <strong>${esc(p.pokemon.nickname)}</strong>
-                <span class="ah-lv">Lv.${p.pokemon.level}</span>
+            <div class="px-card-body">
+              <div class="px-card-head">
+                <span class="px-poke-name">${esc(p.pokemon.nickname.toUpperCase())}</span>
+                <span class="px-poke-lv">LV.${p.pokemon.level}</span>
               </div>
-              <div class="ah-types">
-                <span class="ah-type-pill">${esc(p.pokemon.species.type_primary)}</span>
-                ${p.pokemon.species.type_secondary ? `<span class="ah-type-pill">${esc(p.pokemon.species.type_secondary)}</span>` : ''}
+              <div class="px-types">
+                <span class="px-type-badge">${esc(p.pokemon.species.type_primary.toUpperCase())}</span>
+                ${p.pokemon.species.type_secondary ? `<span class="px-type-badge">${esc(p.pokemon.species.type_secondary.toUpperCase())}</span>` : ''}
               </div>
-              <div class="ah-hp-bar">
-                <div class="ah-hp-fill ${hpColorClass(p.hp, p.maxHp)}" style="width:${pPct}%"></div>
-              </div>
-              <div class="ah-hp-text">${p.hp} / ${p.maxHp} HP</div>
+              ${segmentedHpHtml(p.hp, p.maxHp)}
+              <div class="px-hp-num">${p.hp}/${p.maxHp} HP</div>
             </div>
           </div>
 
-          <div class="ah-party-row">${partySlotsHtml}</div>
+          <div class="px-party-row">${partySlotsHtml}</div>
         </div>
 
-        <!-- Topo Centro: Relógio + Modo + Botão Fugir -->
-        <div class="ah-center-col">
-          <div class="ah-clock-pill">
-            <span class="ah-mode-tag ah-mode-tag--${snap.opponentType.toLowerCase()}">
-              ${snap.opponentType === 'WILD' ? 'SELVAGEM' : 'TREINADOR'}
+        <!-- Topo Centro: Relógio Compacto Pixelado -->
+        <div class="px-center-col">
+          <div class="px-clock-box">
+            <span class="px-mode-badge px-mode-badge--${snap.opponentType.toLowerCase()}">
+              ${snap.opponentType === 'WILD' ? 'WILD' : 'TRAINER'}
             </span>
-            <span class="ah-clock-time">${formatClock(snap.elapsedSeconds)}</span>
-            <button
-              type="button"
-              class="ah-flee-btn"
-              data-hud-action="flee"
-              title="${snap.opponentType === 'TRAINER' ? 'Bloqueado contra treinadores' : 'Fugir da batalha (ESC)'}"
-            >
-              ESC · Fugir
-            </button>
+            <span class="px-clock-val">${formatClock(snap.elapsedSeconds)}</span>
+            <button type="button" class="px-flee-btn" data-hud-action="flee">ESC</button>
           </div>
-          ${this.noticeText ? `<div class="ah-notice">${esc(this.noticeText)}</div>` : ''}
+          ${this.noticeText ? `<div class="px-notice">${esc(this.noticeText)}</div>` : ''}
         </div>
 
-        <!-- Topo Direito: Oponente + Faixa de Golpe -->
-        <div class="ah-opponent-col">
-          <div class="ah-fighter-card ah-fighter-card--opponent">
-            <div class="ah-fighter-meta ah-fighter-meta--right">
-              <div class="ah-fighter-head">
-                <span class="ah-lv">Lv.${o.pokemon.level}</span>
-                <strong>${esc(o.pokemon.nickname)}</strong>
+        <!-- Topo Direito: Card Retrô do Oponente + Faixa de Golpe -->
+        <div class="px-opponent-col">
+          <div class="px-card px-card--opponent">
+            <div class="px-card-body px-card-body--right">
+              <div class="px-card-head">
+                <span class="px-poke-lv">LV.${o.pokemon.level}</span>
+                <span class="px-poke-name">${esc(o.pokemon.nickname.toUpperCase())}</span>
               </div>
-              <div class="ah-types ah-types--right">
+              <div class="px-types px-types--right">
                 ${oppDotsHtml}
-                <span class="ah-type-pill">${esc(o.pokemon.species.type_primary)}</span>
-                ${o.pokemon.species.type_secondary ? `<span class="ah-type-pill">${esc(o.pokemon.species.type_secondary)}</span>` : ''}
+                <span class="px-type-badge">${esc(o.pokemon.species.type_primary.toUpperCase())}</span>
+                ${o.pokemon.species.type_secondary ? `<span class="px-type-badge">${esc(o.pokemon.species.type_secondary.toUpperCase())}</span>` : ''}
               </div>
-              <div class="ah-hp-bar">
-                <div class="ah-hp-fill ${hpColorClass(o.hp, o.maxHp)}" style="width:${oPct}%"></div>
-              </div>
-              <div class="ah-hp-text">${o.hp} / ${o.maxHp} HP</div>
+              ${segmentedHpHtml(o.hp, o.maxHp)}
+              <div class="px-hp-num">${o.hp}/${o.maxHp} HP</div>
             </div>
-            <div class="ah-portrait ah-portrait--opp">
+            <div class="px-portrait px-portrait--opp">
               <img src="${esc(o.pokemon.species.sprite_front_url)}" alt="${esc(o.pokemon.nickname)}" />
             </div>
           </div>
 
           ${
             snap.opponentMoveBanner
-              ? `<div class="ah-opp-banner">${esc(snap.opponentMoveBanner)}</div>`
+              ? `<div class="px-opp-banner">${esc(snap.opponentMoveBanner)}</div>`
               : ''
           }
         </div>
       </div>
 
-      <!-- Rodapé Central: Barra de 5 Habilidades -->
-      <div class="ah-bottom-row">
-        <div class="ah-controls-hint">WASD Mover · Mouse Mirar · 1–6 Trocar</div>
-        <div class="ah-ability-bar">${abilitiesHtml}</div>
+      <!-- Rodapé Compacto: Barra de 5 Habilidades Pixeladas -->
+      <div class="px-bottom-row">
+        <div class="px-ability-bar">${abilitiesHtml}</div>
       </div>
 
       ${endOverlayHtml}

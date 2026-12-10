@@ -1,12 +1,12 @@
 /* ============================================================================
-   ARENA ACTION 2.5D + HUD COMPETITIVA (FULLSCREEN OVERLAY)
+   ARENA ACTION 2.5D — ESTÉTICA 100% PIXEL ART RETRÔ (ZERO BORDER-RADIUS)
    ============================================================================ */
 .battle-overlay-root {
   position: fixed;
   inset: 0;
   z-index: 9999;
   display: none;
-  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+  font-family: 'Press Start 2P', monospace;
   user-select: none;
 }
 
@@ -19,14 +19,16 @@
   width: 100vw;
   height: 100dvh;
   overflow: hidden;
-  background: #0d1b1e;
+  background: #0b1220;
 }
 
 .arena-canvas {
   display: block;
-  width: 100%;
-  height: 100%;
+  width: 100vw;
+  height: 100dvh;
   cursor: none;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
 .arena-hud-layer {
@@ -36,489 +38,479 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 14px 20px 16px;
+  padding: 10px 14px 6px;
 }
 
-/* Top Row */
-.ah-top-row {
+/* ============================================================================
+   TOPO: CARDS PIXELADOS + RELÓGIO
+   ============================================================================ */
+.px-top-row {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: start;
-  gap: 14px;
+  gap: 10px;
 }
 
-.ah-player-col {
+.px-player-col {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: 6px;
 }
 
-.ah-opponent-col {
+.px-opponent-col {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 8px;
+  gap: 6px;
 }
 
-.ah-center-col {
+.px-center-col {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
-.ah-fighter-card {
+/* Card Retrô com Borda Dupla Pixelada */
+.px-card {
   pointer-events: auto;
   display: flex;
   align-items: center;
-  gap: 12px;
-  width: min(330px, 34vw);
-  padding: 10px 14px;
-  border-radius: 18px;
-  background: rgba(15, 23, 42, 0.84);
-  backdrop-filter: blur(12px);
-  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  gap: 10px;
+  width: min(306px, 34vw);
+  padding: 8px 10px;
+  border-radius: 0;
+  background: #0d1526;
   color: #f8fafc;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
 }
 
-.ah-fighter-card--player {
-  border-left: 4px solid #38bdf8;
+.px-card--player {
+  border: 2px solid #facc15;
+  box-shadow: 0 0 0 2px #0b1220, 0 0 0 4px #2563eb, 4px 4px 0 2px rgba(0, 0, 0, 0.55);
 }
 
-.ah-fighter-card--opponent {
-  border-right: 4px solid #f43f5e;
+.px-card--opponent {
+  border: 2px solid #a855f7;
+  box-shadow: 0 0 0 2px #0b1220, 0 0 0 4px #dc2626, 4px 4px 0 2px rgba(0, 0, 0, 0.55);
 }
 
-.ah-portrait {
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
-  background: radial-gradient(circle, rgba(56, 189, 248, 0.25), rgba(15, 23, 42, 0.9));
-  border: 1px solid rgba(255, 255, 255, 0.16);
+.px-portrait {
+  width: 46px;
+  height: 46px;
+  border-radius: 0;
+  background: #172542;
+  border: 2px solid #38bdf8;
   display: grid;
   place-items: center;
   flex-shrink: 0;
 }
 
-.ah-portrait--opp {
-  background: radial-gradient(circle, rgba(244, 63, 94, 0.25), rgba(15, 23, 42, 0.9));
+.px-portrait--opp {
+  background: #2b1530;
+  border-color: #f43f5e;
 }
 
-.ah-portrait img {
-  width: 52px;
-  height: 52px;
+.px-portrait img {
+  width: 42px;
+  height: 42px;
   object-fit: contain;
   image-rendering: pixelated;
 }
 
-.ah-fighter-meta {
+.px-card-body {
   flex: 1;
   min-width: 0;
 }
 
-.ah-fighter-meta--right {
+.px-card-body--right {
   text-align: right;
 }
 
-.ah-fighter-head {
+.px-card-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  margin-bottom: 4px;
 }
 
-.ah-fighter-head strong {
-  font-size: 1rem;
-  font-weight: 800;
+.px-poke-name {
+  font-size: 9px;
+  color: #f8fafc;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.ah-lv {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: #cbd5e1;
+.px-poke-lv {
+  font-size: 8px;
+  color: #facc15;
+  flex-shrink: 0;
 }
 
-.ah-types {
+.px-types {
   display: flex;
   align-items: center;
-  gap: 5px;
-  margin: 3px 0 6px;
+  gap: 4px;
+  margin-bottom: 5px;
 }
 
-.ah-types--right {
+.px-types--right {
   justify-content: flex-end;
 }
 
-.ah-type-pill {
-  font-size: 0.65rem;
-  font-weight: 800;
-  text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
+.px-type-badge {
+  font-size: 7px;
+  padding: 2px 5px;
+  border-radius: 0;
+  background: #1e293b;
+  border: 1px solid #64748b;
   color: #e2e8f0;
 }
 
-.ah-hp-bar {
-  position: relative;
-  height: 11px;
-  border-radius: 999px;
-  background: rgba(30, 41, 59, 0.95);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  overflow: hidden;
+/* Barra de HP Segmentada em Bloquinhos Pixelados */
+.px-hp-bar {
+  display: grid;
+  grid-template-columns: repeat(14, 1fr);
+  gap: 2px;
+  padding: 2px;
+  background: #060b14;
+  border: 2px solid #334155;
 }
 
-.ah-hp-fill {
-  height: 100%;
-  border-radius: 999px;
-  transition: width 0.14s ease-out, background-color 0.25s ease;
-  background-image: repeating-linear-gradient(
-    90deg,
-    transparent,
-    transparent 22px,
-    rgba(15, 23, 42, 0.28) 22px,
-    rgba(15, 23, 42, 0.28) 24px
-  );
+.px-hp-seg {
+  height: 8px;
+  background: #1e293b;
 }
 
-.ah-hp--high { background-color: #22c55e; }
-.ah-hp--mid { background-color: #f59e0b; }
-.ah-hp--low { background-color: #ef4444; }
+.px-hp-seg.is-lit.is-high { background: #22c55e; }
+.px-hp-seg.is-lit.is-mid { background: #facc15; }
+.px-hp-seg.is-lit.is-low { background: #ef4444; }
 
-.ah-hp-text {
-  font-size: 0.76rem;
-  font-weight: 800;
-  color: #e2e8f0;
+.px-hp-num {
+  font-size: 7px;
+  color: #cbd5e1;
   margin-top: 4px;
-  font-variant-numeric: tabular-nums;
 }
 
-/* Mini slots da equipe (1-6) */
-.ah-party-row {
+/* Mini-slots da Equipe (Quadrados Pixelados 1-6) */
+.px-party-row {
   pointer-events: auto;
   display: flex;
-  gap: 6px;
+  gap: 4px;
 }
 
-.ah-party-slot {
+.px-party-slot {
   position: relative;
-  width: 48px;
-  height: 50px;
-  padding: 3px;
-  border-radius: 12px;
-  border: 1.5px solid rgba(255, 255, 255, 0.22);
-  background: rgba(15, 23, 42, 0.8);
+  width: 38px;
+  height: 40px;
+  padding: 2px;
+  border-radius: 0;
+  border: 2px solid #475569;
+  background: #0d1526;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  transition: transform 0.14s ease, border-color 0.14s ease;
+  justify-content: space-between;
 }
 
-.ah-party-slot:hover:not(:disabled) {
-  transform: translateY(-2px);
+.px-party-slot:hover:not(:disabled) {
+  border-color: #facc15;
+  background: #172542;
+}
+
+.px-party-slot.is-active {
   border-color: #38bdf8;
+  background: #143252;
 }
 
-.ah-party-slot.is-active {
-  border-color: #38bdf8;
-  background: rgba(14, 116, 144, 0.55);
-}
-
-.ah-party-slot.is-fainted {
+.px-party-slot.is-fainted {
   opacity: 0.42;
   filter: grayscale(1);
   cursor: not-allowed;
 }
 
-.ah-slot-key {
+.px-slot-num {
   position: absolute;
   top: 2px;
-  left: 4px;
-  font-size: 0.62rem;
-  font-weight: 800;
+  left: 3px;
+  font-size: 6px;
   color: #94a3b8;
 }
 
-.ah-party-slot img {
-  width: 32px;
-  height: 32px;
+.px-party-slot img {
+  width: 26px;
+  height: 26px;
   object-fit: contain;
   image-rendering: pixelated;
 }
 
-.ah-mini-hp {
+.px-mini-hp {
   width: 100%;
   height: 4px;
-  border-radius: 999px;
-  background: #334155;
-  overflow: hidden;
+  background: #1e293b;
+  border: 1px solid #060b14;
 }
 
-.ah-mini-hp > div {
+.px-mini-hp > div {
   height: 100%;
   background: #22c55e;
 }
 
-/* Clock & Mode */
-.ah-clock-pill {
+/* Relógio Pixelado Central */
+.px-clock-box {
   pointer-events: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.86);
-  backdrop-filter: blur(10px);
-  border: 1.5px solid rgba(255, 255, 255, 0.2);
-  color: #fff;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 0;
+  background: #0d1526;
+  border: 2px solid #cbd5e1;
+  box-shadow: 0 0 0 2px #060b14, 3px 3px 0 1px rgba(0, 0, 0, 0.5);
+  color: #f8fafc;
 }
 
-.ah-mode-tag {
-  font-size: 0.68rem;
-  font-weight: 800;
-  padding: 3px 8px;
-  border-radius: 999px;
-  letter-spacing: 0.06em;
+.px-mode-badge {
+  font-size: 7px;
+  padding: 3px 5px;
+  border-radius: 0;
 }
-.ah-mode-tag--wild { background: #16a34a; color: #fff; }
-.ah-mode-tag--trainer { background: #dc2626; color: #fff; }
+.px-mode-badge--wild { background: #16a34a; color: #fff; }
+.px-mode-badge--trainer { background: #dc2626; color: #fff; }
 
-.ah-clock-time {
-  font-size: 1.05rem;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
+.px-clock-val {
+  font-size: 11px;
+  color: #facc15;
 }
 
-.ah-flee-btn {
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(255, 255, 255, 0.1);
-  color: #e2e8f0;
+.px-flee-btn {
+  padding: 3px 6px;
+  border-radius: 0;
+  border: 2px solid #64748b;
+  background: #1e293b;
+  color: #f8fafc;
   font-family: inherit;
-  font-size: 0.72rem;
-  font-weight: 700;
+  font-size: 7px;
   cursor: pointer;
 }
 
-.ah-flee-btn:hover {
-  background: rgba(239, 68, 68, 0.4);
-  border-color: #fca5a5;
+.px-flee-btn:hover {
+  border-color: #ef4444;
+  background: #7f1d1d;
 }
 
-.ah-notice {
-  padding: 7px 16px;
-  border-radius: 999px;
-  background: rgba(220, 38, 38, 0.92);
+.px-notice {
+  padding: 5px 10px;
+  border-radius: 0;
+  background: #991b1b;
+  border: 2px solid #fca5a5;
   color: #fff;
-  font-size: 0.82rem;
-  font-weight: 700;
-  box-shadow: 0 8px 20px rgba(220, 38, 38, 0.35);
+  font-size: 7px;
 }
 
-/* Opponent attack banner & pokeball dots */
-.ah-opp-dots {
+.px-opp-dots {
   display: flex;
-  gap: 4px;
+  gap: 3px;
   margin-right: 4px;
 }
 
-.ah-opp-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.5);
+.px-opp-dot {
+  width: 7px;
+  height: 7px;
+  border: 1px solid #f8fafc;
 }
-.ah-opp-dot.is-alive { background: #ef4444; }
-.ah-opp-dot.is-fainted { background: #475569; }
+.px-opp-dot.is-alive { background: #ef4444; }
+.px-opp-dot.is-fainted { background: #334155; }
 
-.ah-opp-banner {
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, rgba(220, 38, 38, 0.92), rgba(153, 27, 27, 0.92));
-  border: 1px solid rgba(254, 202, 202, 0.5);
-  color: #fff;
-  font-size: 0.8rem;
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  box-shadow: 0 8px 20px rgba(220, 38, 38, 0.35);
+.px-opp-banner {
+  padding: 5px 10px;
+  border-radius: 0;
+  background: #7f1d1d;
+  border: 2px solid #f87171;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.5);
+  color: #fef2f2;
+  font-size: 8px;
 }
 
-/* Rodapé Central: Barra de 5 Habilidades */
-.ah-bottom-row {
+/* ============================================================================
+   RODAPÉ: BARRA COMPACTA COM CARDS SÓLIDOS VIBRANTES (POKÉMON ARENA 2D)
+   ============================================================================ */
+.px-bottom-row {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  justify-content: center;
+  align-items: flex-end;
 }
 
-.ah-controls-hint {
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: rgba(241, 245, 249, 0.82);
-  background: rgba(15, 23, 42, 0.55);
-  padding: 3px 12px;
-  border-radius: 999px;
-  letter-spacing: 0.03em;
-}
-
-.ah-ability-bar {
+.px-ability-bar {
   display: flex;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: 20px;
-  background: rgba(15, 23, 42, 0.86);
-  backdrop-filter: blur(12px);
-  border: 1.5px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4);
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 0;
+  background: #0b1220;
+  border: 3px solid #060b14;
+  box-shadow: 0 0 0 2px #cbd5e1, 0 4px 0 2px rgba(0, 0, 0, 0.55);
 }
 
-.ah-ability {
+.px-ability {
   position: relative;
-  width: 118px;
-  height: 70px;
-  padding: 7px 9px;
-  border-radius: 14px;
-  background: rgba(30, 41, 59, 0.9);
-  border: 2px solid var(--ab-color, #38bdf8);
-  color: #fff;
+  width: 108px;
+  height: 52px;
+  padding: 6px 7px;
+  border-radius: 0;
+  background: var(--ab-color, #22c55e);
+  border: 3px solid #0b1220;
+  box-shadow: inset 2px 2px 0 rgba(255, 255, 255, 0.4), inset -2px -2px 0 rgba(0, 0, 0, 0.28);
+  color: #0b1220;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   overflow: hidden;
 }
 
-.ah-ability.is-cooling {
-  border-color: rgba(148, 163, 184, 0.35);
+.px-ability.is-cooling {
+  filter: saturate(0.55) brightness(0.85);
 }
 
-.ah-ability.is-ult-ready {
-  box-shadow: 0 0 18px rgba(250, 204, 21, 0.7);
-  animation: ultPulse 1.2s infinite;
+.px-ability.is-ult-ready {
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 255, 255, 0.65),
+    inset -2px -2px 0 rgba(0, 0, 0, 0.3),
+    0 0 12px rgba(250, 204, 21, 0.85);
 }
 
-@keyframes ultPulse {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2px); }
-}
-
-.ah-ability-key {
-  font-size: 0.66rem;
-  font-weight: 900;
-  color: var(--ab-color, #38bdf8);
-  letter-spacing: 0.06em;
+.px-ab-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   z-index: 2;
 }
 
-.ah-ability-name {
-  font-size: 0.78rem;
-  font-weight: 800;
-  line-height: 1.15;
-  z-index: 2;
+.px-key-svg {
+  width: 13px;
+  height: 15px;
 }
 
-.ah-ability-status {
-  font-size: 0.68rem;
-  font-weight: 800;
-  color: #cbd5e1;
-  z-index: 2;
+.px-key-cap {
+  display: inline-block;
+  padding: 2px 4px;
+  background: #0b1220;
+  border: 1px solid #f8fafc;
+  color: #f8fafc;
+  font-size: 7px;
 }
 
-.ah-cd-overlay {
+.px-key-cap--wide {
+  padding: 2px 5px;
+}
+
+.px-ab-state {
+  font-size: 7px;
+  padding: 2px 4px;
+  background: rgba(11, 18, 32, 0.82);
+  color: #facc15;
+}
+
+.px-ab-name {
+  font-size: 8px;
+  color: #0b1220;
+  text-shadow: 1px 1px 0 rgba(255, 255, 255, 0.45);
+  z-index: 2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.px-cd-mask {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(2, 6, 23, 0.72);
+  background: rgba(6, 11, 20, 0.68);
+  border-top: 2px solid #f8fafc;
   z-index: 1;
-  transition: height 0.08s linear;
 }
 
-/* Tela de Carregamento / Erro / Fim de Batalha */
+/* ============================================================================
+   MODAIS RETRÔ (CARREGAMENTO / ERRO / FIM DE BATALHA)
+   ============================================================================ */
 .arena-status-screen,
-.ah-end-backdrop {
+.px-end-backdrop {
   position: fixed;
   inset: 0;
   z-index: 50;
   pointer-events: auto;
-  background: rgba(15, 23, 42, 0.72);
-  backdrop-filter: blur(8px);
+  background: rgba(6, 11, 20, 0.8);
   display: grid;
   place-items: center;
-  padding: 20px;
+  padding: 16px;
 }
 
 .arena-status-card,
-.ah-end-card {
-  width: min(460px, 100%);
-  padding: 28px;
-  border-radius: 24px;
-  background: #ffffff;
-  color: #0f172a;
+.px-end-box {
+  width: min(440px, 100%);
+  padding: 22px;
+  border-radius: 0;
+  background: #0d1526;
+  border: 3px solid #facc15;
+  box-shadow: 0 0 0 3px #060b14, 6px 6px 0 rgba(0, 0, 0, 0.6);
+  color: #f8fafc;
   text-align: center;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
 }
 
-.ah-end-badge {
+.px-end-tag {
   display: inline-block;
-  padding: 5px 14px;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 900;
-  letter-spacing: 0.06em;
-  margin-bottom: 10px;
+  padding: 4px 10px;
+  font-size: 9px;
+  margin-bottom: 12px;
 }
-.ah-end-badge--player_won { background: #dcfce7; color: #166534; }
-.ah-end-badge--opponent_won { background: #fee2e2; color: #991b1b; }
-.ah-end-badge--escaped { background: #e0f2fe; color: #075985; }
+.px-end-tag--player_won { background: #16a34a; color: #fff; }
+.px-end-tag--opponent_won { background: #dc2626; color: #fff; }
+.px-end-tag--escaped { background: #0284c7; color: #fff; }
 
 .arena-status-card h3,
-.ah-end-card h3 {
-  margin: 0 0 8px;
-  font-size: 1.3rem;
-  font-weight: 800;
-}
-
-.arena-status-card p,
-.ah-end-card p {
-  margin: 0 0 20px;
-  font-size: 0.92rem;
-  color: #475569;
+.px-end-box h3 {
+  margin: 0 0 10px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
+.arena-status-card p,
+.px-end-box p {
+  margin: 0 0 18px;
+  font-size: 8px;
+  color: #cbd5e1;
+  line-height: 1.7;
+}
+
+.px-end-actions,
 .ah-end-actions {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
+.px-btn,
 .ah-btn {
-  padding: 12px 18px;
-  border-radius: 999px;
-  border: none;
+  padding: 10px 14px;
+  border-radius: 0;
   font-family: inherit;
-  font-size: 0.92rem;
-  font-weight: 800;
+  font-size: 9px;
   cursor: pointer;
 }
 
+.px-btn--primary,
 .ah-btn--primary {
-  background: linear-gradient(135deg, #16a34a, #15803d);
+  background: #16a34a;
+  border: 2px solid #86efac;
   color: #fff;
-  box-shadow: 0 8px 18px rgba(22, 163, 74, 0.34);
 }
 
+.px-btn--secondary,
 .ah-btn--secondary {
-  background: #f1f5f9;
-  color: #0f172a;
-  border: 1.5px solid #cbd5e1;
+  background: #1e293b;
+  border: 2px solid #94a3b8;
+  color: #f8fafc;
 }
