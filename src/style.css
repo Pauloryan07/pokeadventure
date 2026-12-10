@@ -28,10 +28,18 @@ body {
 .header-wordmark { display: block; width: min(220px, 28vw); height: 28px; object-fit: contain; object-position: left center; image-rendering: pixelated; }
 .topbar-tag { margin-left: auto; border: 2px solid #07152f; padding: 8px 11px; color: var(--cream); background: var(--blue); box-shadow: 3px 3px 0 #07152f; font-size: 9px; }
 .status-dot { display: inline-block; width: 7px; height: 7px; margin: 0 6px 1px 0; background: var(--green); box-shadow: 1px 1px 0 #12293e; }
-.game-layout { display: grid; grid-template-columns: minmax(0, 1fr) 286px; gap: 15px; align-items: stretch; }
+.game-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 15px; align-items: stretch; }
 .game-frame { position: relative; overflow: hidden; min-width: 0; border: 4px solid var(--ink); background: #4bb7f1; box-shadow: 0 0 0 3px #2e80d1, 7px 7px 0 #07152f, 0 20px 60px #0006; }
 #game { position: relative; width: 100%; aspect-ratio: 5 / 3; overflow: hidden; background: #74a765; }
 #game > canvas { display: block; width: 100% !important; height: 100% !important; image-rendering: pixelated; }
+.party-indicator { position: absolute; z-index: 24; top: 51px; right: 13px; width: min(510px, 84vw); padding: 0; background: transparent; pointer-events: none; }
+.party-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
+.party-slot { position: relative; min-width: 0; min-height: 104px; }
+.party-ball { position: absolute; bottom: 2px; left: 50%; width: 64px; height: 64px; transform: translateX(-50%); border: 4px solid #091832; border-radius: 50%; background: linear-gradient(to bottom, #e94c48 0 43%, #101b2b 43% 56%, #fff8dc 56% 100%); box-shadow: 2px 3px 0 #07152f; }
+.party-ball-center { position: absolute; top: 50%; left: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); border: 4px solid #091832; border-radius: 50%; background: #fff8dc; }
+.party-sprite { position: absolute; z-index: 1; bottom: 25px; left: 50%; width: 78px; height: 78px; transform: translateX(-50%); object-fit: contain; image-rendering: pixelated; filter: drop-shadow(1px 2px 0 #07152f); }
+.money-indicator { position: absolute; z-index: 24; bottom: 12px; left: 13px; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 10px; border: 2px solid var(--ink); background: #153052eF; box-shadow: 2px 2px 0 #07152f; color: #fff8dc; font: 900 12px 'Courier New', monospace; }
+.money-coin { display: grid; place-items: center; width: 22px; height: 22px; border: 2px solid #8c5717; border-radius: 50%; background: var(--gold); color: #5d3510; font-size: 13px; }
 .frame-screen { position: absolute; z-index: 50; inset: 0; overflow: hidden; background: #050a24; }
 .frame-screen[hidden] { display: none !important; }
 .frame-screen iframe { display: block; width: 100%; height: 100%; border: 0; }
@@ -230,7 +238,6 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
 @media (max-width: 850px) {
   .page-shell { width: min(720px, calc(100% - 28px)); padding-top: 18px; }
   .game-layout { grid-template-columns: 1fr; gap: 18px; }
-  .side-panel { min-height: 340px; }
   .title-screen { padding: 8px 12px; }
   .inventory-panel { width: 94%; height: 92%; min-height: 0; border-width: 3px; }
   .inventory-tabs { gap: 5px; padding: 8px 7px; }
@@ -245,6 +252,13 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
   .brand-mark { width: 40px; height: 40px; }
   .header-wordmark { width: 165px; height: 21px; }
   .topbar-tag { padding: 6px 7px; font-size: 8px; }
+  .party-indicator { top: 43px; right: 6px; width: min(470px, 92vw); }
+  .party-grid { gap: 0; }
+  .party-slot { min-height: 82px; }
+  .party-ball { bottom: 2px; width: clamp(40px, 11vw, 54px); height: clamp(40px, 11vw, 54px); border-width: 3px; }
+  .party-ball-center { width: 18px; height: 18px; border-width: 3px; }
+  .party-sprite { bottom: 20px; width: clamp(52px, 14vw, 66px); height: clamp(52px, 14vw, 66px); }
+  .money-indicator { bottom: 6px; left: 6px; min-height: 30px; padding: 3px 7px; font-size: 10px; }
   .game-frame { border-width: 3px; box-shadow: 0 0 0 2px #2e80d1, 4px 4px 0 #07152f; }
   .title-logo { width: min(96%, 560px); max-height: 58%; }
   .inventory-header { gap: 7px; min-height: 48px; padding: 5px 8px; }

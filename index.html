@@ -25,6 +25,14 @@
         <div class="game-frame">
           <div id="game">
 
+            <section id="party-indicator" class="party-indicator" aria-label="Time atual">
+              <div id="party-grid" class="party-grid" role="list" aria-label="Pokémon da equipe"></div>
+            </section>
+            <div class="money-indicator" aria-label="Dinheiro do treinador">
+              <span class="money-coin" aria-hidden="true">₽</span>
+              <strong id="money-value">3.000</strong>
+            </div>
+
             <!-- ============ MENU PRINCIPAL ============ -->
             <section id="title-screen" class="title-screen is-hidden" aria-label="Menu principal PokeAdventure">
               <span class="cloud cloud-a"></span><span class="cloud cloud-b"></span><span class="cloud cloud-c"></span>
@@ -114,32 +122,6 @@
           <div class="frame-caption"><span>HOENN · LITTLEROOT</span><span>● 49 MAPAS</span></div>
         </div>
 
-        <aside class="side-panel">
-          <div class="panel-heading"><span class="panel-icon">⌖</span><span>GUIA DE CAMPO</span></div>
-          <h2>Uma nova jornada</h2>
-          <p class="intro">Saia de Littleroot, atravesse Hoenn e descubra os Pokémon de cada rota.</p>
-
-          <div class="side-trainer">
-            <canvas id="side-trainer-sprite" class="pixel-canvas" width="16" height="32"></canvas>
-            <div><span class="card-label">TREINADOR</span><strong id="side-trainer-name">—</strong></div>
-          </div>
-
-          <div class="objective-card">
-            <div class="objective-icon">↗</div>
-            <div><span class="card-label">OBJETIVO</span><strong>Explore as rotas de Hoenn</strong></div>
-          </div>
-
-          <div class="divider"></div>
-          <p class="section-label">CONTROLES</p>
-          <div class="control-row"><span class="key-cluster"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Mover personagem</span></div>
-          <div class="control-row"><span class="key-cluster"><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span><span>Também funciona</span></div>
-          <div class="control-row"><span class="key-cluster"><kbd>SHIFT</kbd></span><span>Clique para ligar / desligar corrida</span></div>
-          <div class="control-row"><span class="key-cluster"><kbd>ESPAÇO</kbd></span><span>Conversar / avançar</span></div>
-          <div class="control-row"><span class="key-cluster"><kbd>TAB</kbd></span><span>Perfil, time, mochila, Pokédex e mapa</span></div>
-
-          <div class="mini-tip"><span>✦</span><p>Pokémon nativos de cada rota caminham na grama alta. Sprites carregados localmente.</p></div>
-          <div class="panel-footer">FEITO PARA JOGAR NO NAVEGADOR <span>v0.2</span></div>
-        </aside>
       </section>
       <footer class="page-footer"><span>UM PEQUENO MUNDO, UMA GRANDE AVENTURA.</span><span>ESC · PAUSAR / VOLTAR AO MENU</span></footer>
     </main>

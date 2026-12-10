@@ -52,6 +52,10 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const battleApi = {
+  getTeam(trainerId = 1): Promise<PlayerPokemon[]> {
+    return request<PlayerPokemon[]>(`/team?trainerId=${trainerId}`);
+  },
+
   startBattle(params: StartBattleParams): Promise<BattleStateDTO> {
     return request<BattleStateDTO>('/battles/start', {
       method: 'POST',
