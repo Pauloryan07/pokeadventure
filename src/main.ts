@@ -290,18 +290,14 @@ class RouteScene extends Phaser.Scene {
     this.createPokemonAnimations();
     this.createLocationMap('littleroot');
     this.locationLabel = this.add.text(26, 22, '', {
-      fontFamily: 'monospace', fontSize: '12px', color: '#f3f3d8',
+      fontFamily: 'monospace', fontSize: '15px', color: '#f3f3d8',
       backgroundColor: '#203c32dd', padding: { x: 10, y: 7 },
     }).setDepth(20).setScrollFactor(0);
     this.updateLocationLabel();
     this.runStateLabel = this.add.text(VIEW_WIDTH - 168, 22, 'CORRIDA OFF', {
-      fontFamily: 'monospace', fontSize: '10px', color: '#f3f3d8',
+      fontFamily: 'monospace', fontSize: '13px', color: '#f3f3d8',
       backgroundColor: '#203c32dd', padding: { x: 9, y: 7 },
     }).setDepth(20).setScrollFactor(0);
-    this.add.text((this.scale.width - 24) / this.cameras.main.zoom, (this.scale.height - 20) / this.cameras.main.zoom, 'SETAS / WASD  ·  SHIFT ALTERNA CORRIDA  ·  ESPAÇO INTERAGE  ·  SAÍDAS NAS BORDAS', {
-      fontFamily: 'monospace', fontSize: '9px', color: '#eef4d9',
-      backgroundColor: '#203c32cc', padding: { x: 9, y: 6 },
-    }).setOrigin(1, 0).setDepth(20).setScrollFactor(0);
     // Start beside the house path, not on top of the fixed map-person marker.
     this.createPlayer(10 * TILE + TILE / 2, 13 * TILE + TILE / 2);
     this.setupTitleMenu();
@@ -738,7 +734,7 @@ class RouteScene extends Phaser.Scene {
     g.fillStyle(0x49392e).fillRect(signX + 5, platformY - 12, 38, 44);
     g.fillStyle(0xe7d9b5).fillRect(signX + 9, platformY - 8, 30, 26);
     station.add(this.add.text(signX + 24, platformY + 5, 'STATION', {
-      fontFamily: 'monospace', fontSize: '6px', color: '#293e3c', fontStyle: 'bold',
+      fontFamily: 'monospace', fontSize: '8px', color: '#293e3c', fontStyle: 'bold',
     }).setOrigin(0.5));
     g.fillStyle(0x49392e).fillRect(signX + 22, platformY + 18, 5, 17);
 
@@ -758,7 +754,7 @@ class RouteScene extends Phaser.Scene {
     g.fillStyle(0xe7c45b).fillRect(doorLocalX - 2, 118, 4, 4);
     g.fillStyle(0xe5d0a1).fillRect(0, 141, buildingWidth, 7);
     station.add(this.add.text(buildingWidth / 2, 55, 'HOENN STATION', {
-      fontFamily: 'monospace', fontSize: '10px', color: '#fff0cf', stroke: '#263b3d', strokeThickness: 3,
+      fontFamily: 'monospace', fontSize: '13px', color: '#fff0cf', stroke: '#263b3d', strokeThickness: 3,
     }).setOrigin(0.5));
     this.stationArt = station;
   }
@@ -1106,7 +1102,7 @@ class RouteScene extends Phaser.Scene {
       const badgeBg = this.add.circle(0, -TILE - 12, 10, 0xdc2626, 0.95).setStrokeStyle(1.5, 0xffffff);
       const badgeText = this.add.text(0, -TILE - 12, '!', {
         fontFamily: 'monospace',
-        fontSize: '12px',
+        fontSize: '15px',
         fontStyle: 'bold',
         color: '#ffffff',
       }).setOrigin(0.5);
@@ -1156,16 +1152,20 @@ class RouteScene extends Phaser.Scene {
     const trainer = this.findAdjacentTrainer();
     if (trainer) {
       this.pendingEncounter = { type: 'TRAINER', trainerName: trainer.name };
+      const { width: viewWidth, height: viewHeight } = this.getHudViewport();
+      const panelWidth = Math.min(900, viewWidth - 40);
+      const panelLeft = (viewWidth - panelWidth) / 2;
+      const panelBottom = viewHeight - 24;
       const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
-      box.add(this.add.rectangle(480, 504, 900, 92, 0x17252a, 0.96).setStrokeStyle(2, 0xfca5a5));
-      box.add(this.add.text(60, 474, `TREINADOR · ${trainer.name.toUpperCase()}`, {
-        fontFamily: 'monospace', fontSize: '11px', color: '#fca5a5',
+      box.add(this.add.rectangle(viewWidth / 2, panelBottom - 46, panelWidth, 92, 0x17252a, 0.96).setStrokeStyle(2, 0xfca5a5));
+      box.add(this.add.text(panelLeft + 40, panelBottom - 76, `TREINADOR · ${trainer.name.toUpperCase()}`, {
+        fontFamily: 'monospace', fontSize: '14px', color: '#fca5a5',
       }));
-      box.add(this.add.text(60, 494, trainer.challengeText, {
-        fontFamily: 'sans-serif', fontSize: '15px', color: '#f2f0dc', wordWrap: { width: 780 },
+      box.add(this.add.text(panelLeft + 40, panelBottom - 56, trainer.challengeText, {
+        fontFamily: 'sans-serif', fontSize: '19px', color: '#f2f0dc', wordWrap: { width: panelWidth - 120 },
       }));
-      box.add(this.add.text(792, 530, 'ESPAÇO · BATALHAR ›', {
-        fontFamily: 'monospace', fontSize: '9px', color: '#fca5a5',
+      box.add(this.add.text(panelLeft + panelWidth - 145, panelBottom - 20, 'ESPAÇO · BATALHAR ›', {
+        fontFamily: 'monospace', fontSize: '12px', color: '#fca5a5',
       }));
       this.messageBox = box;
       return;
@@ -1200,12 +1200,21 @@ class RouteScene extends Phaser.Scene {
   }
 
   private showMessage(title: string, message: string) {
+    const { width: viewWidth, height: viewHeight } = this.getHudViewport();
+    const panelWidth = Math.min(900, viewWidth - 40);
+    const panelLeft = (viewWidth - panelWidth) / 2;
+    const panelBottom = viewHeight - 24;
     const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
-    box.add(this.add.rectangle(480, 508, 900, 82, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
-    box.add(this.add.text(60, 481, title, { fontFamily: 'monospace', fontSize: '11px', color: '#b6e58c' }));
-    box.add(this.add.text(60, 500, message, { fontFamily: 'sans-serif', fontSize: '16px', color: '#f2f0dc' }));
-    box.add(this.add.text(858, 530, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '9px', color: '#a6c2a4' }));
+    box.add(this.add.rectangle(viewWidth / 2, panelBottom - 41, panelWidth, 82, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
+    box.add(this.add.text(panelLeft + 40, panelBottom - 68, title, { fontFamily: 'monospace', fontSize: '14px', color: '#b6e58c' }));
+    box.add(this.add.text(panelLeft + 40, panelBottom - 49, message, { fontFamily: 'sans-serif', fontSize: '20px', color: '#f2f0dc' }));
+    box.add(this.add.text(panelLeft + panelWidth - 112, panelBottom - 20, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '12px', color: '#a6c2a4' }));
     this.messageBox = box;
+  }
+
+  private getHudViewport() {
+    const zoom = Math.max(0.01, this.cameras.main.zoom);
+    return { width: this.scale.width / zoom, height: this.scale.height / zoom };
   }
 
   private findBuildingEntrance(): { title: string } | undefined {
@@ -1473,14 +1482,20 @@ class RouteScene extends Phaser.Scene {
       level,
     };
 
+    const { width: viewWidth, height: viewHeight } = this.getHudViewport();
+    const uiScale = Math.min(1, viewWidth / 760, viewHeight / 420);
+    const panelWidth = 572 * uiScale;
+    const panelHeight = 318 * uiScale;
+    const left = (viewWidth - panelWidth) / 2;
+    const top = (viewHeight - panelHeight) / 2;
     const overlay = this.add.container(0, 0).setDepth(30).setName('battle-overlay').setScrollFactor(0);
-    overlay.add(this.add.rectangle(VIEW_WIDTH / 2, VIEW_HEIGHT / 2, VIEW_WIDTH, VIEW_HEIGHT, 0x101a23, 0.88));
-    overlay.add(this.add.rectangle(480, 289, 572, 318, 0x23343a).setStrokeStyle(2, 0xb6ce99));
-    overlay.add(this.add.text(240, 165, 'UM DESAFIO SELVAGEM!', { fontFamily: 'monospace', fontSize: '12px', color: '#c4e69b' }));
-    if (this.textures.exists(`pokemon-${encounterId}`)) overlay.add(this.add.image(670, 260, `pokemon-${encounterId}`).setDisplaySize(112, 112));
-    overlay.add(this.add.text(592, 320, `${name.toUpperCase()}  Nv. ${level}`, { fontFamily: 'monospace', fontSize: '12px', color: '#eff1d9' }));
-    overlay.add(this.add.text(250, 376, `Um ${name} selvagem apareceu!`, { fontFamily: 'sans-serif', fontSize: '17px', color: '#f5f1db' }));
-    overlay.add(this.add.text(250, 430, 'ESPAÇO  ·  CONTINUAR', { fontFamily: 'monospace', fontSize: '10px', color: '#b6e58c' }));
+    overlay.add(this.add.rectangle(viewWidth / 2, viewHeight / 2, viewWidth, viewHeight, 0x101a23, 0.88));
+    overlay.add(this.add.rectangle(viewWidth / 2, viewHeight / 2, panelWidth, panelHeight, 0x23343a).setStrokeStyle(2, 0xb6ce99));
+    overlay.add(this.add.text(left + 46 * uiScale, top + 35 * uiScale, 'UM DESAFIO SELVAGEM!', { fontFamily: 'monospace', fontSize: `${15 * uiScale}px`, color: '#c4e69b' }));
+    if (this.textures.exists(`pokemon-${encounterId}`)) overlay.add(this.add.image(left + panelWidth - 96 * uiScale, top + 130 * uiScale, `pokemon-${encounterId}`).setDisplaySize(112 * uiScale, 112 * uiScale));
+    overlay.add(this.add.text(left + panelWidth - 205 * uiScale, top + 190 * uiScale, `${name.toUpperCase()}  Nv. ${level}`, { fontFamily: 'monospace', fontSize: `${15 * uiScale}px`, color: '#eff1d9' }));
+    overlay.add(this.add.text(left + 56 * uiScale, top + panelHeight - 72 * uiScale, `Um ${name} selvagem apareceu!`, { fontFamily: 'sans-serif', fontSize: `${20 * uiScale}px`, color: '#f5f1db' }));
+    overlay.add(this.add.text(left + 56 * uiScale, top + panelHeight - 22 * uiScale, 'ESPAÇO  ·  CONTINUAR', { fontFamily: 'monospace', fontSize: `${13 * uiScale}px`, color: '#b6e58c' }));
   }
 
   private launchRealBattle(encounter: PendingEncounter) {
