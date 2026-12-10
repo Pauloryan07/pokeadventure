@@ -2,6 +2,7 @@ import { ArenaTheme, ObstacleKind } from './types';
 
 export interface TrimmedFrame {
   canvas: HTMLCanvasElement;
+  flashCanvas: HTMLCanvasElement;
   width: number;
   height: number;
 }
@@ -41,9 +42,18 @@ function drawPixelMatrix(
   }
 }
 
+function createFlashSilhouette(src: HTMLCanvasElement, color = '#ffffff'): HTMLCanvasElement {
+  const [c, ctx] = makeOffscreen(src.width, src.height);
+  ctx.drawImage(src, 0, 0);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+
 /**
  * Recorta bordas transparentes de um retângulo de imagem usando um canvas offscreen.
- * Retorna o frame recortado preservando a nitidez pixel-perfect.
+ * Retorna o frame recortado e uma silhueta branca para hit-flash limpo.
  */
 function trimRegion(
   source: HTMLImageElement,
@@ -79,13 +89,23 @@ function trimRegion(
       const ch = maxY - minY + 1;
       const [out, outCtx] = makeOffscreen(cw, ch);
       outCtx.drawImage(tmp, minX, minY, cw, ch, 0, 0, cw, ch);
-      return { canvas: out, width: cw, height: ch };
+      return {
+        canvas: out,
+        flashCanvas: createFlashSilhouette(out, '#ffffff'),
+        width: cw,
+        height: ch,
+      };
     }
   } catch {
     // Fallback seguro caso CORS impeça leitura de pixels
   }
 
-  return { canvas: tmp, width: sw, height: sh };
+  return {
+    canvas: tmp,
+    flashCanvas: createFlashSilhouette(tmp, '#ffffff'),
+    width: sw,
+    height: sh,
+  };
 }
 
 export class PixelArtAssets {
@@ -196,7 +216,7 @@ export class PixelArtAssets {
       fallbackImg.onload = () => {
         const [c, ctx] = makeOffscreen(fallbackImg.naturalWidth, fallbackImg.naturalHeight);
         ctx.drawImage(fallbackImg, 0, 0);
-        asset!.frames = [{ canvas: c, width: c.width, height: c.height }];
+        asset!.frames = [{ canvas: c, flashCanvas: createFlashSilhouette(c, '#ffffff'), width: c.width, height: c.height }];
         asset!.aspectRatio = c.width / Math.max(1, c.height);
         asset!.status = 'ready';
       };
