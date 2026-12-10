@@ -56,6 +56,29 @@ export const battleApi = {
     return request<PlayerPokemon[]>(`/team?trainerId=${trainerId}`);
   },
 
+  getStarterStatus(trainerId = 1): Promise<{
+    hasChosenStarter: boolean;
+    starterPokedexNumber: number | null;
+    starterPokemon: PlayerPokemon | null;
+  }> {
+    return request(`/starter/status?trainerId=${trainerId}`);
+  },
+
+  chooseStarter(
+    pokedexNumber: number,
+    trainerId = 1
+  ): Promise<{
+    hasChosenStarter: boolean;
+    starterPokedexNumber: number;
+    pokemon: PlayerPokemon;
+    team: PlayerPokemon[];
+  }> {
+    return request('/starter/choose', {
+      method: 'POST',
+      body: JSON.stringify({ trainerId, pokedexNumber }),
+    });
+  },
+
   startBattle(params: StartBattleParams): Promise<BattleStateDTO> {
     return request<BattleStateDTO>('/battles/start', {
       method: 'POST',

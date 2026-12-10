@@ -50,7 +50,7 @@ export class BattleService {
     const playerTeam = await pokemonRepository.findByTrainer(playerTrainerId);
     if (playerTeam.length === 0) {
       throw new AppError(
-        'Nenhum Pokémon encontrado na equipe do jogador. Execute o script de seed primeiro (npm run db:seed).',
+        'Você ainda não possui nenhum Pokémon! Visite o Laboratório do cientista Carlos Henrique para escolher seu inicial.',
         400
       );
     }

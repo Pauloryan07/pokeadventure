@@ -114,3 +114,12 @@ CREATE TABLE IF NOT EXISTS battle_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_battle_logs_battle_turn ON battle_logs(battle_id, turn_number, id);
+
+-- 7. Progresso do Treinador (trava única de escolha do Pokémon inicial no Laboratório)
+CREATE TABLE IF NOT EXISTS trainer_progress (
+  trainer_id INTEGER PRIMARY KEY,
+  has_chosen_starter INTEGER NOT NULL DEFAULT 0,
+  starter_pokedex_number INTEGER NULL,
+  starter_chosen_at TEXT NULL,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);

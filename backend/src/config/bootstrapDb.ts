@@ -3,11 +3,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execScript, execute, getDatabase, queryAll } from './database.js';
 import { env } from './env.js';
-import { Gender } from '../models/types.js';
 import { inventoryRepository } from '../repositories/inventory.repository.js';
 import { moveRepository } from '../repositories/move.repository.js';
 import { pokemonRepository } from '../repositories/pokemon.repository.js';
 import { speciesRepository, UpsertSpeciesInput } from '../repositories/species.repository.js';
+import { trainerProgressRepository } from '../repositories/trainerProgress.repository.js';
 import { pokeApiService } from '../services/pokeapi.service.js';
 import {
   calculatePokemonStats,
@@ -140,16 +140,6 @@ const INITIAL_INVENTORY = [
   },
 ];
 
-// Todos os Pokémon iniciais começam obrigatoriamente no Level 5 (EXP inicial = 5³ = 125)
-const DEFAULT_PLAYER_TEAM: Array<{ pokedexNumber: number; level: number; gender: Gender }> = [
-  { pokedexNumber: 7, level: STARTER_LEVEL, gender: 'M' },   // Squirtle
-  { pokedexNumber: 25, level: STARTER_LEVEL, gender: 'F' },  // Pikachu
-  { pokedexNumber: 1, level: STARTER_LEVEL, gender: 'M' },   // Bulbasaur
-  { pokedexNumber: 4, level: STARTER_LEVEL, gender: 'M' },   // Charmander
-  { pokedexNumber: 258, level: STARTER_LEVEL, gender: 'F' }, // Mudkip
-  { pokedexNumber: 133, level: STARTER_LEVEL, gender: 'F' }, // Eevee
-];
-
 async function getTableColumns(tableName: string): Promise<Set<string>> {
   const rows = await queryAll<{ name: string }>(`PRAGMA table_info(${tableName})`);
   return new Set(rows.map((r) => String(r.name)));
@@ -223,6 +213,17 @@ export async function runMigrations(): Promise<void> {
       });
     }
   }
+
+  // Migração única para o novo início de jogo sem time pré-populado:
+  // remove equipe pré-carregada antiga (se existir) e marca has_chosen_starter = 0
+  // para que o jogador escolha seu 1º parceiro no Laboratório do Carlos Henrique.
+  const existingProgress = await trainerProgressRepository.findByTrainer(1);
+  if (!existingProgress) {
+    await execute(`DELETE FROM battles WHERE player_trainer_id = 1`);
+    await execute(`DELETE FROM player_pokemons WHERE trainer_id = 1`);
+    await trainerProgressRepository.ensureRow(1);
+    console.log('[DB] Progresso inicial criado (0 Pokémon — aguardando escolha no Laboratório).');
+  }
 }
 
 export async function runSeed(): Promise<void> {
@@ -256,34 +257,8 @@ export async function runSeed(): Promise<void> {
     await inventoryRepository.upsert(item);
   }
 
-  const existingTeamCount = await pokemonRepository.countByTrainer(1);
-  if (existingTeamCount === 0) {
-    for (let i = 0; i < DEFAULT_PLAYER_TEAM.length; i++) {
-      const entry = DEFAULT_PLAYER_TEAM[i];
-      const species = await speciesRepository.findByPokedexNumber(entry.pokedexNumber);
-      if (!species) continue;
-
-      const stats = calculatePokemonStats(species, entry.level);
-      await pokemonRepository.create({
-        trainer_id: 1,
-        species_id: species.id,
-        nickname: species.name,
-        level: entry.level,
-        exp: expForLevel(entry.level),
-        gender: entry.gender,
-        current_hp: stats.max_hp,
-        max_hp: stats.max_hp,
-        attack: stats.attack,
-        defense: stats.defense,
-        sp_attack: stats.sp_attack,
-        sp_defense: stats.sp_defense,
-        speed: stats.speed,
-        is_active: i === 0,
-        slot_position: i + 1,
-      });
-    }
-    console.log('[Seed] Equipe inicial do jogador (6 Pokémon) criada!');
-  }
+  // Garante registro de progresso inicial sem pré-popular Pokémon no time do jogador
+  await trainerProgressRepository.ensureRow(1);
 }
 
 export async function ensureDatabaseReady(): Promise<void> {
@@ -295,8 +270,8 @@ export async function ensureDatabaseReady(): Promise<void> {
     pokemonRepository.countByTrainer(1),
   ]);
 
-  if (speciesCount === 0 || teamCount === 0) {
-    console.log('[DB] Banco vazio detectado — executando auto-seed inicial...');
+  if (speciesCount === 0) {
+    console.log('[DB] Banco sem espécies detectado — executando auto-seed inicial...');
     await runSeed();
   } else {
     console.log(`[DB] SQLite pronto (${speciesCount} espécies, ${teamCount} Pokémon na equipe).`);

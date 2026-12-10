@@ -8,3 +8,5 @@ resourceRouter.get('/moves', (req, res, next) => resourceController.listMoves(re
 resourceRouter.get('/team', (req, res, next) => resourceController.getTeam(req, res, next));
 resourceRouter.post('/team/heal', (req, res, next) => resourceController.healTeam(req, res, next));
 resourceRouter.get('/inventory', (req, res, next) => resourceController.getInventory(req, res, next));
+resourceRouter.get('/starter/status', (req, res, next) => resourceController.getStarterStatus(req, res, next));
+resourceRouter.post('/starter/choose', (req, res, next) => resourceController.chooseStarter(req, res, next));
