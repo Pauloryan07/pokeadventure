@@ -85,7 +85,12 @@
                       <button id="random-name" class="mini-btn" type="button" title="Nome aleatório" aria-label="Nome aleatório">🎲</button>
                     </div>
                     <p id="name-hint" class="field-hint">1 A 10 CARACTERES</p>
-                    <p class="field-label">PERSONAGEM</p>
+                    <fieldset class="gender-picker" aria-label="Gênero do treinador">
+                      <legend class="field-label">GÊNERO</legend>
+                      <button class="gender-option" type="button" data-gender="M" aria-pressed="true">♂ Masculino</button>
+                      <button class="gender-option" type="button" data-gender="F" aria-pressed="false">♀ Feminino</button>
+                    </fieldset>
+                    <p class="field-label character-label">PERSONAGEM</p>
                     <div id="character-grid" class="character-grid" role="radiogroup" aria-label="Personagem"></div>
                   </div>
                 </div>
