@@ -21,6 +21,7 @@ body {
   image-rendering: pixelated;
 }
 .page-shell { width: min(1360px, calc(100% - 56px)); margin: 0 auto; padding: 26px 0 20px; }
+@media (min-width: 851px) { .page-shell { zoom: .8; } }
 .topbar { display: flex; align-items: center; gap: 13px; margin: 0 0 18px 4px; }
 .brand-mark { display: block; width: 50px; height: 50px; object-fit: contain; image-rendering: pixelated; filter: drop-shadow(3px 4px 0 #06132d); }
 .eyebrow, .panel-heading, .section-label, .card-label, .frame-caption, .topbar-tag, .page-footer, .panel-footer, .menu-overline, .menu-footer, .menu-help, .pixel-button { font-family: 'Courier New', monospace; font-weight: 900; letter-spacing: .09em; }
@@ -40,6 +41,7 @@ body {
 .party-sprite { position: absolute; z-index: 1; bottom: 25px; left: 50%; width: 78px; height: 78px; transform: translateX(-50%); object-fit: contain; image-rendering: pixelated; filter: drop-shadow(1px 2px 0 #07152f); }
 .money-indicator { position: absolute; z-index: 24; bottom: 12px; left: 13px; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 10px; border: 2px solid var(--ink); background: #153052eF; box-shadow: 2px 2px 0 #07152f; color: #fff8dc; font: 900 12px 'Courier New', monospace; }
 .money-coin { display: grid; place-items: center; width: 22px; height: 22px; border: 2px solid #8c5717; border-radius: 50%; background: var(--gold); color: #5d3510; font-size: 13px; }
+.control-hints { position: absolute; z-index: 24; right: 14px; bottom: 12px; display: flex; align-items: center; justify-content: center; width: min(580px, 60%); min-height: 30px; padding: 6px 9px; overflow: hidden; border: 2px solid #173c31; background: #203c32dd; color: #eef4d9; font: 900 9px 'Courier New', monospace; letter-spacing: .02em; text-align: center; white-space: nowrap; pointer-events: none; }
 .frame-screen { position: absolute; z-index: 50; inset: 0; overflow: hidden; background: #050a24; }
 .frame-screen[hidden] { display: none !important; }
 .frame-screen iframe { display: block; width: 100%; height: 100%; border: 0; }
@@ -259,6 +261,7 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
   .party-ball-center { width: 18px; height: 18px; border-width: 3px; }
   .party-sprite { bottom: 20px; width: clamp(52px, 14vw, 66px); height: clamp(52px, 14vw, 66px); }
   .money-indicator { bottom: 6px; left: 6px; min-height: 30px; padding: 3px 7px; font-size: 10px; }
+  .control-hints { right: 6px; bottom: 6px; width: min(580px, 65%); min-height: 26px; padding: 4px 5px; font-size: 7px; }
   .game-frame { border-width: 3px; box-shadow: 0 0 0 2px #2e80d1, 4px 4px 0 #07152f; }
   .title-logo { width: min(96%, 560px); max-height: 58%; }
   .inventory-header { gap: 7px; min-height: 48px; padding: 5px 8px; }
@@ -273,4 +276,70 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
   .menu-help { font-size: 7px; }
   .menu-footer { font-size: 6px; }
   .page-footer { font-size: 7px; }
+}
+
+/* Text and party inventory are larger while the map keeps its current scale. */
+.topbar-tag { font-size: 12px; }
+.frame-caption { font-size: 12px; }
+.page-footer { font-size: 10px; }
+.menu-overline { font-size: clamp(10px, 1.35vw, 14px); }
+.menu-btn { font-size: clamp(9px, 1.25vw, 13px); }
+.menu-help { font-size: 12px; }
+.menu-footer { font-size: clamp(9px, 1.1vw, 12px); }
+.trainer-chip em { font-size: 9px; }
+.trainer-chip strong { font-size: 13px; }
+.control-hints { min-height: 36px; font-size: 14px; }
+.money-indicator { font-size: 17px; }
+
+.inv-panel { width: min(96%, 970px); height: min(96%, 585px); }
+.inv-header { min-height: 66px; }
+.inv-header img { width: 44px; height: 44px; }
+.inv-header strong { font-size: clamp(12px, 1.9vw, 18px); }
+.inv-header span { font-size: clamp(9px, 1.2vw, 12px); }
+.inv-close { width: 42px; height: 38px; font-size: 16px; }
+.inv-body { grid-template-columns: 166px 1fr; }
+.inv-tabs { gap: 8px; padding: 12px; }
+.inv-tab { min-height: 44px; padding: 0 10px; font-size: 12px; }
+.tab-icon { width: 26px; height: 26px; font-size: 16px; }
+.inv-content { margin: 12px; padding: clamp(14px, 2.8vw, 28px); }
+.inv-footer { padding: 9px; font-size: 11px; }
+.inventory-section-title { font-size: clamp(13px, 1.9vw, 19px); }
+.inventory-line { font-size: clamp(11px, 1.5vw, 15px); }
+.inventory-item-row, .inventory-pokemon-row { min-height: 68px; font-size: clamp(10px, 1.4vw, 14px); }
+.inventory-item-row img { width: 44px; height: 48px; }
+.pocket-icon { flex-basis: 42px; width: 42px; height: 42px; font-size: 21px; }
+.inventory-pokemon-row { width: min(100%, 320px); min-height: 72px; }
+.inventory-pokemon-row img { width: 56px; height: 56px; }
+
+.party-ball { width: 76px; height: 76px; border-width: 5px; }
+.party-ball-center { width: 26px; height: 26px; }
+.party-sprite { bottom: 28px; width: 92px; height: 92px; }
+.party-slot { min-height: 120px; }
+@media (max-width: 520px) {
+  .topbar-tag, .frame-caption, .page-footer { font-size: 9px; }
+  .menu-overline { font-size: 9px; }
+  .menu-btn { font-size: 9px; }
+  .menu-help { font-size: 9px; }
+  .menu-footer { font-size: 8px; }
+  .control-hints { min-height: 30px; font-size: 9px; }
+  .inv-panel { width: 97%; height: 96%; }
+  .inv-header { min-height: 52px; }
+  .inv-header img { width: 34px; height: 34px; }
+  .inv-close { width: 32px; height: 30px; }
+  .inv-body { grid-template-columns: 1fr; }
+  .inv-tab { min-height: 38px; padding: 0 7px; font-size: 9px; }
+  .tab-icon { width: 23px; height: 23px; font-size: 14px; }
+  .inv-content { margin: 7px; padding: 12px; }
+  .inv-footer { font-size: 8px; }
+  .inventory-section-title { font-size: 13px; }
+  .inventory-line { font-size: 10px; }
+  .inventory-item-row, .inventory-pokemon-row { min-height: 60px; font-size: 9px; }
+  .inventory-item-row img { width: 38px; height: 42px; }
+  .pocket-icon { flex-basis: 36px; width: 36px; height: 36px; font-size: 18px; }
+  .inventory-pokemon-row { width: min(100%, 300px); min-height: 62px; }
+  .inventory-pokemon-row img { width: 48px; height: 48px; }
+  .party-ball { width: clamp(48px, 13vw, 65px); height: clamp(48px, 13vw, 65px); border-width: 3px; }
+  .party-ball-center { width: 21px; height: 21px; border-width: 3px; }
+  .party-sprite { bottom: 22px; width: clamp(62px, 16vw, 80px); height: clamp(62px, 16vw, 80px); }
+  .party-slot { min-height: 102px; }
 }
