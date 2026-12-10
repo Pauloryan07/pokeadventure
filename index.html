@@ -3,29 +3,123 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#101d2b" />
-    <title>PokeAdventure — Protótipo</title>
+    <meta name="theme-color" content="#1761b6" />
+    <link rel="icon" type="image/png" href="/assets/branding/pokeadventure-icon.png" />
+    <title>PokeAdventure</title>
   </head>
   <body>
     <main class="page-shell">
       <header class="topbar">
-        <div class="brand-mark" aria-hidden="true">✦</div>
+        <img class="brand-mark" src="/assets/branding/pokeadventure-icon.png" alt="" />
         <div>
           <p class="eyebrow">PROTÓTIPO DE AVENTURA</p>
-          <h1>PokeAdventure</h1>
+          <img class="header-wordmark" src="/assets/branding/pokeadventure-wordmark.png" alt="PokeAdventure" />
         </div>
         <div class="topbar-tag"><span class="status-dot"></span> DEMO 01</div>
       </header>
 
       <section class="game-layout" aria-label="Jogo">
         <div class="game-frame">
-          <div id="game"></div>
+          <div id="game">
+
+            <!-- ============ MENU PRINCIPAL ============ -->
+            <section id="title-screen" class="title-screen is-hidden" aria-label="Menu principal PokeAdventure">
+              <span class="cloud cloud-a"></span><span class="cloud cloud-b"></span><span class="cloud cloud-c"></span>
+              <img class="title-logo" src="/assets/branding/pokeadventure-logo-landscape.png" alt="PokeAdventure" />
+              <nav class="menu-card" aria-label="Menu">
+                <p class="menu-overline"><img src="/assets/branding/pokeadventure-icon.png" alt="" /> SUA JORNADA EM HOENN</p>
+                <button id="start-button" class="menu-btn primary" type="button">COMEÇAR A JORNADA</button>
+                <div class="menu-row">
+                  <button id="customize-button" class="menu-btn" type="button">PERSONALIZAR</button>
+                  <button id="help-button" class="menu-btn alt" type="button" aria-expanded="false">COMO JOGAR</button>
+                </div>
+                <section id="menu-help" class="menu-help" hidden>
+                  <strong>CONTROLES</strong>
+                  <span>SETAS / WASD · MOVER</span>
+                  <span>SHIFT · ALTERNAR CORRIDA</span>
+                  <span>ESPAÇO · INTERAGIR</span>
+                  <span>TAB · MOCHILA &nbsp;|&nbsp; ESC · MENU</span>
+                </section>
+              </nav>
+              <button id="trainer-chip" class="trainer-chip" type="button" aria-label="Editar treinador">
+                <canvas id="chip-sprite" class="pixel-canvas" width="16" height="32"></canvas>
+                <span><em>TREINADOR</em><strong id="chip-name">—</strong></span>
+              </button>
+              <p class="menu-footer">↑ ↓ NAVEGAR · ENTER CONFIRMAR</p>
+            </section>
+
+            <!-- ============ PERSONALIZAÇÃO ============ -->
+            <section id="customize-screen" class="cust-screen" aria-label="Personalização do treinador" hidden>
+              <div class="cust-panel">
+                <header class="cust-header">
+                  <img src="/assets/branding/pokeadventure-icon.png" alt="" />
+                  <div><strong>CRIE SEU TREINADOR</strong><span>ESCOLHA O VISUAL E O NOME</span></div>
+                </header>
+                <div class="cust-body">
+                  <div class="preview-card">
+                    <div class="preview-stage">
+                      <canvas id="trainer-preview" class="preview-canvas pixel-canvas" width="16" height="32"></canvas>
+                      <span class="preview-shadow"></span>
+                    </div>
+                    <p id="preview-name" class="preview-name">TREINADOR</p>
+                    <p id="preview-class" class="preview-class">—</p>
+                  </div>
+                  <div class="cust-form">
+                    <label class="field-label" for="trainer-name">NOME DO TREINADOR</label>
+                    <div class="name-row">
+                      <input id="trainer-name" class="name-input" type="text" maxlength="10" placeholder="SEU NOME" autocomplete="off" spellcheck="false" />
+                      <button id="random-name" class="mini-btn" type="button" title="Nome aleatório" aria-label="Nome aleatório">🎲</button>
+                    </div>
+                    <p id="name-hint" class="field-hint">1 A 10 CARACTERES</p>
+                    <p class="field-label">PERSONAGEM</p>
+                    <div id="character-grid" class="character-grid" role="radiogroup" aria-label="Personagem"></div>
+                  </div>
+                </div>
+                <footer class="cust-actions">
+                  <button id="customize-cancel" class="menu-btn alt" type="button">VOLTAR</button>
+                  <button id="customize-confirm" class="menu-btn primary" type="button">CONFIRMAR</button>
+                </footer>
+              </div>
+            </section>
+
+            <!-- ============ MOCHILA ============ -->
+            <section id="inventory-screen" class="inv-screen" aria-label="Mochila do treinador" hidden>
+              <div class="inv-panel">
+                <header class="inv-header">
+                  <img src="/assets/branding/pokeadventure-icon.png" alt="" />
+                  <div><strong>MOCHILA DO TREINADOR</strong><span id="inventory-location">HOENN · TAB / ESC FECHA</span></div>
+                  <button id="inventory-close" class="inv-close" type="button" aria-label="Fechar mochila">X</button>
+                </header>
+                <div class="inv-body">
+                  <nav class="inv-tabs" role="tablist" aria-label="Seções da mochila">
+                    <button class="inv-tab active" data-inventory-tab="profile" type="button" role="tab" aria-selected="true"><span class="tab-icon">☺</span><span class="tab-text">PERFIL</span></button>
+                    <button class="inv-tab" data-inventory-tab="team" type="button" role="tab" aria-selected="false"><span class="tab-icon">◓</span><span class="tab-text">TIME</span></button>
+                    <button class="inv-tab" data-inventory-tab="bag" type="button" role="tab" aria-selected="false"><span class="tab-icon">▤</span><span class="tab-text">MOCHILA</span></button>
+                    <button class="inv-tab" data-inventory-tab="dex" type="button" role="tab" aria-selected="false"><span class="tab-icon">◉</span><span class="tab-text">POKÉDEX</span></button>
+                    <button class="inv-tab" data-inventory-tab="map" type="button" role="tab" aria-selected="false"><span class="tab-icon">⌖</span><span class="tab-text">MAPA</span></button>
+                  </nav>
+                  <div id="inventory-content" class="inv-content" role="tabpanel" aria-live="polite"></div>
+                </div>
+                <footer class="inv-footer">← → / Q E TROCAR ABA · TAB / ESC FECHA</footer>
+              </div>
+            </section>
+
+            <section id="loading-screen" class="frame-screen" aria-label="Carregando o jogo" hidden>
+              <iframe id="loading-frame" title="Tela de carregamento PokeAdventure" src="about:blank"></iframe>
+            </section>
+          </div>
           <div class="frame-caption"><span>HOENN · LITTLEROOT</span><span>● 49 MAPAS</span></div>
         </div>
+
         <aside class="side-panel">
           <div class="panel-heading"><span class="panel-icon">⌖</span><span>GUIA DE CAMPO</span></div>
           <h2>Uma nova jornada</h2>
           <p class="intro">Saia de Littleroot, atravesse Hoenn e descubra os Pokémon de cada rota.</p>
+
+          <div class="side-trainer">
+            <canvas id="side-trainer-sprite" class="pixel-canvas" width="16" height="32"></canvas>
+            <div><span class="card-label">TREINADOR</span><strong id="side-trainer-name">—</strong></div>
+          </div>
 
           <div class="objective-card">
             <div class="objective-icon">↗</div>
@@ -38,14 +132,18 @@
           <div class="control-row"><span class="key-cluster"><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span><span>Também funciona</span></div>
           <div class="control-row"><span class="key-cluster"><kbd>SHIFT</kbd></span><span>Clique para ligar / desligar corrida</span></div>
           <div class="control-row"><span class="key-cluster"><kbd>ESPAÇO</kbd></span><span>Conversar / avançar</span></div>
+          <div class="control-row"><span class="key-cluster"><kbd>TAB</kbd></span><span>Perfil, time, mochila, Pokédex e mapa</span></div>
 
           <div class="mini-tip"><span>✦</span><p>Pokémon nativos de cada rota caminham na grama alta. Sprites carregados localmente.</p></div>
-          <div class="panel-footer">FEITO PARA JOGAR NO NAVEGADOR <span>v0.1</span></div>
+          <div class="panel-footer">FEITO PARA JOGAR NO NAVEGADOR <span>v0.2</span></div>
         </aside>
       </section>
-      <footer class="page-footer"><span>UM PEQUENO MUNDO, UMA GRANDE AVENTURA.</span><span>USE AS SETAS OU WASD PARA COMEÇAR</span></footer>
+      <footer class="page-footer"><span>UM PEQUENO MUNDO, UMA GRANDE AVENTURA.</span><span>ESC · PAUSAR / VOLTAR AO MENU</span></footer>
     </main>
     <div id="battle-root" class="battle-overlay-root" aria-live="polite"></div>
+    <section id="opening-screen" class="frame-screen opening-screen" aria-label="Abertura do jogo">
+      <iframe id="opening-frame" title="Animação de abertura PokeAdventure" src="/anims/Poke%20Adventure%20%E2%80%93%20Anima%C3%A7%C3%A3o%20de%20abertura.html"></iframe>
+    </section>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
