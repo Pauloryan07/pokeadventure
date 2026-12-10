@@ -1,6 +1,12 @@
-export interface TrimmedFrame {
-  canvas: HTMLCanvasElement;
-  flashCanvas: HTMLCanvasElement;
+import { createOffscreenSurface, OffscreenSurface } from './natureSprites';
+
+export type DrawableImage = ImageBitmap | OffscreenSurface | HTMLImageElement;
+
+export interface AtlasFrameRect {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
   width: number;
   height: number;
   /** Offset do centro horizontal do frame recortado em relação ao pivô do pé */
@@ -11,13 +17,19 @@ export interface TrimmedFrame {
 
 export interface SpriteAsset {
   status: 'loading' | 'ready' | 'missing';
-  frames: TrimmedFrame[];
-  aspectRatio: number; // width / height
+  sheet: DrawableImage | null;
+  flashSheet: DrawableImage | null;
+  frames: AtlasFrameRect[];
+  aspectRatio: number;
 }
 
 export interface DirectionalClip {
-  /** 8 direções PMD (0=S, 1=SE, 2=E, 3=NE, 4=N, 5=NW, 6=W, 7=SW), cada uma com N frames */
-  directions: TrimmedFrame[][];
+  /** Atlas único da animação (1 textura GPU em vez de dezenas de canvases individuais) */
+  sheet: DrawableImage;
+  /** Silhueta branca única do atlas inteiro para hit-flash com 1 drawImage */
+  flashSheet: DrawableImage;
+  /** 8 direções PMD (0=S, 1=SE, 2=E, 3=NE, 4=N, 5=NW, 6=W, 7=SW), cada uma com N rects */
+  directions: AtlasFrameRect[][];
   /** Duração de cada frame em segundos (convertido de ticks 60fps do AnimData.xml) */
   durations: number[];
   totalDuration: number;
@@ -29,9 +41,7 @@ export type DirectionalClipKey = 'idle' | 'walk' | 'attack' | 'hurt';
 
 export interface DirectionalPokemonPack {
   status: 'loading' | 'ready' | 'missing';
-  /** Altura de referência do conteúdo visível no Walk/Idle para manter escala 100% consistente */
   refContentHeight: number;
-  /** Escala ideal de desenho em pixels na arena (coerente com o treinador 28x56) */
   drawScale: number;
   clips: Partial<Record<DirectionalClipKey, DirectionalClip>>;
 }
@@ -46,24 +56,6 @@ interface ParsedAnimEntry {
 
 const PMD_SPRITE_BASE = 'https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/sprite';
 
-function makeOffscreen(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(w));
-  c.height = Math.max(1, Math.round(h));
-  const ctx = c.getContext('2d')!;
-  ctx.imageSmoothingEnabled = false;
-  return [c, ctx];
-}
-
-function createFlashSilhouette(src: HTMLCanvasElement, color = '#ffffff'): HTMLCanvasElement {
-  const [c, ctx] = makeOffscreen(src.width, src.height);
-  ctx.drawImage(src, 0, 0);
-  ctx.globalCompositeOperation = 'source-in';
-  ctx.fillStyle = color;
-  ctx.fillRect(0, 0, c.width, c.height);
-  return c;
-}
-
 /**
  * Converte ângulo em radianos (atan2(dy, dx), 0=Leste, +PI/2=Sul) para o índice de linha
  * das spritesheets 8-direções Top-Down 3/4 (0=S, 1=SE, 2=E, 3=NE, 4=N, 5=NW, 6=W, 7=SW).
@@ -73,85 +65,47 @@ export function angleToDir8(angle: number): number {
   return ((Math.round(raw) % 8) + 8) % 8;
 }
 
-/**
- * Recorta bordas transparentes de um retângulo e preserva o pivô relativo ao pé.
- */
-function trimRegion(
-  source: HTMLImageElement,
-  sx: number,
-  sy: number,
-  sw: number,
-  sh: number,
-  sharedFootY?: number
-): TrimmedFrame & { rawBottomY: number; rawContentH: number } {
-  const [tmp, tmpCtx] = makeOffscreen(sw, sh);
-  tmpCtx.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
-
-  try {
-    const imgData = tmpCtx.getImageData(0, 0, sw, sh).data;
-    let minX = sw;
-    let minY = sh;
-    let maxX = -1;
-    let maxY = -1;
-
-    for (let y = 0; y < sh; y++) {
-      for (let x = 0; x < sw; x++) {
-        const alpha = imgData[(y * sw + x) * 4 + 3];
-        if (alpha > 16) {
-          if (x < minX) minX = x;
-          if (y < minY) minY = y;
-          if (x > maxX) maxX = x;
-          if (y > maxY) maxY = y;
-        }
-      }
+async function toFastBitmap(src: OffscreenSurface | HTMLImageElement): Promise<DrawableImage> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      return await createImageBitmap(src);
+    } catch {
+      // Fallback seguro caso o browser recuse bitmap para este source
     }
-
-    if (maxX >= minX && maxY >= minY) {
-      const cw = maxX - minX + 1;
-      const ch = maxY - minY + 1;
-      const [out, outCtx] = makeOffscreen(cw, ch);
-      outCtx.drawImage(tmp, minX, minY, cw, ch, 0, 0, cw, ch);
-
-      const centerX = minX + cw * 0.5;
-      const anchorOffsetX = centerX - sw * 0.5;
-      const footRef = sharedFootY !== undefined ? sharedFootY : maxY + 1;
-      const anchorLiftY = footRef - (maxY + 1);
-
-      return {
-        canvas: out,
-        flashCanvas: createFlashSilhouette(out, '#ffffff'),
-        width: cw,
-        height: ch,
-        anchorOffsetX,
-        anchorLiftY,
-        rawBottomY: maxY + 1,
-        rawContentH: ch,
-      };
-    }
-  } catch {
-    // Fallback seguro caso CORS impeça leitura de pixels
   }
-
-  return {
-    canvas: tmp,
-    flashCanvas: createFlashSilhouette(tmp, '#ffffff'),
-    width: sw,
-    height: sh,
-    anchorOffsetX: 0,
-    anchorLiftY: 0,
-    rawBottomY: sh,
-    rawContentH: sh,
-  };
+  return src;
 }
 
-function loadCorsImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
+function createTintedAtlas(src: DrawableImage, w: number, h: number, color: string): OffscreenSurface {
+  const [c, ctx] = createOffscreenSurface(w, h);
+  ctx.drawImage(src, 0, 0);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, w, h);
+  ctx.globalCompositeOperation = 'source-over';
+  return c;
+}
+
+async function loadDecodedImage(url: string, withCors = true): Promise<HTMLImageElement> {
+  const img = new Image();
+  if (withCors) img.crossOrigin = 'anonymous';
+  img.decoding = 'async';
+
+  const loadPromise = new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve();
     img.onerror = () => reject(new Error(`Falha ao carregar imagem: ${url}`));
-    img.src = url;
   });
+  img.src = url;
+  await loadPromise;
+
+  if (typeof img.decode === 'function') {
+    try {
+      await img.decode();
+    } catch {
+      // Alguns navegadores podem rejeitar decode em imagens já decodificadas; seguro ignorar
+    }
+  }
+  return img;
 }
 
 function parseAnimDataXml(xmlText: string): Map<string, ParsedAnimEntry> {
@@ -205,40 +159,115 @@ function resolveAnimEntry(
   return null;
 }
 
-function sliceDirectionalSheet(
+/**
+ * Escaneia os bounds opacos de uma célula diretamente no buffer Uint8ClampedArray
+ * (ZERO chamadas extras de getImageData por frame!).
+ */
+function scanCellBounds(
+  data: Uint8ClampedArray,
+  imgW: number,
+  cellX: number,
+  cellY: number,
+  cellW: number,
+  cellH: number
+): { minX: number; minY: number; maxX: number; maxY: number } {
+  let minX = cellW;
+  let minY = cellH;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < cellH; y++) {
+    const rowOff = ((cellY + y) * imgW + cellX) * 4 + 3;
+    for (let x = 0; x < cellW; x++) {
+      if (data[rowOff + x * 4] > 16) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  return { minX, minY, maxX, maxY };
+}
+
+/**
+ * Processa uma spritesheet inteira com APENAS 1 getImageData + 1 flashSheet + 1 ImageBitmap,
+ * eliminando centenas de alocações de canvas e travamentos na inicialização!
+ */
+async function buildDirectionalClipFromAtlas(
   img: HTMLImageElement,
   entry: ParsedAnimEntry
-): { clip: DirectionalClip; medianHeight: number } {
+): Promise<{ clip: DirectionalClip; medianHeight: number }> {
+  const imgW = img.naturalWidth;
+  const imgH = img.naturalHeight;
   const fw = entry.frameWidth;
   const fh = entry.frameHeight;
-  const cols = Math.max(1, Math.floor(img.naturalWidth / fw));
-  const rows = Math.max(1, Math.floor(img.naturalHeight / fh));
+  const cols = Math.max(1, Math.floor(imgW / fw));
+  const rows = Math.max(1, Math.floor(imgH / fh));
 
-  // Primeiro passe: encontra o footY consistente por linha e a altura real do Pokémon
-  const rawGrid: Array<Array<TrimmedFrame & { rawBottomY: number; rawContentH: number }>> = [];
+  // Leitura única de pixels para toda a spritesheet
+  const [scratch, scratchCtx] = createOffscreenSurface(imgW, imgH, true);
+  scratchCtx.drawImage(img, 0, 0);
+  let pixelData: Uint8ClampedArray | null = null;
+  try {
+    pixelData = scratchCtx.getImageData(0, 0, imgW, imgH).data;
+  } catch {
+    pixelData = null;
+  }
+
+  const rawGrid: AtlasFrameRect[][] = [];
   const heights: number[] = [];
 
   for (let r = 0; r < rows; r++) {
-    const rowFrames: Array<TrimmedFrame & { rawBottomY: number; rawContentH: number }> = [];
+    const rowFrames: AtlasFrameRect[] = [];
+    const rawBottoms: number[] = [];
     let maxBottomInRow = 0;
+
     for (let c = 0; c < cols; c++) {
-      const fr = trimRegion(img, c * fw, r * fh, fw, fh);
-      rowFrames.push(fr);
-      if (fr.rawBottomY > maxBottomInRow) maxBottomInRow = fr.rawBottomY;
-      if (fr.rawContentH > 4) heights.push(fr.rawContentH);
+      const cx = c * fw;
+      const cy = r * fh;
+      let rect: AtlasFrameRect;
+      let rawBottomY = fh;
+
+      if (pixelData) {
+        const { minX, minY, maxX, maxY } = scanCellBounds(pixelData, imgW, cx, cy, fw, fh);
+        if (maxX >= minX && maxY >= minY) {
+          const cw = maxX - minX + 1;
+          const ch = maxY - minY + 1;
+          rawBottomY = maxY + 1;
+          rect = {
+            sx: cx + minX,
+            sy: cy + minY,
+            sw: cw,
+            sh: ch,
+            width: cw,
+            height: ch,
+            anchorOffsetX: minX + cw * 0.5 - fw * 0.5,
+            anchorLiftY: 0,
+          };
+          if (ch > 4) heights.push(ch);
+        } else {
+          rect = { sx: cx, sy: cy, sw: fw, sh: fh, width: fw, height: fh, anchorOffsetX: 0, anchorLiftY: 0 };
+        }
+      } else {
+        rect = { sx: cx, sy: cy, sw: fw, sh: fh, width: fw, height: fh, anchorOffsetX: 0, anchorLiftY: 0 };
+      }
+
+      rawBottoms.push(rawBottomY);
+      if (rawBottomY > maxBottomInRow) maxBottomInRow = rawBottomY;
+      rowFrames.push(rect);
     }
-    // Reajusta anchorLiftY relativo ao pé mais baixo da linha (pés firmes no chão, pulos preservados!)
-    for (const fr of rowFrames) {
-      fr.anchorLiftY = maxBottomInRow - fr.rawBottomY;
+
+    for (let c = 0; c < cols; c++) {
+      rowFrames[c].anchorLiftY = maxBottomInRow - rawBottoms[c];
     }
     rawGrid.push(rowFrames);
   }
 
-  // Garante sempre 8 direções (se a sheet tiver apenas 1 linha, replica para as 8)
-  const directions: TrimmedFrame[][] = [];
+  const directions: AtlasFrameRect[][] = [];
   for (let d = 0; d < 8; d++) {
-    const srcRow = rows >= 8 ? rawGrid[d] : rawGrid[d % rows];
-    directions.push(srcRow);
+    directions.push(rows >= 8 ? rawGrid[d] : rawGrid[d % rows]);
   }
 
   const durations: number[] = [];
@@ -250,8 +279,17 @@ function sliceDirectionalSheet(
   heights.sort((a, b) => a - b);
   const medianHeight = heights.length > 0 ? heights[Math.floor(heights.length * 0.65)] : fh * 0.7;
 
+  // Apenas 1 flashSheet e 1 ImageBitmap GPU para o atlas inteiro!
+  const flashSurface = createTintedAtlas(scratch, imgW, imgH, '#ffffff');
+  const [sheetBitmap, flashBitmap] = await Promise.all([
+    toFastBitmap(img),
+    toFastBitmap(flashSurface),
+  ]);
+
   return {
     clip: {
+      sheet: sheetBitmap,
+      flashSheet: flashBitmap,
       directions,
       durations,
       totalDuration,
@@ -262,16 +300,13 @@ function sliceDirectionalSheet(
   };
 }
 
-/**
- * Seleciona o frame exato de um DirectionalClip respeitando as durações originais do AnimData.xml.
- */
 export function sampleDirectionalFrame(
   clip: DirectionalClip,
   dirIndex: number,
   timeSeconds: number,
   speedMultiplier = 1,
   loop = true
-): { frame: TrimmedFrame; frameIdx: number } {
+): { frame: AtlasFrameRect; frameIdx: number } {
   const dirFrames = clip.directions[dirIndex & 7] ?? clip.directions[0];
   if (!dirFrames || dirFrames.length === 0) {
     throw new Error('DirectionalClip sem frames.');
@@ -296,36 +331,54 @@ export function sampleDirectionalFrame(
 }
 
 export class PixelArtAssets {
-  private trainerSheet: HTMLImageElement | null = null;
-  private rivalTrainerSheet: HTMLCanvasElement | null = null;
+  private trainerSheet: DrawableImage | null = null;
+  private rivalTrainerSheet: DrawableImage | null = null;
+  private trainerLoadPromise: Promise<void> | null = null;
+
   private directionalCache = new Map<number, DirectionalPokemonPack>();
+  private directionalPromises = new Map<number, Promise<void>>();
   private animatedPokemonCache = new Map<number, SpriteAsset>();
   private staticSpriteCache = new Map<string, SpriteAsset>();
-  private tintedSilhouetteCache = new WeakMap<HTMLCanvasElement, Map<string, HTMLCanvasElement>>();
+  private tintedAtlasCache = new WeakMap<DrawableImage, Map<string, OffscreenSurface>>();
 
-  constructor() {
-    this.loadTrainerSheet();
+  public preloadTrainerSheets(): Promise<void> {
+    if (this.trainerSheet && this.rivalTrainerSheet) return Promise.resolve();
+    if (this.trainerLoadPromise) return this.trainerLoadPromise;
+
+    this.trainerLoadPromise = (async () => {
+      try {
+        const img = await loadDecodedImage('/assets/brendan-walking-alpha.png', false);
+        const rivalSurface = this.createRivalRecolor(img);
+        const [playerBmp, rivalBmp] = await Promise.all([
+          toFastBitmap(img),
+          toFastBitmap(rivalSurface),
+        ]);
+        this.trainerSheet = playerBmp;
+        this.rivalTrainerSheet = rivalBmp;
+      } catch {
+        // Fallback silencioso
+      }
+    })();
+
+    return this.trainerLoadPromise;
   }
 
-  private loadTrainerSheet(): void {
-    const img = new Image();
-    img.src = '/assets/brendan-walking-alpha.png';
-    img.onload = () => {
-      this.trainerSheet = img;
-      this.rivalTrainerSheet = this.createRivalRecolor(img);
-    };
-  }
-
-  public getPlayerTrainerSheet(): HTMLImageElement | null {
+  public getPlayerTrainerSheet(): DrawableImage | null {
+    if (!this.trainerSheet && !this.trainerLoadPromise) {
+      void this.preloadTrainerSheets();
+    }
     return this.trainerSheet;
   }
 
-  public getRivalTrainerSheet(): HTMLCanvasElement | HTMLImageElement | null {
+  public getRivalTrainerSheet(): DrawableImage | null {
+    if (!this.rivalTrainerSheet && !this.trainerLoadPromise) {
+      void this.preloadTrainerSheets();
+    }
     return this.rivalTrainerSheet ?? this.trainerSheet;
   }
 
-  private createRivalRecolor(img: HTMLImageElement): HTMLCanvasElement {
-    const [c, ctx] = makeOffscreen(img.naturalWidth, img.naturalHeight);
+  private createRivalRecolor(img: HTMLImageElement): OffscreenSurface {
+    const [c, ctx] = createOffscreenSurface(img.naturalWidth, img.naturalHeight, true);
     ctx.drawImage(img, 0, 0);
     const data = ctx.getImageData(0, 0, c.width, c.height);
     const d = data.data;
@@ -345,35 +398,74 @@ export class PixelArtAssets {
   }
 
   /**
-   * Retorna (e armazena em cache) uma silhueta colorida na cor do tipo para rastro de Dash.
+   * Retorna (e armazena em cache) um atlas inteiro tingido na cor do tipo para o rastro de Dash.
    */
-  public getTintedSilhouette(src: HTMLCanvasElement, color: string): HTMLCanvasElement {
-    let byColor = this.tintedSilhouetteCache.get(src);
+  public getTintedAtlas(sheet: DrawableImage, color: string): OffscreenSurface {
+    let byColor = this.tintedAtlasCache.get(sheet);
     if (!byColor) {
-      byColor = new Map<string, HTMLCanvasElement>();
-      this.tintedSilhouetteCache.set(src, byColor);
+      byColor = new Map<string, OffscreenSurface>();
+      this.tintedAtlasCache.set(sheet, byColor);
     }
     let tinted = byColor.get(color);
     if (!tinted) {
-      tinted = createFlashSilhouette(src, color);
+      const w = 'naturalWidth' in sheet ? sheet.naturalWidth : sheet.width;
+      const h = 'naturalHeight' in sheet ? sheet.naturalHeight : sheet.height;
+      tinted = createTintedAtlas(sheet, w, h, color);
       byColor.set(color, tinted);
     }
     return tinted;
   }
 
+  public hasReadyPokemon(pokedexNumber: number): boolean {
+    const pack = this.directionalCache.get(pokedexNumber);
+    return Boolean(pack && pack.status !== 'loading');
+  }
+
   /**
-   * Pré-carrega o pacote Top-Down 3/4 (8 direções + Idle/Walk/Attack/Hurt) para um Pokémon.
+   * Pré-carrega e decodifica o pacote Top-Down 3/4 de um Pokémon antes de iniciar a luta.
+   * Também pré-aquece a silhueta tingida de Dash para eliminar travamento no primeiro Dash!
    */
-  public preloadPokemon(pokedexNumber: number): void {
-    if (pokedexNumber > 0) {
-      this.getDirectionalPokemon(pokedexNumber);
+  public async preloadPokemonAsync(
+    pokedexNumber: number,
+    dashTintColor?: string
+  ): Promise<void> {
+    if (pokedexNumber <= 0) return;
+
+    this.getDirectionalPokemon(pokedexNumber);
+    const pending = this.directionalPromises.get(pokedexNumber);
+    if (pending) {
+      await pending;
+    }
+
+    const pack = this.directionalCache.get(pokedexNumber);
+    if (pack?.status === 'ready' && dashTintColor) {
+      const walkSheet = pack.clips.walk?.sheet ?? pack.clips.idle?.sheet;
+      if (walkSheet) {
+        this.getTintedAtlas(walkSheet, dashTintColor);
+      }
     }
   }
 
   /**
-   * Carrega spritesheets Top-Down 3/4 lateralizados em 8 direções (estilo GBA/DS 16-bit/32-bit
-   * compatível com FireRed/Emerald e com a câmera da arena e o sprite do treinador).
+   * Carrega o banco de reserva da equipe em segundo plano de forma escalonada (1 por vez),
+   * evitando picos de CPU durante a batalha.
    */
+  public preloadBenchBackground(
+    entries: Array<{ pokedexNumber: number; dashTintColor?: string }>
+  ): void {
+    const queue = entries.filter((e) => e.pokedexNumber > 0 && !this.hasReadyPokemon(e.pokedexNumber));
+    if (queue.length === 0) return;
+
+    const step = async (idx: number): Promise<void> => {
+      if (idx >= queue.length) return;
+      const item = queue[idx];
+      await this.preloadPokemonAsync(item.pokedexNumber, item.dashTintColor);
+      window.setTimeout(() => void step(idx + 1), 60);
+    };
+
+    window.setTimeout(() => void step(0), 120);
+  }
+
   public getDirectionalPokemon(pokedexNumber: number): DirectionalPokemonPack {
     let pack = this.directionalCache.get(pokedexNumber);
     if (pack) return pack;
@@ -394,7 +486,10 @@ export class PixelArtAssets {
     const padded = String(pokedexNumber).padStart(4, '0');
     const baseUrl = `${PMD_SPRITE_BASE}/${padded}`;
 
-    void this.loadDirectionalPackAsync(pack, baseUrl);
+    const promise = this.loadDirectionalPackAsync(pack, baseUrl).finally(() => {
+      this.directionalPromises.delete(pokedexNumber);
+    });
+    this.directionalPromises.set(pokedexNumber, promise);
     return pack;
   }
 
@@ -431,7 +526,6 @@ export class PixelArtAssets {
         return;
       }
 
-      // Evita baixar a mesma sheet duas vezes quando Idle/Attack/Hurt compartilham CopyOf
       const uniqueNames = new Map<string, ParsedAnimEntry>();
       for (const e of [walkEntry, idleEntry, attackEntry, hurtEntry]) {
         if (e && !uniqueNames.has(e.name)) {
@@ -443,8 +537,8 @@ export class PixelArtAssets {
       await Promise.all(
         Array.from(uniqueNames.entries()).map(async ([name, entry]) => {
           try {
-            const img = await loadCorsImage(`${baseUrl}/${name}-Anim.png`);
-            loadedClips.set(name, sliceDirectionalSheet(img, entry));
+            const img = await loadDecodedImage(`${baseUrl}/${name}-Anim.png`, true);
+            loadedClips.set(name, await buildDirectionalClipFromAtlas(img, entry));
           } catch {
             // Ignora animações secundárias ausentes
           }
@@ -467,7 +561,6 @@ export class PixelArtAssets {
       pack.clips.attack = attackLoaded?.clip ?? walkLoaded?.clip ?? primary.clip;
       pack.clips.hurt = hurtLoaded?.clip ?? idleLoaded?.clip ?? primary.clip;
 
-      // Calcula escala nítida e proporcional ao treinador (28x56) preservando leitura em 16-bit/32-bit
       const refH = Math.max(14, primary.medianHeight);
       pack.refContentHeight = refH;
       const idealTargetH = refH >= 34 ? 58 : refH >= 26 ? 50 : 44;
@@ -479,88 +572,138 @@ export class PixelArtAssets {
   }
 
   /**
-   * Fallback 1: Carrega spritesheet animado local (/assets/pokemon/animated/{id}.png, 96x96).
+   * Fallback 1: Spritesheet animado local (/assets/pokemon/animated/{id}.png, 96x96) em atlas único.
    */
   public getAnimatedPokemon(pokedexNumber: number): SpriteAsset {
     let asset = this.animatedPokemonCache.get(pokedexNumber);
     if (asset) return asset;
 
-    asset = { status: 'loading', frames: [], aspectRatio: 1 };
+    asset = { status: 'loading', sheet: null, flashSheet: null, frames: [], aspectRatio: 1 };
     this.animatedPokemonCache.set(pokedexNumber, asset);
 
-    const img = new Image();
-    img.onload = () => {
-      if (img.naturalWidth >= 96 && img.naturalHeight >= 96) {
-        const count = Math.max(1, Math.floor(img.naturalWidth / 96));
-        const frames: TrimmedFrame[] = [];
-        for (let i = 0; i < count; i++) {
-          frames.push(trimRegion(img, i * 96, 0, 96, 96));
+    void (async () => {
+      try {
+        const img = await loadDecodedImage(`/assets/pokemon/animated/${pokedexNumber}.png`, false);
+        const imgW = img.naturalWidth;
+        const imgH = img.naturalHeight;
+        if (imgW < 96 || imgH < 96) {
+          asset!.status = 'missing';
+          return;
         }
-        const ref = frames[0];
+        const count = Math.max(1, Math.floor(imgW / 96));
+        const [scratch, scratchCtx] = createOffscreenSurface(imgW, imgH, true);
+        scratchCtx.drawImage(img, 0, 0);
+        const data = scratchCtx.getImageData(0, 0, imgW, imgH).data;
+
+        const frames: AtlasFrameRect[] = [];
+        for (let i = 0; i < count; i++) {
+          const cx = i * 96;
+          const { minX, minY, maxX, maxY } = scanCellBounds(data, imgW, cx, 0, 96, 96);
+          if (maxX >= minX && maxY >= minY) {
+            const cw = maxX - minX + 1;
+            const ch = maxY - minY + 1;
+            frames.push({
+              sx: cx + minX,
+              sy: minY,
+              sw: cw,
+              sh: ch,
+              width: cw,
+              height: ch,
+              anchorOffsetX: 0,
+              anchorLiftY: 0,
+            });
+          } else {
+            frames.push({ sx: cx, sy: 0, sw: 96, sh: 96, width: 96, height: 96, anchorOffsetX: 0, anchorLiftY: 0 });
+          }
+        }
+
+        const flashSurface = createTintedAtlas(scratch, imgW, imgH, '#ffffff');
+        const [sheetBmp, flashBmp] = await Promise.all([toFastBitmap(img), toFastBitmap(flashSurface)]);
+
+        asset!.sheet = sheetBmp;
+        asset!.flashSheet = flashBmp;
         asset!.frames = frames;
-        asset!.aspectRatio = ref.width / Math.max(1, ref.height);
+        asset!.aspectRatio = frames[0].width / Math.max(1, frames[0].height);
         asset!.status = 'ready';
-      } else {
+      } catch {
         asset!.status = 'missing';
       }
-    };
-    img.onerror = () => {
-      asset!.status = 'missing';
-    };
-    img.src = `/assets/pokemon/animated/${pokedexNumber}.png`;
+    })();
 
     return asset;
   }
 
   /**
-   * Fallback 2: Carrega sprite pixel art estático FireRed/Emerald com auto-trim.
+   * Fallback 2: Sprite estático Emerald/FireRed em atlas único.
    */
   public getTrimmedStaticSprite(url: string): SpriteAsset {
     let asset = this.staticSpriteCache.get(url);
     if (asset) return asset;
 
-    asset = { status: 'loading', frames: [], aspectRatio: 1 };
+    asset = { status: 'loading', sheet: null, flashSheet: null, frames: [], aspectRatio: 1 };
     this.staticSpriteCache.set(url, asset);
 
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      const frame = trimRegion(img, 0, 0, img.naturalWidth, img.naturalHeight);
-      asset!.frames = [frame];
-      asset!.aspectRatio = frame.width / Math.max(1, frame.height);
-      asset!.status = 'ready';
-    };
-    img.onerror = () => {
-      const fallbackImg = new Image();
-      fallbackImg.onload = () => {
-        const [c, ctx] = makeOffscreen(fallbackImg.naturalWidth, fallbackImg.naturalHeight);
-        ctx.drawImage(fallbackImg, 0, 0);
-        asset!.frames = [
-          {
-            canvas: c,
-            flashCanvas: createFlashSilhouette(c, '#ffffff'),
-            width: c.width,
-            height: c.height,
-            anchorOffsetX: 0,
-            anchorLiftY: 0,
-          },
-        ];
-        asset!.aspectRatio = c.width / Math.max(1, c.height);
+    void (async () => {
+      try {
+        let img: HTMLImageElement;
+        try {
+          img = await loadDecodedImage(url, true);
+        } catch {
+          img = await loadDecodedImage(url, false);
+        }
+        const imgW = img.naturalWidth;
+        const imgH = img.naturalHeight;
+        const [scratch, scratchCtx] = createOffscreenSurface(imgW, imgH, true);
+        scratchCtx.drawImage(img, 0, 0);
+
+        let frame: AtlasFrameRect = {
+          sx: 0,
+          sy: 0,
+          sw: imgW,
+          sh: imgH,
+          width: imgW,
+          height: imgH,
+          anchorOffsetX: 0,
+          anchorLiftY: 0,
+        };
+
+        try {
+          const data = scratchCtx.getImageData(0, 0, imgW, imgH).data;
+          const { minX, minY, maxX, maxY } = scanCellBounds(data, imgW, 0, 0, imgW, imgH);
+          if (maxX >= minX && maxY >= minY) {
+            const cw = maxX - minX + 1;
+            const ch = maxY - minY + 1;
+            frame = {
+              sx: minX,
+              sy: minY,
+              sw: cw,
+              sh: ch,
+              width: cw,
+              height: ch,
+              anchorOffsetX: 0,
+              anchorLiftY: 0,
+            };
+          }
+        } catch {
+          // CORS sem permissão de leitura
+        }
+
+        const flashSurface = createTintedAtlas(scratch, imgW, imgH, '#ffffff');
+        const [sheetBmp, flashBmp] = await Promise.all([toFastBitmap(img), toFastBitmap(flashSurface)]);
+
+        asset!.sheet = sheetBmp;
+        asset!.flashSheet = flashBmp;
+        asset!.frames = [frame];
+        asset!.aspectRatio = frame.width / Math.max(1, frame.height);
         asset!.status = 'ready';
-      };
-      fallbackImg.onerror = () => {
+      } catch {
         asset!.status = 'missing';
-      };
-      fallbackImg.src = url;
-    };
-    img.src = url;
+      }
+    })();
 
     return asset;
   }
 
-  /**
-   * Fallback estático em estilo Pokémon Emerald/FireRed (Gen III) quando offline/sem PMD.
-   */
   public getCleanPixelSpriteUrl(pokedexNumber: number, back: boolean, fallbackUrl: string): string {
     if (pokedexNumber > 0 && pokedexNumber <= 386) {
       return back
@@ -575,3 +718,6 @@ export class PixelArtAssets {
     return fallbackUrl;
   }
 }
+
+/** Singleton global de módulo para manter todos os sprites e bitmaps decodificados entre batalhas */
+export const sharedPixelAssets = new PixelArtAssets();

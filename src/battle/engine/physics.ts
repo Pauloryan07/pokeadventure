@@ -129,8 +129,9 @@ export function isTargetInCone(params: {
 
   const dx = target.x - originX;
   const dy = target.y - originY;
-  const dist = Math.hypot(dx, dy);
-  if (dist > radius + target.radius) return false;
+  const maxDist = radius + target.radius;
+  const distSq = dx * dx + dy * dy;
+  if (distSq > maxDist * maxDist) return false;
 
   const targetAngle = Math.atan2(dy, dx);
   const diff = Math.abs(normalizeAngle(targetAngle - angle));
@@ -151,12 +152,13 @@ export function hasLineOfSight(
   const dy = y2 - y1;
   const lenSq = dx * dx + dy * dy || 1;
 
-  for (const obs of obstacles) {
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
     const t = clamp(((obs.x - x1) * dx + (obs.y - y1) * dy) / lenSq, 0, 1);
-    const px = x1 + t * dx;
-    const py = y1 + t * dy;
-    const dist = Math.hypot(obs.x - px, obs.y - py);
-    if (dist < obs.radius + 6) return false;
+    const ox = obs.x - (x1 + t * dx);
+    const oy = obs.y - (y1 + t * dy);
+    const thresh = obs.radius + 6;
+    if (ox * ox + oy * oy < thresh * thresh) return false;
   }
 
   return true;

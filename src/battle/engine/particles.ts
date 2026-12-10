@@ -1,4 +1,16 @@
-import { AmbientParticle, ArenaState, ArenaTheme, GroundDecal } from './types';
+import { AmbientParticle, ArenaState, ArenaTheme, GroundDecal, Particle } from './types';
+
+const MAX_PARTICLES = 140;
+let particleOverwriteIdx = 0;
+
+function pushParticle(state: ArenaState, p: Particle): void {
+  if (state.particles.length >= MAX_PARTICLES) {
+    state.particles[particleOverwriteIdx % MAX_PARTICLES] = p;
+    particleOverwriteIdx = (particleOverwriteIdx + 1) % MAX_PARTICLES;
+    return;
+  }
+  state.particles.push(p);
+}
 
 export function createAmbientParticles(
   theme: ArenaTheme,
@@ -70,7 +82,7 @@ export function spawnFootstepDust(state: ArenaState, x: number, y: number): void
 
   for (let i = 0; i < 2; i++) {
     const life = 0.24 + Math.random() * 0.16;
-    state.particles.push({
+    pushParticle(state, {
       x: x + (Math.random() - 0.5) * 8,
       y: y + (Math.random() - 0.5) * 4,
       z: 2,
@@ -94,7 +106,7 @@ export function spawnDashBurst(state: ArenaState, x: number, y: number, typeColo
     const spd = 45 + Math.random() * 130;
     const life = 0.28 + Math.random() * 0.24;
     const isLeaf = i % 3 === 0;
-    state.particles.push({
+    pushParticle(state, {
       x,
       y,
       z: 4 + Math.random() * 8,
@@ -137,7 +149,7 @@ export function spawnMuzzleFlash(
     const spread = angle + (Math.random() - 0.5) * 0.9;
     const spd = 80 + Math.random() * 140;
     const life = 0.14 + Math.random() * 0.14;
-    state.particles.push({
+    pushParticle(state, {
       x,
       y,
       z: 14,
@@ -165,7 +177,7 @@ export function spawnImpactBurst(
     const a = Math.random() * Math.PI * 2;
     const spd = 65 + Math.random() * 185;
     const life = 0.24 + Math.random() * 0.24;
-    state.particles.push({
+    pushParticle(state, {
       x,
       y,
       z: 10 + Math.random() * 12,
@@ -187,7 +199,7 @@ export function spawnFaintSmoke(state: ArenaState, x: number, y: number): void {
     const a = Math.random() * Math.PI * 2;
     const spd = 24 + Math.random() * 75;
     const life = 0.45 + Math.random() * 0.35;
-    state.particles.push({
+    pushParticle(state, {
       x: x + (Math.random() - 0.5) * 14,
       y: y + (Math.random() - 0.5) * 10,
       z: 6 + Math.random() * 12,
@@ -273,14 +285,20 @@ export function updateParticlesAndDecals(state: ArenaState, dt: number): void {
     if (state.decals[i].life <= 0) state.decals.splice(i, 1);
   }
 
-  for (let i = state.particles.length - 1; i >= 0; i--) {
-    const p = state.particles[i];
+  // Swap-and-pop O(1) para expiração de partículas sem realocação de array
+  const particles = state.particles;
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     p.z = Math.max(0, p.z + p.vz * dt);
     p.vz -= p.gravity * dt;
     p.life -= dt;
-    if (p.life <= 0) state.particles.splice(i, 1);
+    if (p.life <= 0) {
+      const last = particles.length - 1;
+      if (i !== last) particles[i] = particles[last];
+      particles.pop();
+    }
   }
 
   for (let i = state.areaEffects.length - 1; i >= 0; i--) {

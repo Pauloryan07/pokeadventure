@@ -8,7 +8,8 @@ import {
   updateFighterAnimation,
   updateTrainerReaction,
 } from './animation';
-import { generateObstacles, resolveArenaTheme } from './obstacles';
+import { computeArenaBounds, generateObstacles, resolveArenaTheme } from './obstacles';
+import { getTypeAccentColor } from './preload';
 import {
   createAmbientParticles,
   spawnDamagePopup,
@@ -42,40 +43,8 @@ const LMB_COOLDOWN = 0.42;
 const RMB_COOLDOWN = 1.85;
 const Q_COOLDOWN = 4.5;
 
-const TYPE_COLORS: Record<string, string> = {
-  normal: '#a8a29e',
-  fire: '#f97316',
-  water: '#38bdf8',
-  grass: '#34d399',
-  electric: '#facc15',
-  bug: '#84cc16',
-  flying: '#7dd3fc',
-  poison: '#c084fc',
-  ground: '#d97706',
-  rock: '#a8a29e',
-  psychic: '#f472b6',
-  ghost: '#818cf8',
-  fighting: '#ef4444',
-  dark: '#64748b',
-  fairy: '#f9a8d4',
-};
-
 function getTypeColor(typeName: string): string {
-  return TYPE_COLORS[typeName.toLowerCase()] || '#34d399';
-}
-
-function computeArenaBounds(w: number, h: number) {
-  const sideMargin = Math.max(92, Math.round(w * 0.088));
-  const topMargin = Math.max(108, Math.round(h * 0.155));
-  const bottomMargin = Math.max(96, Math.round(h * 0.135));
-  return {
-    left: sideMargin,
-    right: w - sideMargin,
-    top: topMargin,
-    bottom: h - bottomMargin,
-    width: Math.max(320, w - sideMargin * 2),
-    height: Math.max(220, h - topMargin - bottomMargin),
-  };
+  return getTypeAccentColor(typeName);
 }
 
 function createFighter(side: TeamSide, pokemon: PlayerPokemon, x: number, y: number): Fighter {
@@ -221,12 +190,6 @@ export class ArenaGameLoop {
       opponentMoveBannerTimer: 0,
       nextEntityId: 1,
     };
-
-    // Pré-carrega sprites Top-Down 3/4 direcionais de toda a equipe e oponentes durante o countdown
-    this.renderer.preloadTeam([
-      ...initialData.playerTeam.map((m) => m.species.pokedex_number),
-      ...initialData.opponentTeam.map((m) => m.species.pokedex_number),
-    ]);
   }
 
   public start(): void {
@@ -732,8 +695,10 @@ export class ArenaGameLoop {
   }
 
   private tick = (now: number): void => {
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
+    // Clamp rígido de deltaTime (evita saltos de física após troca de aba ou picos isolados)
+    const dt = rawDt > 0.25 ? 0.016 : Math.min(0.033, Math.max(0.001, rawDt));
 
     this.update(dt);
     this.renderer.render(this.ctx, this.state);

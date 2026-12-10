@@ -66,13 +66,16 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
     moveY = (dx / dist) * state.enemyAi.strafeDir;
   }
 
-  // Repulsão suave de obstáculos para contornar pedras e árvores
-  for (const obs of state.obstacles) {
+  // Repulsão suave de obstáculos para contornar pedras e árvores (evita sqrt fora do raio)
+  const obstacles = state.obstacles;
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
     const odx = enemy.x - obs.x;
     const ody = enemy.y - obs.y;
-    const oDist = Math.hypot(odx, ody) || 1;
     const avoidRange = obs.radius + enemy.radius + 46;
-    if (oDist < avoidRange) {
+    const oDistSq = odx * odx + ody * ody;
+    if (oDistSq < avoidRange * avoidRange) {
+      const oDist = Math.sqrt(oDistSq) || 1;
       const weight = ((avoidRange - oDist) / avoidRange) * 2.1;
       moveX += (odx / oDist) * weight;
       moveY += (ody / oDist) * weight;
