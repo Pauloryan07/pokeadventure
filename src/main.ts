@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
 import { BattleArena } from './battle/engine/BattleArena';
+import { battleApi } from './battle/battleApi';
+import type { PlayerPokemon } from './battle/types';
 import './style.css';
 import {
   BADGES, BAG_POCKETS, CHARACTERS, drawSprite, getCharacter, loadTrainer,
@@ -23,6 +25,8 @@ const STATION = {
   signX: 74, signY: 9, benchX: 59, benchY: 9,
 };
 const INTERIOR = { width: 10, height: 8 };
+const MONEY_STORAGE_KEY = 'pokeadventure:money';
+const STARTING_MONEY = 3000;
 const WATER_ROUTES = new Set(['route105', 'route106', 'route107', 'route108', 'route124', 'route125', 'route126', 'route127', 'route128', 'route129', 'route130', 'route131', 'route132', 'route133', 'route134']);
 
 const LOCATIONS: Record<string, { file: string; title: string }> = {
@@ -229,11 +233,14 @@ class RouteScene extends Phaser.Scene {
   private inventoryTab: InventoryTab = 'profile';
   private inventoryScreen?: HTMLElement;
   private inventoryContent?: HTMLElement;
+  private partyGrid?: HTMLElement;
+  private playerTeam: PlayerPokemon[] = [];
   private customizeScreen?: HTMLElement;
   private openingScreen?: HTMLElement;
   private loadingScreen?: HTMLElement;
   private loadingFrame?: HTMLIFrameElement;
   private trainer?: Trainer;
+  private money = STARTING_MONEY;
   private selectedCharacter = 'brendan';
   private startAfterCustomize = false;
   private discoveredPokemon = new Set<number>();
@@ -278,6 +285,7 @@ class RouteScene extends Phaser.Scene {
   create() {
     this.battleOverlay = new BattleArena('battle-root');
     this.cameras.main.setBackgroundColor('#78a665');
+    this.scale.on('resize', () => this.updateMapZoom());
     this.createPlayerAnimations();
     this.createPokemonAnimations();
     this.createLocationMap('littleroot');
@@ -290,10 +298,10 @@ class RouteScene extends Phaser.Scene {
       fontFamily: 'monospace', fontSize: '10px', color: '#f3f3d8',
       backgroundColor: '#203c32dd', padding: { x: 9, y: 7 },
     }).setDepth(20).setScrollFactor(0);
-    this.add.text(24, VIEW_HEIGHT - 36, 'SETAS / WASD  ·  SHIFT ALTERNA CORRIDA  ·  ESPAÇO INTERAGE  ·  SAÍDAS NAS BORDAS', {
+    this.add.text((this.scale.width - 24) / this.cameras.main.zoom, (this.scale.height - 20) / this.cameras.main.zoom, 'SETAS / WASD  ·  SHIFT ALTERNA CORRIDA  ·  ESPAÇO INTERAGE  ·  SAÍDAS NAS BORDAS', {
       fontFamily: 'monospace', fontSize: '9px', color: '#eef4d9',
       backgroundColor: '#203c32cc', padding: { x: 9, y: 6 },
-    }).setDepth(20).setScrollFactor(0);
+    }).setOrigin(1, 0).setDepth(20).setScrollFactor(0);
     // Start beside the house path, not on top of the fixed map-person marker.
     this.createPlayer(10 * TILE + TILE / 2, 13 * TILE + TILE / 2);
     this.setupTitleMenu();
@@ -364,6 +372,9 @@ class RouteScene extends Phaser.Scene {
     this.customizeScreen = document.getElementById('customize-screen') ?? undefined;
     this.inventoryScreen = document.getElementById('inventory-screen') ?? undefined;
     this.inventoryContent = document.getElementById('inventory-content') ?? undefined;
+    this.partyGrid = document.getElementById('party-grid') ?? undefined;
+    void this.refreshPartyIndicator();
+    this.loadMoney();
     this.trainer = loadTrainer();
     this.selectedCharacter = this.trainer?.character ?? 'brendan';
     this.updateTrainerDisplays();
@@ -526,14 +537,49 @@ class RouteScene extends Phaser.Scene {
 
   private updateTrainerDisplays() {
     const name = this.trainer?.name ?? '—';
-    for (const id of ['chip-name', 'side-trainer-name']) {
-      const label = document.getElementById(id);
-      if (label) label.textContent = name.toUpperCase();
+    const label = document.getElementById('chip-name');
+    if (label) label.textContent = name.toUpperCase();
+    const canvas = document.getElementById('chip-sprite') as HTMLCanvasElement | null;
+    if (canvas) this.drawCharacter(canvas, this.trainer?.character ?? this.selectedCharacter);
+  }
+
+  private async refreshPartyIndicator() {
+    try {
+      this.playerTeam = (await battleApi.getTeam()).sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
+    } catch {
+      // Mantém as seis bolas vazias enquanto o serviço de batalha estiver indisponível.
+      this.playerTeam = [];
     }
-    for (const id of ['chip-sprite', 'side-trainer-sprite']) {
-      const canvas = document.getElementById(id) as HTMLCanvasElement | null;
-      if (canvas) this.drawCharacter(canvas, this.trainer?.character ?? this.selectedCharacter);
+    if (!this.partyGrid) return;
+
+    this.partyGrid.replaceChildren();
+    for (let index = 0; index < 6; index++) {
+      const pokemon = this.playerTeam[index];
+      const slot = document.createElement('div');
+      slot.className = `party-slot${pokemon?.is_active ? ' is-active' : ''}${pokemon ? ' is-filled' : ''}`;
+      slot.setAttribute('role', 'listitem');
+      slot.setAttribute('aria-label', pokemon ? `${pokemon.nickname}${pokemon.is_active ? ', Pokémon ativo' : ''}` : `Espaço vazio ${index + 1}`);
+
+      const ball = document.createElement('span');
+      ball.className = 'party-ball';
+      ball.setAttribute('aria-hidden', 'true');
+      const center = document.createElement('span');
+      center.className = 'party-ball-center';
+      ball.append(center);
+      slot.append(ball);
+
+      if (pokemon?.is_active) {
+        const sprite = document.createElement('img');
+        sprite.className = 'party-sprite';
+        sprite.src = pokemon.species.sprite_icon_url;
+        sprite.alt = '';
+        sprite.onerror = () => sprite.remove();
+        slot.append(sprite);
+      }
+
+      this.partyGrid.append(slot);
     }
+    if (this.inventoryOpen && this.inventoryTab === 'team') this.renderInventoryTab();
   }
 
   private createLocationMap(locationId: LocationId) {
@@ -585,7 +631,30 @@ class RouteScene extends Phaser.Scene {
     }
     if (locationId === STATION.location) this.createStation();
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE);
+    this.updateMapZoom();
     this.updateLocationLabel();
+  }
+
+  private updateMapZoom() {
+    if (this.inBuildingInterior || !this.mapWidth || !this.scale.width) return;
+    const mapPixelWidth = this.mapWidth * TILE;
+    this.cameras.main.setZoom(Math.max(1, this.scale.width / mapPixelWidth));
+  }
+
+  private loadMoney() {
+    try {
+      const savedMoney = localStorage.getItem(MONEY_STORAGE_KEY);
+      if (savedMoney !== null) {
+        const value = Number.parseInt(savedMoney, 10);
+        this.money = Number.isFinite(value) && value >= 0 ? value : STARTING_MONEY;
+      } else {
+        localStorage.setItem(MONEY_STORAGE_KEY, String(this.money));
+      }
+    } catch {
+      this.money = STARTING_MONEY;
+    }
+    const label = document.getElementById('money-value');
+    if (label) label.textContent = new Intl.NumberFormat('pt-BR').format(this.money);
   }
 
   private replaceOldaleRightMartWithHouse() {
@@ -1209,8 +1278,8 @@ class RouteScene extends Phaser.Scene {
     this.mapWidth = INTERIOR.width;
     this.mapHeight = INTERIOR.height;
     this.interiorOrigin = {
-      x: Math.floor((VIEW_WIDTH - this.mapWidth * TILE) / 2),
-      y: Math.floor((VIEW_HEIGHT - this.mapHeight * TILE) / 2),
+      x: Math.floor((this.scale.width - this.mapWidth * TILE) / 2),
+      y: Math.floor((this.scale.height - this.mapHeight * TILE) / 2),
     };
     this.gridX = Math.floor(INTERIOR.width / 2);
     this.gridY = INTERIOR.height - 3;
@@ -1218,7 +1287,7 @@ class RouteScene extends Phaser.Scene {
       this.interiorOrigin.x + this.gridX * TILE + TILE / 2,
       this.interiorOrigin.y + (this.gridY + 1) * TILE,
     ).setDepth(8);
-    this.cameras.main.stopFollow().setScroll(0, 0).setBounds(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+    this.cameras.main.stopFollow().setZoom(1).setScroll(0, 0).setBounds(0, 0, this.scale.width, this.scale.height);
     const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
     const g = this.add.graphics();
     this.drawEmptyInterior(room, g);
@@ -1227,7 +1296,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private drawEmptyInterior(room: Phaser.GameObjects.Container, g: Phaser.GameObjects.Graphics) {
-    g.fillStyle(0x17252a).fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+    g.fillStyle(0x17252a).fillRect(0, 0, this.scale.width, this.scale.height);
     const x = this.interiorOrigin.x, y = this.interiorOrigin.y;
     const width = INTERIOR.width * TILE, height = INTERIOR.height * TILE;
     // House interior is 10×8 tiles, centered, with the exit mat in the bottom wall.
@@ -1266,6 +1335,7 @@ class RouteScene extends Phaser.Scene {
     for (const layer of this.mapLayers) layer.setVisible(true);
     for (const wild of this.wildPokemon) wild.sprite.setVisible(true);
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE).startFollow(this.player, true, 0.12, 0.12);
+    this.updateMapZoom();
     this.updateLocationLabel();
   }
 
@@ -1314,9 +1384,23 @@ class RouteScene extends Phaser.Scene {
       });
       content.append(badges);
     } else if (this.inventoryTab === 'team') {
-      heading('SEU TIME · 0 / 6');
-      line('Seu time ainda está vazio.');
-      line('Encontre Pokémon nas áreas de grama alta para iniciar sua equipe.');
+      heading(`SEU TIME · ${this.playerTeam.length} / 6`);
+      if (!this.playerTeam.length) {
+        line('Seu time ainda está vazio.');
+        line('Encontre Pokémon nas áreas de grama alta para iniciar sua equipe.');
+      } else {
+        this.playerTeam.forEach((pokemon) => {
+          const row = document.createElement('div');
+          row.className = 'inventory-pokemon-row';
+          const sprite = document.createElement('img');
+          sprite.src = pokemon.species.sprite_icon_url;
+          sprite.alt = '';
+          const details = document.createElement('span');
+          details.textContent = `${pokemon.nickname} · Nv. ${pokemon.level}${pokemon.is_active ? ' · EM USO' : ''}`;
+          row.append(sprite, details);
+          content.append(row);
+        });
+      }
     } else if (this.inventoryTab === 'bag') {
       heading('ITENS');
       BAG_POCKETS.forEach((pocket) => {
@@ -1428,6 +1512,7 @@ class RouteScene extends Phaser.Scene {
       this.battleOpen = false;
       this.pendingEncounter = null;
       this.lastEncounter = this.time.now;
+      void this.refreshPartyIndicator();
       this.tweens.resumeAll();
 
       if (this.input.keyboard) {
