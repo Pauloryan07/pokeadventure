@@ -111,6 +111,7 @@ export const battleApi = {
       activePlayerPokemonId?: number;
       playerTeamHp?: Array<{ id: number; currentHp: number }>;
       opponentTeamHp?: Array<{ id: number; currentHp: number }>;
+      defeatedOpponents?: Array<{ opponentPokemonId: number; victorPlayerPokemonId: number }>;
       durationSeconds?: number;
       summary?: string;
     }

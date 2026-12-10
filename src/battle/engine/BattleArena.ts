@@ -104,13 +104,17 @@ export class BattleArena {
       onBattleEnd: async (result) => {
         this.finishedStatus = result.status;
         try {
-          await battleApi.finishBattle(battleData.battle.id, {
+          const persisted = await battleApi.finishBattle(battleData.battle.id, {
             status: result.status === 'ONGOING' ? 'ESCAPED' : result.status,
             activePlayerPokemonId: result.activePlayerPokemonId,
             playerTeamHp: result.playerTeamHp,
             opponentTeamHp: result.opponentTeamHp,
+            defeatedOpponents: result.defeatedOpponents,
             durationSeconds: result.durationSeconds,
           });
+          if (persisted.expRewards && persisted.expRewards.length > 0) {
+            this.loop?.applyAuthoritativeRewards(persisted.expRewards);
+          }
         } catch (err) {
           console.warn('[BattleArena] Falha ao persistir resultado final:', err);
         }

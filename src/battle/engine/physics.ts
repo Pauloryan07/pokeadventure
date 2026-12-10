@@ -12,26 +12,43 @@ export function normalizeAngle(angle: number): number {
 }
 
 /**
- * Converte o atributo real `speed` do Pokémon em velocidade fluida (px/s) na arena full-res.
+ * Converte o atributo `speed` escalonado pelo nível em velocidade de movimento fluida (px/s).
  */
 export function computeMoveSpeed(speedStat: number): number {
-  return clamp(210 + speedStat * 7.2, 220, 380);
+  return clamp(215 + speedStat * 3.2, 220, 390);
 }
 
 /**
- * Fórmula de dano em tempo real baseada nos status reais do backend (level, attack, defense).
+ * Converte o atributo `speed` em multiplicador de cadência de ataque (reduz cooldowns).
+ */
+export function computeAttackSpeedFactor(speedStat: number): number {
+  return clamp(1 + (speedStat - 10) * 0.012, 0.88, 1.55);
+}
+
+/**
+ * Fórmula de dano em tempo real baseada nos 6 status escalonados pelo nível:
+ * - PHYSICAL: attack vs defense
+ * - SPECIAL: sp_attack vs sp_defense
  */
 export function computeActionDamage(params: {
   attacker: Fighter;
   defender: Fighter;
   power: number;
+  category?: 'PHYSICAL' | 'SPECIAL';
 }): number {
-  const { attacker, defender, power } = params;
-  const atk = Math.max(1, attacker.pokemon.attack);
-  const def = Math.max(1, defender.pokemon.defense);
+  const { attacker, defender, power, category = 'PHYSICAL' } = params;
+  const isSpecial = category === 'SPECIAL';
+  const offense = Math.max(
+    1,
+    isSpecial ? attacker.pokemon.sp_attack ?? attacker.pokemon.attack : attacker.pokemon.attack
+  );
+  const mitigation = Math.max(
+    1,
+    isSpecial ? defender.pokemon.sp_defense ?? defender.pokemon.defense : defender.pokemon.defense
+  );
   const level = Math.max(1, attacker.pokemon.level);
 
-  const raw = (((2 * level) / 5 + 2) * power * (atk / def)) / 42 + 2;
+  const raw = (((2 * level) / 5 + 2) * power * (offense / mitigation)) / 42 + 2;
   const variance = 0.9 + Math.random() * 0.2;
   return Math.max(2, Math.round(raw * variance));
 }

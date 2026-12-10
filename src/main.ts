@@ -1473,7 +1473,8 @@ class RouteScene extends Phaser.Scene {
     this.lastWildId = encounterId;
     this.discoveredPokemon.add(encounterId);
     const name = SPECIES[encounterId] ?? `Pokémon #${encounterId}`;
-    const level = 3;
+    // Encontros selvagens nos matinhos iniciais variam entre Level 5 e Level 15
+    const level = Phaser.Math.Between(5, 15);
 
     this.pendingEncounter = {
       type: 'WILD',
