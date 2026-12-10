@@ -137,6 +137,44 @@ function clearConnectedLime(ctx: CanvasRenderingContext2D, width: number, height
   ctx.putImageData(pixels, 0, 0);
 }
 
+/** Keeps a whole source frame intact, centered and feet-aligned instead of stretching it. */
+function drawFittedSheetCell(
+  image: HTMLImageElement,
+  columns: number,
+  rows: number,
+  column: number,
+  row: number,
+  target: CanvasRenderingContext2D,
+  targetX: number,
+  targetY: number,
+) {
+  const sourceWidth = image.naturalWidth / columns;
+  const sourceHeight = image.naturalHeight / rows;
+  const rawWidth = Math.max(1, Math.ceil(sourceWidth));
+  const rawHeight = Math.max(1, Math.ceil(sourceHeight));
+  const raw = document.createElement('canvas');
+  raw.width = rawWidth; raw.height = rawHeight;
+  const rawContext = raw.getContext('2d');
+  if (!rawContext) return;
+  rawContext.imageSmoothingEnabled = false;
+  rawContext.drawImage(image, column * sourceWidth, row * sourceHeight, sourceWidth, sourceHeight, 0, 0, rawWidth, rawHeight);
+  clearConnectedLime(rawContext, rawWidth, rawHeight);
+  const pixels = rawContext.getImageData(0, 0, rawWidth, rawHeight).data;
+  let minX = rawWidth, minY = rawHeight, maxX = -1, maxY = -1;
+  for (let y = 0; y < rawHeight; y++) for (let x = 0; x < rawWidth; x++) {
+    if (pixels[(y * rawWidth + x) * 4 + 3] === 0) continue;
+    minX = Math.min(minX, x); minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+  }
+  if (maxX < minX || maxY < minY) return;
+  const contentWidth = maxX - minX + 1, contentHeight = maxY - minY + 1;
+  const scale = Math.min(14 / contentWidth, 30 / contentHeight);
+  const drawWidth = contentWidth * scale, drawHeight = contentHeight * scale;
+  target.imageSmoothingEnabled = false;
+  target.drawImage(raw, minX, minY, contentWidth, contentHeight,
+    targetX + (16 - drawWidth) / 2, targetY + 32 - drawHeight, drawWidth, drawHeight);
+}
+
 /** Draws one forward-facing frame from the user's sprite sheet, keyed to transparency. */
 export function drawCharacterPortrait(canvas: HTMLCanvasElement, image: HTMLImageElement, character: CharacterDef) {
   const ctx = canvas.getContext('2d');
@@ -146,11 +184,8 @@ export function drawCharacterPortrait(canvas: HTMLCanvasElement, image: HTMLImag
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, width, height);
   if (character.sheet) {
-    const { columns, downRow } = character.sheet;
-    const sourceWidth = image.naturalWidth / columns;
-    const sourceHeight = image.naturalHeight / character.sheet.rows;
-    ctx.drawImage(image, 0, downRow * sourceHeight, sourceWidth, sourceHeight, 0, 0, width, height);
-    clearConnectedLime(ctx, width, height);
+    const { columns, rows, downRow } = character.sheet;
+    drawFittedSheetCell(image, columns, rows, 0, downRow, ctx, 0, 0);
   } else {
     drawSprite(canvas, image);
   }
@@ -167,17 +202,8 @@ export function normalizeCharacterSheet(character: CharacterDef, image: HTMLImag
   const outputContext = output.getContext('2d');
   if (!outputContext) return undefined;
   outputContext.imageSmoothingEnabled = false;
-  const sourceWidth = image.naturalWidth / sheet.columns;
-  const sourceHeight = image.naturalHeight / sheet.rows;
   for (let row = 0; row < sheet.rows; row++) for (let column = 0; column < sheet.columns; column++) {
-    const frame = document.createElement('canvas');
-    frame.width = width; frame.height = height;
-    const frameContext = frame.getContext('2d');
-    if (!frameContext) continue;
-    frameContext.imageSmoothingEnabled = false;
-    frameContext.drawImage(image, column * sourceWidth, row * sourceHeight, sourceWidth, sourceHeight, 0, 0, width, height);
-    clearConnectedLime(frameContext, width, height);
-    outputContext.drawImage(frame, column * width, row * height);
+    drawFittedSheetCell(image, sheet.columns, sheet.rows, column, row, outputContext, column * width, row * height);
   }
   return output;
 }

@@ -2,6 +2,21 @@ import { BattleStatus, OpponentType, PlayerPokemon } from '../types';
 
 export type ArenaTheme = 'GRASS' | 'CAVE' | 'ROUTE';
 export type ObstacleKind = 'TREE' | 'LOG' | 'ROCK' | 'PILLAR';
+export type ObstacleVariant =
+  | 'TREE_BROADLEAF'
+  | 'TREE_BROADLEAF_DEEP'
+  | 'TREE_PINE'
+  | 'TREE_WIDE'
+  | 'TREE_CYPRESS'
+  | 'LOG_HOLLOW'
+  | 'LOG_SPLIT'
+  | 'STUMP'
+  | 'ROCK_CLUSTER_TALL'
+  | 'ROCK_BOULDER_WIDE'
+  | 'ROCK_OUTCROP_LOW'
+  | 'ROCK_SPLIT_LARGE'
+  | 'PILLAR_INTACT'
+  | 'PILLAR_CRACKED';
 export type TeamSide = 'PLAYER' | 'OPPONENT';
 export type FacingDir = 'down' | 'up' | 'left' | 'right';
 export type AnimState = 'IDLE' | 'RUN' | 'DASH' | 'ATTACK' | 'HURT' | 'FAINT';
@@ -24,6 +39,8 @@ export interface ArenaBounds {
 export interface Obstacle {
   id: string;
   kind: ObstacleKind;
+  variant?: ObstacleVariant;
+  flipX?: boolean;
   x: number;
   y: number;
   radius: number;
@@ -37,6 +54,8 @@ export interface Afterimage {
   alpha: number;
   flipX: boolean;
   facingDir: FacingDir;
+  facingAngle: number;
+  animState: AnimState;
   pokedexNumber: number;
   tintColor: string;
   frameIdx: number;
@@ -69,6 +88,7 @@ export interface Fighter {
   vy: number;
   radius: number;
   facingAngle: number;
+  visualAngle: number;
   facingDir: FacingDir;
   flipX: boolean;
   tilt: number;

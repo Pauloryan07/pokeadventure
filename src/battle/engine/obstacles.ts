@@ -39,8 +39,10 @@ export function resolveArenaTheme(location?: string): ArenaTheme {
 }
 
 /**
- * Gera obstáculos sólidos no miolo da arena (mantendo as áreas de spawn
+ * Gera obstáculos variados e orgânicos no miolo da arena (mantendo as áreas de spawn
  * à esquerda e à direita completamente livres).
+ * A hitbox circular (`radius`) fica restrita à base de cada objeto (tronco/pedra)
+ * para preservar a fluidez da movimentação e desvios.
  */
 export function generateObstacles(theme: ArenaTheme, bounds: ArenaBounds): Obstacle[] {
   const cx = bounds.left + bounds.width * 0.5;
@@ -50,29 +52,146 @@ export function generateObstacles(theme: ArenaTheme, bounds: ArenaBounds): Obsta
 
   if (theme === 'GRASS') {
     return [
-      { id: 'obs-1', kind: 'TREE', x: cx - dx, y: cy - dy, radius: 24, height: 64 },
-      { id: 'obs-2', kind: 'TREE', x: cx + dx, y: cy + dy, radius: 24, height: 64 },
-      { id: 'obs-3', kind: 'LOG', x: cx + dx * 0.85, y: cy - dy * 0.85, radius: 22, height: 30 },
-      { id: 'obs-4', kind: 'LOG', x: cx - dx * 0.85, y: cy + dy * 0.85, radius: 22, height: 30 },
-      { id: 'obs-5', kind: 'ROCK', x: cx, y: cy, radius: 22, height: 38 },
+      // Pinheiro alto estilo FireRed/Emerald (base compacta no tronco)
+      {
+        id: 'obs-1',
+        kind: 'TREE',
+        variant: 'TREE_PINE',
+        x: cx - dx * 1.02,
+        y: cy - dy * 0.96,
+        radius: 19,
+        height: 68,
+      },
+      // Árvore frondosa larga no quadrante oposto
+      {
+        id: 'obs-2',
+        kind: 'TREE',
+        variant: 'TREE_WIDE',
+        x: cx + dx * 0.98,
+        y: cy + dy * 0.94,
+        radius: 21,
+        height: 62,
+      },
+      // Tronco caído oco com musgo e cogumelo
+      {
+        id: 'obs-3',
+        kind: 'LOG',
+        variant: 'LOG_HOLLOW',
+        x: cx + dx * 0.86,
+        y: cy - dy * 0.84,
+        radius: 19,
+        height: 28,
+      },
+      // Conjunto de pedras musgosas variadas
+      {
+        id: 'obs-4',
+        kind: 'ROCK',
+        variant: 'ROCK_BOULDER_WIDE',
+        x: cx - dx * 0.84,
+        y: cy + dy * 0.88,
+        radius: 20,
+        height: 32,
+      },
+      // Afloramento central de pedra alta (cobertura tática com base compacta)
+      {
+        id: 'obs-5',
+        kind: 'ROCK',
+        variant: 'ROCK_CLUSTER_TALL',
+        x: cx + bounds.width * 0.015,
+        y: cy - bounds.height * 0.02,
+        radius: 20,
+        height: 38,
+      },
     ];
   }
 
   if (theme === 'CAVE') {
     return [
-      { id: 'obs-1', kind: 'ROCK', x: cx - dx * 0.9, y: cy - dy * 0.72, radius: 26, height: 42 },
-      { id: 'obs-2', kind: 'ROCK', x: cx + dx * 0.9, y: cy + dy * 0.72, radius: 26, height: 42 },
-      { id: 'obs-3', kind: 'ROCK', x: cx - dx * 0.45, y: cy + dy * 1.0, radius: 22, height: 36 },
-      { id: 'obs-4', kind: 'ROCK', x: cx + dx * 0.45, y: cy - dy * 1.0, radius: 22, height: 36 },
-      { id: 'obs-5', kind: 'PILLAR', x: cx, y: cy, radius: 23, height: 58 },
+      {
+        id: 'obs-1',
+        kind: 'ROCK',
+        variant: 'ROCK_CLUSTER_TALL',
+        x: cx - dx * 0.92,
+        y: cy - dy * 0.76,
+        radius: 22,
+        height: 42,
+      },
+      {
+        id: 'obs-2',
+        kind: 'ROCK',
+        variant: 'ROCK_SPLIT_LARGE',
+        x: cx + dx * 0.92,
+        y: cy + dy * 0.74,
+        radius: 22,
+        height: 42,
+      },
+      {
+        id: 'obs-3',
+        kind: 'ROCK',
+        variant: 'ROCK_OUTCROP_LOW',
+        x: cx - dx * 0.48,
+        y: cy + dy * 0.96,
+        radius: 20,
+        height: 34,
+      },
+      {
+        id: 'obs-4',
+        kind: 'ROCK',
+        variant: 'ROCK_BOULDER_WIDE',
+        x: cx + dx * 0.46,
+        y: cy - dy * 0.96,
+        radius: 20,
+        height: 34,
+      },
+      {
+        id: 'obs-5',
+        kind: 'PILLAR',
+        variant: 'PILLAR_CRACKED',
+        x: cx,
+        y: cy,
+        radius: 20,
+        height: 56,
+      },
     ];
   }
 
-  // ROUTE / Arena Padrão
+  // ROUTE / Trilha campestre natural (combina árvores de beira de estrada, pedras e ruínas)
   return [
-    { id: 'obs-1', kind: 'PILLAR', x: cx - dx, y: cy - dy * 0.8, radius: 22, height: 56 },
-    { id: 'obs-2', kind: 'PILLAR', x: cx + dx, y: cy - dy * 0.8, radius: 22, height: 56 },
-    { id: 'obs-3', kind: 'PILLAR', x: cx - dx, y: cy + dy * 0.8, radius: 22, height: 56 },
-    { id: 'obs-4', kind: 'PILLAR', x: cx + dx, y: cy + dy * 0.8, radius: 22, height: 56 },
+    {
+      id: 'obs-1',
+      kind: 'TREE',
+      variant: 'TREE_BROADLEAF',
+      x: cx - dx * 0.96,
+      y: cy - dy * 0.84,
+      radius: 20,
+      height: 64,
+    },
+    {
+      id: 'obs-2',
+      kind: 'ROCK',
+      variant: 'ROCK_SPLIT_LARGE',
+      x: cx + dx * 0.96,
+      y: cy - dy * 0.78,
+      radius: 20,
+      height: 38,
+    },
+    {
+      id: 'obs-3',
+      kind: 'LOG',
+      variant: 'STUMP',
+      x: cx - dx * 0.92,
+      y: cy + dy * 0.84,
+      radius: 18,
+      height: 30,
+    },
+    {
+      id: 'obs-4',
+      kind: 'PILLAR',
+      variant: 'PILLAR_INTACT',
+      x: cx + dx * 0.94,
+      y: cy + dy * 0.82,
+      radius: 19,
+      height: 54,
+    },
   ];
 }

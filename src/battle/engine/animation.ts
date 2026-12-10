@@ -22,11 +22,12 @@ export function createDefaultFighterAnim(): FighterAnim {
 
 export function triggerAttackAnim(fighter: Fighter, angle: number, recoil = 1): void {
   if (fighter.anim.state === 'FAINT') return;
-  fighter.anim.attackTimer = 0.24;
+  fighter.anim.attackTimer = 0.26;
   fighter.anim.attackAngle = angle;
   fighter.anim.attackRecoil = recoil;
   fighter.anim.state = 'ATTACK';
   fighter.anim.stateTime = 0;
+  fighter.visualAngle = angle;
 }
 
 export function triggerHurtAnim(fighter: Fighter): void {
@@ -46,8 +47,9 @@ export function triggerFaintAnim(fighter: Fighter): void {
 }
 
 /**
- * Máquina de estados de animação 2D ancorada nos pés do Pokémon:
- * IDLE, RUN, DASH, ATTACK, HURT e FAINT.
+ * Máquina de estados de animação 2D ancorada nos pés do Pokémon (perspectiva 3/4):
+ * IDLE (respiração/balanço sutil), RUN (passada fluida), DASH (impulso),
+ * ATTACK (antecipação + investida/recuo), HURT e FAINT.
  */
 export function updateFighterAnimation(
   fighter: Fighter,
@@ -64,16 +66,17 @@ export function updateFighterAnimation(
 
   const speed = Math.hypot(fighter.vx, fighter.vy);
   const isMoving = speed > 22;
+  const smoothScale = Math.min(1, dt * 18);
 
   // Prioridade de transição de estados: FAINT > HURT > DASH > ATTACK > RUN > IDLE
   if (a.state === 'FAINT') {
     a.faintTimer = Math.max(0, a.faintTimer - dt);
     const p = 1 - a.faintTimer / Math.max(0.01, a.faintDuration);
-    a.scaleX = clamp(1 + p * 0.22, 0.4, 1.3);
-    a.scaleY = clamp(1 - p * 0.78, 0.12, 1);
-    a.offsetX = Math.sin(p * 22) * (1 - p) * 3;
-    a.offsetY = p * 8;
-    a.rotation = (fighter.flipX ? -1 : 1) * p * 0.45;
+    a.scaleX = clamp(1 + p * 0.2, 0.4, 1.25);
+    a.scaleY = clamp(1 - p * 0.76, 0.14, 1);
+    a.offsetX = Math.sin(p * 20) * (1 - p) * 2.8;
+    a.offsetY = p * 7;
+    a.rotation = (fighter.flipX ? -1 : 1) * p * 0.42;
     fighter.z = 0;
     return;
   }
@@ -81,72 +84,76 @@ export function updateFighterAnimation(
   if (a.hurtTimer > 0) {
     a.state = 'HURT';
     const t = a.hurtTimer / 0.22;
-    const shake = Math.sin(fighter.animTime * 75) * 4.5 * t;
+    const shake = Math.sin(fighter.animTime * 72) * 3.8 * t;
     a.offsetX = shake;
     a.offsetY = 0;
-    a.scaleX = 1 + 0.14 * t;
-    a.scaleY = 1 - 0.14 * t;
-    a.rotation = (fighter.flipX ? 1 : -1) * 0.18 * t;
-    fighter.z = 2 * t;
+    a.scaleX = 1 + 0.11 * t;
+    a.scaleY = 1 - 0.11 * t;
+    a.rotation = (fighter.flipX ? 1 : -1) * 0.14 * t;
+    fighter.z = 2.2 * t;
     return;
   }
 
   if (fighter.dashTimer > 0) {
     a.state = 'DASH';
-    a.scaleX = 1.24;
-    a.scaleY = 0.82;
+    a.scaleX += (1.18 - a.scaleX) * Math.min(1, dt * 24);
+    a.scaleY += (0.86 - a.scaleY) * Math.min(1, dt * 24);
     a.offsetX = 0;
     a.offsetY = 0;
-    a.rotation = clamp(fighter.dashDirX * 0.18, -0.2, 0.2);
-    fighter.z = 11;
+    const targetDashRot = clamp(fighter.dashDirX * 0.15, -0.16, 0.16);
+    a.rotation += (targetDashRot - a.rotation) * Math.min(1, dt * 24);
+    fighter.z += (9.5 - fighter.z) * Math.min(1, dt * 22);
     return;
   }
 
   if (a.attackTimer > 0) {
     a.state = 'ATTACK';
-    const progress = 1 - a.attackTimer / 0.24; // 0 -> 1
-    // Fase 1 (0..0.28): antecipação curta; Fase 2 (0.28..1): lunge/recuo elástico
+    const progress = 1 - a.attackTimer / 0.26; // 0 -> 1
+    // Fase 1 (0..0.24): antecipação curta; Fase 2 (0.24..1): lunge/recuo elástico
     let thrust: number;
-    if (progress < 0.28) {
-      thrust = -(progress / 0.28) * 5;
-      a.scaleX = 0.9;
-      a.scaleY = 1.12;
+    if (progress < 0.24) {
+      const p1 = progress / 0.24;
+      thrust = -p1 * 4.5;
+      a.scaleX = 1 - p1 * 0.08;
+      a.scaleY = 1 + p1 * 0.09;
     } else {
-      const p2 = (progress - 0.28) / 0.72;
+      const p2 = (progress - 0.24) / 0.76;
       const curve = Math.sin(p2 * Math.PI);
-      thrust = curve * 13 * a.attackRecoil;
-      a.scaleX = 1 + curve * 0.16;
-      a.scaleY = 1 - curve * 0.11;
+      thrust = curve * 12 * a.attackRecoil;
+      a.scaleX = 1 + curve * 0.12;
+      a.scaleY = 1 - curve * 0.08;
     }
     a.offsetX = Math.cos(a.attackAngle) * thrust;
-    a.offsetY = Math.sin(a.attackAngle) * thrust * 0.75;
-    a.rotation = clamp(Math.cos(a.attackAngle) * 0.14 * a.attackRecoil, -0.18, 0.18);
-    fighter.z = 4;
+    a.offsetY = Math.sin(a.attackAngle) * thrust * 0.72;
+    a.rotation = clamp(Math.cos(a.attackAngle) * 0.12 * a.attackRecoil, -0.15, 0.15);
+    fighter.z = 3.2;
     return;
   }
 
   if (isMoving) {
     a.state = 'RUN';
-    fighter.bobPhase += dt * 14.5;
+    fighter.bobPhase += dt * 13.5;
     const wave = Math.sin(fighter.bobPhase);
     const hop = Math.abs(wave);
-    fighter.z = hop * 6.8;
+    fighter.z += (hop * 4.8 - fighter.z) * Math.min(1, dt * 20);
 
-    // Compressão elástica ao tocar o chão (hop próximo de 0) e leve esticamento no topo
+    // Compressão elástica sutil ao tocar o solo para manter pixel art limpa
     const landingSquash = 1 - hop;
-    a.scaleX = 1 + landingSquash * 0.09 - hop * 0.04;
-    a.scaleY = 1 - landingSquash * 0.08 + hop * 0.06;
-    a.offsetX = 0;
-    a.offsetY = 0;
+    const targetSX = 1 + landingSquash * 0.055 - hop * 0.028;
+    const targetSY = 1 - landingSquash * 0.05 + hop * 0.04;
+    a.scaleX += (targetSX - a.scaleX) * smoothScale;
+    a.scaleY += (targetSY - a.scaleY) * smoothScale;
+    a.offsetX *= Math.max(0, 1 - dt * 18);
+    a.offsetY *= Math.max(0, 1 - dt * 18);
 
-    // Inclinação sutil na direção do movimento (±6°–10°)
-    const targetRot = clamp((fighter.vx / Math.max(120, fighter.moveSpeed)) * 0.15, -0.17, 0.17);
-    a.rotation += (targetRot - a.rotation) * Math.min(1, dt * 16);
+    // Inclinação sutil na direção do movimento
+    const targetRot = clamp((fighter.vx / Math.max(120, fighter.moveSpeed)) * 0.11, -0.12, 0.12);
+    a.rotation += (targetRot - a.rotation) * Math.min(1, dt * 14);
 
     // Poeira/grama rítmica nos pés
     a.dustTimer -= dt;
     if (a.dustTimer <= 0) {
-      a.dustTimer = 0.16;
+      a.dustTimer = 0.15;
       const footX = fighter.x - (fighter.vx / Math.max(1, speed)) * 8;
       const footY = fighter.y + 4;
       onFootstepDust(footX, footY);
@@ -154,16 +161,19 @@ export function updateFighterAnimation(
     return;
   }
 
-  // IDLE: respiração suave ancorada nos pés
+  // IDLE: respiração e balanço orgânico suaves ancorados nos pés
   a.state = 'IDLE';
-  fighter.bobPhase += dt * 3.8;
+  fighter.bobPhase += dt * 3.4;
   const breath = Math.sin(fighter.bobPhase);
-  a.scaleY = 1 + breath * 0.052;
-  a.scaleX = 1 - breath * 0.042;
+  const sway = Math.sin(fighter.bobPhase * 0.5);
+  const targetSY = 1 + breath * 0.032;
+  const targetSX = 1 - breath * 0.024;
+  a.scaleY += (targetSY - a.scaleY) * smoothScale;
+  a.scaleX += (targetSX - a.scaleX) * smoothScale;
   a.offsetX *= Math.max(0, 1 - dt * 14);
-  a.offsetY *= Math.max(0, 1 - dt * 14);
-  a.rotation += (0 - a.rotation) * Math.min(1, dt * 12);
-  fighter.z = 0;
+  a.offsetY += (-Math.max(0, breath) * 0.9 - a.offsetY) * Math.min(1, dt * 12);
+  a.rotation += (sway * 0.02 - a.rotation) * Math.min(1, dt * 10);
+  fighter.z += (0 - fighter.z) * Math.min(1, dt * 16);
 }
 
 export function updateTrainerReaction(

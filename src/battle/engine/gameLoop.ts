@@ -28,6 +28,7 @@ import {
   hitTestProjectileFighter,
   hitTestProjectileObstacles,
   isTargetInCone,
+  normalizeAngle,
   resolveFighterCollisions,
   resolveFighterSeparation,
 } from './physics';
@@ -89,6 +90,7 @@ function createFighter(side: TeamSide, pokemon: PlayerPokemon, x: number, y: num
     vy: 0,
     radius: 17,
     facingAngle: side === 'PLAYER' ? 0 : Math.PI,
+    visualAngle: side === 'PLAYER' ? 0 : Math.PI,
     facingDir: side === 'PLAYER' ? 'right' : 'left',
     flipX: side === 'OPPONENT',
     tilt: 0,
@@ -219,6 +221,12 @@ export class ArenaGameLoop {
       opponentMoveBannerTimer: 0,
       nextEntityId: 1,
     };
+
+    // Pré-carrega sprites Top-Down 3/4 direcionais de toda a equipe e oponentes durante o countdown
+    this.renderer.preloadTeam([
+      ...initialData.playerTeam.map((m) => m.species.pokedex_number),
+      ...initialData.opponentTeam.map((m) => m.species.pokedex_number),
+    ]);
   }
 
   public start(): void {
@@ -825,6 +833,7 @@ export class ArenaGameLoop {
       });
 
       this.integrateFighter(s.player, dt);
+      this.updateOpponentVisualFacing(dt);
       this.integrateFighter(s.opponent, dt);
       resolveFighterSeparation(s.player, s.opponent);
       resolveFighterCollisions(s.player, s.obstacles, s.bounds);
@@ -856,19 +865,22 @@ export class ArenaGameLoop {
       p.dashTimer = Math.max(0, p.dashTimer - dt);
       p.vx = p.dashDirX * DASH_SPEED;
       p.vy = p.dashDirY * DASH_SPEED;
+      p.visualAngle = Math.atan2(p.dashDirY, p.dashDirX);
       this.dashAfterimageAccum += dt;
-      if (this.dashAfterimageAccum >= 0.042) {
+      if (this.dashAfterimageAccum >= 0.034) {
         this.dashAfterimageAccum = 0;
         p.afterimages.push({
           x: p.x,
           y: p.y,
           z: p.z,
-          alpha: 0.85,
+          alpha: 0.9,
           flipX: p.flipX,
           facingDir: p.facingDir,
+          facingAngle: p.visualAngle,
+          animState: 'DASH',
           pokedexNumber: p.pokemon.species.pokedex_number,
           tintColor: getTypeColor(p.pokemon.species.type_primary),
-          frameIdx: Math.floor(p.animTime * 12),
+          frameIdx: Math.floor(p.animTime * 14),
         });
       }
       return;
@@ -895,6 +907,13 @@ export class ArenaGameLoop {
       } else {
         p.facingDir = iy > 0 ? 'down' : 'up';
       }
+
+      if (p.anim.attackTimer > 0) {
+        p.visualAngle = p.anim.attackAngle;
+      } else {
+        const moveAngle = Math.atan2(iy, ix);
+        p.visualAngle = normalizeAngle(p.visualAngle + normalizeAngle(moveAngle - p.visualAngle) * Math.min(1, dt * 18));
+      }
     } else {
       const mdx = this.state.mouseWorld.x - p.x;
       const mdy = this.state.mouseWorld.y - p.y;
@@ -903,6 +922,9 @@ export class ArenaGameLoop {
       } else {
         p.facingDir = mdy >= 0 ? 'down' : 'up';
       }
+
+      const targetAngle = p.anim.attackTimer > 0 ? p.anim.attackAngle : aimAngle;
+      p.visualAngle = normalizeAngle(p.visualAngle + normalizeAngle(targetAngle - p.visualAngle) * Math.min(1, dt * 16));
     }
 
     const rate = ix !== 0 || iy !== 0 ? 18 : 15;
@@ -914,6 +936,20 @@ export class ArenaGameLoop {
       p.vx = 0;
       p.vy = 0;
     }
+  }
+
+  private updateOpponentVisualFacing(dt: number): void {
+    const opp = this.state.opponent;
+    if (opp.anim.state === 'FAINT') return;
+    if (opp.anim.attackTimer > 0) {
+      opp.visualAngle = opp.anim.attackAngle;
+      return;
+    }
+    const speed = Math.hypot(opp.vx, opp.vy);
+    const targetAngle = speed > 55 ? Math.atan2(opp.vy, opp.vx) : opp.facingAngle;
+    opp.visualAngle = normalizeAngle(
+      opp.visualAngle + normalizeAngle(targetAngle - opp.visualAngle) * Math.min(1, dt * 12)
+    );
   }
 
   private integrateFighter(f: Fighter, dt: number): void {

@@ -371,51 +371,6 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
   .inventory-item-row, .inventory-pokemon-row { font-size: 12px; }
 }
 
-/* Party sprites sit in the center of oversized Poké Balls. */
-.party-indicator {
-  top: 20px;
-  left: 50%;
-  right: auto;
-  width: min(960px, 98%);
-  transform: translateX(-50%);
-}
-.party-grid { gap: 0; }
-.party-slot {
-  --party-ball-size: clamp(90px, 10.2vw, 138px);
-  min-height: calc(var(--party-ball-size) + 26px);
-}
-.party-ball {
-  top: 16px;
-  bottom: auto;
-  width: var(--party-ball-size);
-  height: var(--party-ball-size);
-  border-width: 6px;
-  box-shadow: 3px 4px 0 #07152f;
-}
-.party-ball-center {
-  width: calc(var(--party-ball-size) * .31);
-  height: calc(var(--party-ball-size) * .31);
-  border-width: 5px;
-}
-.party-sprite {
-  top: calc(16px + var(--party-ball-size) / 2);
-  bottom: auto;
-  left: 50%;
-  width: calc(var(--party-ball-size) * .8);
-  height: calc(var(--party-ball-size) * .8);
-  transform: translate(-50%, -50%);
-  z-index: 2;
-}
-@media (max-width: 520px) {
-  .party-indicator { top: 12px; width: 98%; }
-  .party-slot {
-    --party-ball-size: clamp(62px, 16.7vw, 86px);
-    min-height: calc(var(--party-ball-size) + 20px);
-  }
-  .party-ball { top: 10px; border-width: 4px; }
-  .party-ball-center { border-width: 4px; }
-  .party-sprite { top: calc(10px + var(--party-ball-size) / 2); }
-}
 
 /* Text and party inventory are larger while the map keeps its current scale. */
 .topbar-tag { font-size: 12px; }
@@ -571,4 +526,111 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
   .inventory-section-title { font-size: 16px; }
   .inventory-line { font-size: 13px; }
   .inventory-item-row, .inventory-pokemon-row { font-size: 12px; }
+}
+
+/* Party sprites sit in the center of oversized Poké Balls. */
+.party-indicator {
+  top: 20px;
+  left: 50%;
+  right: auto;
+  width: min(960px, 98%);
+  transform: translateX(-50%);
+}
+.party-grid { gap: 0; }
+.party-slot {
+  --party-ball-size: clamp(90px, 10.2vw, 138px);
+  min-height: calc(var(--party-ball-size) + 26px);
+}
+.party-ball {
+  top: 16px;
+  bottom: auto;
+  width: var(--party-ball-size);
+  height: var(--party-ball-size);
+  border-width: 6px;
+  box-shadow: 3px 4px 0 #07152f;
+}
+.party-ball-center {
+  width: calc(var(--party-ball-size) * .31);
+  height: calc(var(--party-ball-size) * .31);
+  border-width: 5px;
+}
+.party-sprite {
+  top: calc(16px + var(--party-ball-size) / 2);
+  bottom: auto;
+  left: 50%;
+  width: calc(var(--party-ball-size) * .8);
+  height: calc(var(--party-ball-size) * .8);
+  transform: translate(-50%, -50%);
+  z-index: 2;
+}
+@media (max-width: 520px) {
+  .party-indicator { top: 12px; width: 98%; }
+  .party-slot {
+    --party-ball-size: clamp(62px, 16.7vw, 86px);
+    min-height: calc(var(--party-ball-size) + 20px);
+  }
+  .party-ball { top: 10px; border-width: 4px; }
+  .party-ball-center { border-width: 4px; }
+  .party-sprite { top: calc(10px + var(--party-ball-size) / 2); }
+}
+
+/* Keep the six-ball HUD under the running label and prevent the controls from wrapping. */
+.party-indicator {
+  top: 62px;
+  left: auto;
+  right: 12px;
+  width: min(690px, calc(100% - 24px));
+  transform: none;
+}
+.party-grid { gap: 0; }
+.party-slot {
+  --party-ball-size: clamp(62px, 8vw, 100px);
+  min-height: calc(var(--party-ball-size) + 18px);
+}
+.party-ball {
+  top: 5px;
+  width: var(--party-ball-size);
+  height: var(--party-ball-size);
+  border-width: 5px;
+  box-shadow: 2px 3px 0 #07152f;
+}
+.party-ball-center {
+  width: calc(var(--party-ball-size) * .31);
+  height: calc(var(--party-ball-size) * .31);
+  border-width: 4px;
+}
+.party-sprite {
+  top: calc(5px + var(--party-ball-size) / 2);
+  width: calc(var(--party-ball-size) * 1.2);
+  height: calc(var(--party-ball-size) * 1.2);
+}
+.control-hints {
+  right: 10px;
+  bottom: 8px;
+  width: min(890px, calc(100% - 160px));
+  min-height: 30px;
+  padding: 4px 7px;
+  overflow: hidden;
+  font-size: clamp(6px, .8vw, 11px);
+  white-space: nowrap;
+  line-height: 1;
+}
+@media (max-width: 520px) {
+  .party-indicator { top: 58px; right: 6px; width: calc(100% - 12px); }
+  .party-slot {
+    --party-ball-size: clamp(54px, 12vw, 70px);
+    min-height: calc(var(--party-ball-size) + 14px);
+  }
+  .party-ball { top: 4px; border-width: 4px; }
+  .party-ball-center { border-width: 3px; }
+  .party-sprite { top: calc(4px + var(--party-ball-size) / 2); }
+  .control-hints { right: 6px; bottom: 6px; width: calc(100% - 145px); min-height: 26px; padding: 3px 4px; }
+}
+@media (max-width: 430px) {
+  .control-hints { font-size: 0; }
+  .control-hints::after {
+    content: 'WASD / SETAS  ·  SHIFT  ·  ESPAÇO  ·  SAÍDAS';
+    font: 900 7px 'Courier New', monospace;
+    white-space: nowrap;
+  }
 }
