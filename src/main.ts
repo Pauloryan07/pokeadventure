@@ -16,6 +16,12 @@ const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 576;
 const POKEMON_DISPLAY_SIZE = 86;
 const LOADING_SCREEN_URL = '/anims/Poke%20Adventure%20%E2%80%93%20Tela%20de%20carregamento.html';
+const BATTLE_INTRO_URL = '/anims/Tela%20de%20versus%20pixel%20art.html';
+const BACKGROUND_MUSIC_URL = new URL('../sounds/Chill & Relaxing Pokémon Music Mix.mp3', import.meta.url).href;
+const INTRO_MUSIC_URL = new URL('../sounds/intro.mp3', import.meta.url).href;
+const BATTLE_MUSIC_URL = new URL('../sounds/batlle.mp3', import.meta.url).href;
+const BUTTON_CLICK_URL = new URL('../sounds/menubuttomclick.mp3', import.meta.url).href;
+const BATTLE_START_URL = new URL('../sounds/battlestart.mp3', import.meta.url).href;
 const GRASS_INDEX = 95; // Phaser preserves Tiled's global tile ID (GID).
 const ROUTE103_DEAD_END_PATH_TILES = new Set([2490, 2714, 2715, 2716]);
 // Compact Hoenn-style station placed above Route 103's existing eastbound trail.
@@ -53,7 +59,7 @@ const LOCATIONS: Record<string, { file: string; title: string }> = {
 };
 
 type LocationId = keyof typeof LOCATIONS & string;
-type InventoryTab = 'profile' | 'team' | 'bag' | 'dex' | 'map';
+type InventoryTab = 'profile' | 'team' | 'bag' | 'dex' | 'map' | 'settings';
 type Side = 'north' | 'south' | 'east' | 'west';
 type Exit = { location: LocationId; entry: Side };
 const EXITS: Record<string, Partial<Record<Side, Exit>>> = {};
@@ -239,8 +245,18 @@ class RouteScene extends Phaser.Scene {
   private openingScreen?: HTMLElement;
   private loadingScreen?: HTMLElement;
   private loadingFrame?: HTMLIFrameElement;
+  private battleIntroScreen?: HTMLElement;
+  private battleIntroFrame?: HTMLIFrameElement;
   private trainer?: Trainer;
   private money = STARTING_MONEY;
+  private bgMusic?: HTMLAudioElement;
+  private battleMusic?: HTMLAudioElement;
+  private battleStartSound?: HTMLAudioElement;
+  private buttonClickSound?: HTMLAudioElement;
+  private activeMusic?: HTMLAudioElement;
+  private hoverAudioContext?: AudioContext;
+  private lastHoverSoundAt = 0;
+  private musicMuted = false;
   private selectedCharacter = 'brendan';
   private selectedGender: 'M' | 'F' = 'M';
   private startAfterCustomize = false;
@@ -250,6 +266,8 @@ class RouteScene extends Phaser.Scene {
   private stationArt?: Phaser.GameObjects.Container;
   private battleOpen = false;
   private pendingEncounter: PendingEncounter | null = null;
+  private pendingBattleIntro: PendingEncounter | null = null;
+  private battleIntroTimeout?: number;
   private messageBox?: Phaser.GameObjects.Container;
   private lastEncounter = 0;
   private lastWildId?: number;
@@ -329,7 +347,7 @@ class RouteScene extends Phaser.Scene {
       });
       for (const key of ['LEFT', 'RIGHT', 'Q', 'E']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
         if (!this.inventoryOpen || this.isTextEntry(event.target)) return;
-        const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'map'];
+        const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'map', 'settings'];
         const step = key === 'LEFT' || key === 'Q' ? -1 : 1;
         this.inventoryTab = tabs[(tabs.indexOf(this.inventoryTab) + step + tabs.length) % tabs.length];
         this.renderInventoryTab();
@@ -358,15 +376,22 @@ class RouteScene extends Phaser.Scene {
     this.loadingScreen = document.getElementById('loading-screen') ?? undefined;
     this.loadingFrame = document.getElementById('loading-frame') as HTMLIFrameElement | null ?? undefined;
     const openingFrame = document.getElementById('opening-frame') as HTMLIFrameElement | null;
+    this.battleIntroScreen = document.getElementById('battle-intro-screen') ?? undefined;
+    this.battleIntroFrame = document.getElementById('battle-intro-frame') as HTMLIFrameElement | null ?? undefined;
     window.addEventListener('message', (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
       if (event.source === openingFrame?.contentWindow && event.data?.type === 'pokeadventure:intro-finished') {
+        openingFrame.contentWindow?.postMessage({ type: 'pokeadventure:stop-intro-music' }, window.location.origin);
         if (this.openingScreen) this.openingScreen.hidden = true;
         this.titleScreen?.classList.remove('is-hidden');
         this.menuOpen = true;
+        this.startBackgroundMusic();
       }
       if (event.source === this.loadingFrame?.contentWindow && event.data?.type === 'pokeadventure:loaded') {
         this.finishLoading();
+      }
+      if (event.source === this.battleIntroFrame?.contentWindow && event.data?.type === 'pokeadventure:battle-intro-finished') {
+        this.finishBattleIntro();
       }
     });
     this.startButton = document.getElementById('start-button') as HTMLButtonElement | null ?? undefined;
@@ -376,6 +401,13 @@ class RouteScene extends Phaser.Scene {
     this.inventoryScreen = document.getElementById('inventory-screen') ?? undefined;
     this.inventoryContent = document.getElementById('inventory-content') ?? undefined;
     this.partyGrid = document.getElementById('party-grid') ?? undefined;
+    this.setupAudio();
+    if (openingFrame) {
+      const introUrl = new URL('/anims/Poke%20Adventure%20%E2%80%93%20Anima%C3%A7%C3%A3o%20de%20abertura.html', window.location.origin);
+      introUrl.searchParams.set('music', INTRO_MUSIC_URL);
+      introUrl.searchParams.set('muted', this.musicMuted ? '1' : '0');
+      openingFrame.src = introUrl.pathname + introUrl.search;
+    }
     void this.refreshPartyIndicator();
     this.loadMoney();
     this.trainer = loadTrainer();
@@ -421,6 +453,7 @@ class RouteScene extends Phaser.Scene {
 
     this.startButton.addEventListener('click', () => {
       if (this.gameStarted) {
+        this.startBackgroundMusic();
         this.menuOpen = false;
         this.titleScreen!.classList.add('is-hidden');
         return;
@@ -433,6 +466,88 @@ class RouteScene extends Phaser.Scene {
       helpPanel.hidden = !helpPanel.hidden;
       helpButton.setAttribute('aria-expanded', String(!helpPanel.hidden));
     });
+  }
+
+  private setupAudio() {
+    this.bgMusic = new Audio(BACKGROUND_MUSIC_URL);
+    this.bgMusic.loop = true;
+    this.bgMusic.volume = 0.12;
+    this.battleMusic = new Audio(BATTLE_MUSIC_URL);
+    this.battleMusic.loop = true;
+    this.battleMusic.volume = 0.16;
+    this.battleStartSound = new Audio(BATTLE_START_URL);
+    this.battleStartSound.volume = 0.48;
+    try { this.musicMuted = localStorage.getItem('pokeadventure:music-muted') === 'true'; } catch { this.musicMuted = false; }
+    this.bgMusic.muted = this.musicMuted;
+    this.battleMusic.muted = this.musicMuted;
+    this.buttonClickSound = new Audio(BUTTON_CLICK_URL);
+    this.buttonClickSound.volume = 0.45;
+    document.addEventListener('click', (event) => {
+      if (event.target instanceof Element && event.target.closest('button')) this.playButtonClick();
+    }, true);
+    document.addEventListener('pointerover', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest('button');
+      if (!button || (event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) return;
+      this.playButtonHover();
+    }, true);
+  }
+
+  private startBackgroundMusic() {
+    this.playMusic(this.bgMusic);
+  }
+
+  private startBattleMusic() {
+    this.playMusic(this.battleMusic);
+  }
+
+  private playMusic(track?: HTMLAudioElement) {
+    if (!track) return;
+    if (this.activeMusic !== track) {
+      this.activeMusic?.pause();
+      this.activeMusic = track;
+    }
+    track.muted = this.musicMuted;
+    if (this.musicMuted || !track.paused) return;
+    void track.play().catch(() => { /* O navegador pode bloquear até haver interação. */ });
+  }
+
+  private playButtonClick() {
+    if (!this.buttonClickSound) return;
+    this.buttonClickSound.currentTime = 0;
+    void this.buttonClickSound.play().catch(() => { /* Mantém a interface utilizável se o áudio falhar. */ });
+  }
+
+  private playButtonHover() {
+    const AudioContextClass = window.AudioContext;
+    if (!AudioContextClass || performance.now() - this.lastHoverSoundAt < 70) return;
+    this.lastHoverSoundAt = performance.now();
+    this.hoverAudioContext ??= new AudioContextClass();
+    const context = this.hoverAudioContext;
+    if (context.state === 'suspended') void context.resume();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    const now = context.currentTime;
+    oscillator.type = 'square';
+    oscillator.frequency.setValueAtTime(880, now);
+    oscillator.frequency.exponentialRampToValueAtTime(660, now + 0.045);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.025, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start(now);
+    oscillator.stop(now + 0.06);
+  }
+
+  private toggleBackgroundMusic() {
+    this.musicMuted = !this.musicMuted;
+    if (this.bgMusic) this.bgMusic.muted = this.musicMuted;
+    if (this.battleMusic) this.battleMusic.muted = this.musicMuted;
+    (document.getElementById('opening-frame') as HTMLIFrameElement | null)?.contentWindow?.postMessage({ type: 'pokeadventure:set-intro-muted', muted: this.musicMuted }, window.location.origin);
+    try { localStorage.setItem('pokeadventure:music-muted', String(this.musicMuted)); } catch { /* preferência temporária */ }
+    if (this.musicMuted) this.activeMusic?.pause();
+    else if (this.gameStarted) this.playMusic(this.activeMusic ?? this.bgMusic);
+    this.renderInventoryTab();
   }
 
   private beginGame() {
@@ -578,7 +693,10 @@ class RouteScene extends Phaser.Scene {
     this.updateTrainerDisplays();
     const start = this.startAfterCustomize;
     this.closeCustomization();
-    if (start) this.beginGame();
+    if (start) {
+      this.startBackgroundMusic();
+      this.beginGame();
+    }
   }
 
   private applyTrainerCharacter() {
@@ -620,12 +738,9 @@ class RouteScene extends Phaser.Scene {
       const ball = document.createElement('span');
       ball.className = 'party-ball';
       ball.setAttribute('aria-hidden', 'true');
-      const center = document.createElement('span');
-      center.className = 'party-ball-center';
-      ball.append(center);
       slot.append(ball);
 
-      if (pokemon?.is_active) {
+      if (pokemon) {
         const sprite = document.createElement('img');
         sprite.className = 'party-sprite';
         sprite.src = pokemon.species.sprite_icon_url;
@@ -675,6 +790,7 @@ class RouteScene extends Phaser.Scene {
     const collision = tilemap.createLayer('collision', tileset, 0, 0);
     if (!collision) throw new Error(`Camada de colisão ausente em ${locationId}.`);
     this.collisionLayer = collision.setScale(MAP_SCALE).setVisible(false);
+    this.collisionLayer.setCollision(1, true, true);
     this.mapLayers.push(this.collisionLayer);
     this.mapWidth = tilemap.width;
     this.mapHeight = tilemap.height;
@@ -980,8 +1096,12 @@ class RouteScene extends Phaser.Scene {
     const exitSide = x === 0 ? 'west' : x === this.mapWidth - 1 ? 'east'
       : y === 0 ? 'north' : y === this.mapHeight - 1 ? 'south' : undefined;
     if (exitSide && EXITS[this.location]?.[exitSide]) return false;
-    const code = this.collisionLayer.getTileAt(x, y)?.index;
-    if (code === 1) return true; // solid tile from object, cliff, fence, or building
+    // Tiled collision layer uses GID 1 for solid objects and GID 2 for water.
+    // Read the tile at the candidate cell before moving so tree trunks and fences
+    // cannot be entered even when their artwork occupies several visual layers.
+    const collisionTile = this.collisionLayer.getTileAt(x, y);
+    const code = collisionTile && collisionTile.index >= 0 ? collisionTile.index : 0;
+    if (code === 1 || collisionTile?.collides) return true; // trees, cliffs, fences, and buildings
     if (code === 2 && !WATER_ROUTES.has(this.location)) return true; // water
     return false;
   }
@@ -998,6 +1118,18 @@ class RouteScene extends Phaser.Scene {
   }
 
   private stopPlayer() {
+    if (!this.playerSprite) return;
+    if (this.player) {
+      this.tweens.killTweensOf(this.player);
+      this.moving = false;
+      const x = this.inBuildingInterior
+        ? this.interiorOrigin.x + this.gridX * TILE + TILE / 2
+        : this.gridX * TILE + TILE / 2;
+      const y = this.inBuildingInterior
+        ? this.interiorOrigin.y + (this.gridY + 1) * TILE
+        : (this.gridY + 1) * TILE;
+      this.player.setPosition(x, y);
+    }
     this.playerSprite.anims.stop();
     const character = getCharacter(this.trainer?.character ?? this.selectedCharacter);
     const idleFrame = this.facingFrame === 1 ? character.frames.up[0]
@@ -1209,6 +1341,8 @@ class RouteScene extends Phaser.Scene {
 
   private interact() {
     if (!this.gameStarted || this.menuOpen || this.battleOverlay.isOpen()) return;
+    // Space can arrive midway through a run tween; cancel it and show the idle frame.
+    this.stopPlayer();
     if (this.inventoryOpen) { this.closeInventory(); return; }
 
     // Confirma encontros selvagens e desafios de treinadores do fluxo novo de batalha.
@@ -1533,6 +1667,17 @@ class RouteScene extends Phaser.Scene {
         row.append(sprite, name);
         content.append(row);
       });
+    } else if (this.inventoryTab === 'settings') {
+      heading('CONFIGURAÇÕES');
+      line('MÚSICA DE FUNDO · VOLUME BAIXO');
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'music-setting-toggle';
+      toggle.setAttribute('aria-pressed', String(!this.musicMuted));
+      toggle.textContent = this.musicMuted ? 'ATIVAR MÚSICA' : 'MUTAR MÚSICA';
+      toggle.addEventListener('click', () => this.toggleBackgroundMusic());
+      content.append(toggle);
+      line(`MÚSICA: ${this.musicMuted ? 'MUTADA' : 'ATIVADA'}`);
     } else {
       heading('MAPA DE HOENN');
       const exits = Object.values(EXITS[this.location] ?? {}).map((exit) => LOCATIONS[exit.location].title.toUpperCase());
@@ -1598,6 +1743,39 @@ class RouteScene extends Phaser.Scene {
       this.input.keyboard.enabled = false;
     }
 
+    this.activeMusic?.pause();
+    this.battleStartSound?.pause();
+    if (this.battleStartSound) {
+      this.battleStartSound.currentTime = 0;
+      void this.battleStartSound.play().catch(() => { /* O efeito não bloqueia a transição. */ });
+    }
+
+    this.pendingBattleIntro = encounter;
+    if (this.battleIntroScreen && this.battleIntroFrame) {
+      const introUrl = new URL(BATTLE_INTRO_URL, window.location.href);
+      introUrl.searchParams.set('embed', '1');
+      introUrl.searchParams.set('a', this.trainer?.name ?? 'Treinador');
+      introUrl.searchParams.set('b', encounter.type === 'WILD' ? encounter.speciesName : encounter.trainerName);
+      introUrl.searchParams.set('session', String(Date.now()));
+      this.battleIntroScreen.hidden = false;
+      this.battleIntroFrame.src = introUrl.pathname + introUrl.search;
+      window.clearTimeout(this.battleIntroTimeout);
+      this.battleIntroTimeout = window.setTimeout(() => this.finishBattleIntro(), 8200);
+      return;
+    }
+    this.finishBattleIntro();
+  }
+
+  private finishBattleIntro() {
+    if (!this.battleOpen || !this.pendingBattleIntro) return;
+    window.clearTimeout(this.battleIntroTimeout);
+    this.battleIntroTimeout = undefined;
+    if (this.battleIntroScreen) this.battleIntroScreen.hidden = true;
+    if (this.battleIntroFrame) this.battleIntroFrame.src = 'about:blank';
+    const encounter = this.pendingBattleIntro;
+    this.pendingBattleIntro = null;
+    this.startBattleMusic();
+
     const params =
       encounter.type === 'WILD'
         ? {
@@ -1620,6 +1798,7 @@ class RouteScene extends Phaser.Scene {
       this.lastEncounter = this.time.now;
       void this.refreshPartyIndicator();
       this.tweens.resumeAll();
+      this.startBackgroundMusic();
 
       if (this.input.keyboard) {
         this.input.keyboard.enabled = true;

@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Tela de versus pixel art</title>
+<meta name="claude:search" content="Animação de tela VS em pixel art estilo jogo retrô de 8 bits: dois lados azul e vermelho com bordas em degraus, nomes dos adversários entram, um VS dourado aparece e depois tudo some em uma dissolução de blocos. Nomes editáveis e botão para repetir.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+:root{--b1:#2850f0;--b2:#101c68;--r1:#e83030;--r2:#701018;--gold:#f8d038;--bg:#0a0a14;--ink:#fff;--panel:#1c1c34;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#000}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:"Press Start 2P",ui-monospace,Menlo,monospace}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px}
+#s{position:relative;width:min(96vw,900px);aspect-ratio:16/9;overflow:hidden;background:#000;container-type:inline-size;image-rendering:pixelated;border:4px solid #000;outline:4px solid #5a5a80}
+.h{position:absolute;inset:0;opacity:0}
+.l{background:var(--b1)}.r{background:var(--r1)}
+.l::before,.r::before{content:"";position:absolute;inset:0;background-image:linear-gradient(45deg,rgba(0,0,0,.28) 25%,transparent 25% 75%,rgba(0,0,0,.28) 75%),linear-gradient(45deg,rgba(0,0,0,.28) 25%,transparent 25% 75%,rgba(0,0,0,.28) 75%);background-size:8px 8px;background-position:0 0,4px 4px}
+.st{position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(255,255,255,.2) 0 4px,transparent 4px 28px)}
+.n{position:absolute;font-size:3.9cqw;line-height:1;text-transform:uppercase;white-space:nowrap;opacity:0;text-shadow:.6cqw .6cqw 0 #000}
+.nl{left:5%;bottom:17%}.nr{right:5%;top:17%;text-align:right}
+.tag{position:absolute;font-size:1.5cqw;color:var(--gold);opacity:0;text-shadow:.3cqw .3cqw 0 #000}
+.tl{left:5%;bottom:calc(17% + 6cqw)}.tr{right:5%;top:calc(17% + 6cqw)}
+#vs{position:absolute;left:50%;top:50%;font-size:14cqw;line-height:1;color:var(--gold);transform:translate(-50%,-50%) scale(5);opacity:0;text-shadow:-.6cqw 0 #000,.6cqw 0 #000,0 -.6cqw #000,0 .6cqw #000,1.2cqw 1.2cqw 0 #000}
+.bar{position:absolute;left:0;right:0;height:9%;background:#000;z-index:3}
+.bt{top:0;transform:translateY(-100%)}.bb{bottom:0;transform:translateY(100%)}
+#fl{position:absolute;inset:0;background:#fff;opacity:0;z-index:4;pointer-events:none}
+#grid{position:absolute;inset:0;z-index:5;display:grid;grid-template-columns:repeat(20,1fr);grid-template-rows:repeat(12,1fr);pointer-events:none}
+#grid i{background:#000;opacity:0}
+#end{position:absolute;inset:0;z-index:6;display:flex;align-items:center;justify-content:center;font-size:2cqw;color:var(--gold);opacity:0}
+/* entrada */
+#s.go .bt,#s.go .bb{animation:bar .4s steps(5) forwards}
+#s.go .l{animation:inl .5s .3s steps(8) forwards}
+#s.go .r{animation:inr .5s .3s steps(8) forwards}
+#s.go .st{animation:run .6s steps(6) infinite}
+#s.go .nl{animation:nl .5s 1s steps(7) forwards}
+#s.go .nr{animation:nr .5s 1.2s steps(7) forwards}
+#s.go .tl{animation:on 0s 1.3s forwards}#s.go .tr{animation:on 0s 1.5s forwards}
+#s.go #vs{animation:slam .3s 1.9s steps(4) forwards}
+#s.go #fl{animation:flash .4s 1.9s steps(4)}
+#s.go .shake{animation:shake .4s 2.2s steps(2)}
+#s.out .shake{animation:none}
+/* saída */
+#s.out .nl,#s.out .nr,#s.out .tag{animation:blink .6s steps(1) forwards}
+#s.out #vs{animation:vsout .7s .3s steps(1) both}
+#s.out .l{animation:outl .6s .9s steps(6) both}
+#s.out .r{animation:outr .6s .9s steps(6) both}
+#s.out .bt,#s.out .bb{transform:none;animation:none}
+#s.out .st{animation:run .6s steps(6) infinite}
+#s.out #grid i{animation:on 0s var(--d) forwards}
+#s.out #end{animation:on 0s 2.6s forwards}
+@keyframes bar{to{transform:none}}
+@keyframes inl{from{opacity:1;transform:translateX(-110%)}to{opacity:1;transform:none}}
+@keyframes inr{from{opacity:1;transform:translateX(110%)}to{opacity:1;transform:none}}
+@keyframes outl{from{opacity:1}to{opacity:1;transform:translateX(-110%)}}
+@keyframes outr{from{opacity:1}to{opacity:1;transform:translateX(110%)}}
+@keyframes nl{from{opacity:1;transform:translateX(-120%)}to{opacity:1;transform:none}}
+@keyframes nr{from{opacity:1;transform:translateX(120%)}to{opacity:1;transform:none}}
+@keyframes on{to{opacity:1}}
+@keyframes slam{to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+@keyframes flash{0%{opacity:1}100%{opacity:0}}
+@keyframes run{to{background-position:0 28px}}
+@keyframes shake{0%,100%{transform:none}25%{transform:translate(-8px,4px)}50%{transform:translate(8px,-4px)}75%{transform:translate(-4px,-4px)}}
+@keyframes blink{0%{opacity:1}20%{opacity:0}40%{opacity:1}60%{opacity:0}80%{opacity:1}100%{opacity:0}}
+@keyframes vsout{0%{opacity:1;transform:translate(-50%,-50%) scale(1)}25%{opacity:0;transform:translate(-50%,-50%) scale(1)}50%{opacity:1;transform:translate(-50%,-50%) scale(.6)}75%{opacity:0;transform:translate(-50%,-50%) scale(.6)}100%{opacity:0;transform:translate(-50%,-50%) scale(.2)}}
+form{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+input,button{font:inherit;font-size:11px;padding:12px;border:3px solid #000;border-radius:0;background:var(--panel);color:var(--ink);box-shadow:3px 3px 0 #5a5a80}
+button{background:var(--gold);color:#000;cursor:pointer}
+button:active{transform:translate(3px,3px);box-shadow:none}
+input:focus-visible,button:focus-visible{outline:3px solid var(--gold)}
+@media (prefers-reduced-motion:reduce){#s.go .st{animation:none}}
+</style>
+</head>
+<body>
+<div id="s">
+  <div class="shake" style="position:absolute;inset:0">
+    <div class="h l"><div class="st"></div></div>
+    <div class="h r"><div class="st"></div></div>
+    <div class="tag tl">DESAFIANTE</div><div class="n nl" id="a">Ash</div>
+    <div class="tag tr">ADVERSARIO</div><div class="n nr" id="b">Gary</div>
+    <div id="vs">VS</div>
+  </div>
+  <div class="bar bt"></div><div class="bar bb"></div><div id="fl"></div>
+  <div id="grid"></div>
+  <div id="end">FIM DA TELA</div>
+</div>
+<form id="f">
+  <input id="ia" value="Ash" maxlength="10" aria-label="Seu nome">
+  <input id="ib" value="Gary" maxlength="10" aria-label="Nome do inimigo">
+  <button>Repetir</button>
+</form>
+<script>
+const s=document.getElementById('s'),g=document.getElementById('grid');
+const params=new URLSearchParams(location.search),embedded=params.get('embed')==='1',form=document.getElementById('f');
+if(embedded){
+  document.body.style.cssText='display:block;width:100%;height:100%;overflow:hidden;padding:0;margin:0';
+  s.style.cssText='width:100vw;height:100vh;aspect-ratio:auto;border:0;outline:0';
+  form.hidden=true;
+  document.getElementById('ia').value=params.get('a')||'Treinador';
+  document.getElementById('ib').value=params.get('b')||'Rival';
+}
+// bordas em degraus (pixel art)
+function stairs(left){
+  const N=12,pts=[];
+  for(let i=0;i<N;i++){
+    const x=Math.round(58-16*(i/N)),y0=i*100/N,y1=(i+1)*100/N;
+    pts.push([x,y0],[x,y1]);
+  }
+  const edge=pts.map(p=>p[0]+'% '+p[1]+'%');
+  return left?'polygon(0 0,'+edge.join(',')+',0 100%)':'polygon('+edge.join(',')+',100% 100%,100% 0)';
+}
+document.querySelector('.l').style.clipPath=stairs(true);
+document.querySelector('.r').style.clipPath=stairs(false);
+for(let i=0;i<240;i++){const c=document.createElement('i');c.style.setProperty('--d',(1.9+Math.random()*0.7).toFixed(2)+'s');g.appendChild(c)}
+let t;
+function play(){
+  clearTimeout(t);
+  document.getElementById('a').textContent=embedded?(params.get('a')||'Treinador'):(document.getElementById('ia').value||'Voce');
+  document.getElementById('b').textContent=embedded?(params.get('b')||'Rival'):(document.getElementById('ib').value||'Rival');
+  s.className='';void s.offsetWidth;s.className='go';
+t=setTimeout(()=>{s.className='go out';if(embedded)setTimeout(()=>parent.postMessage({type:'pokeadventure:battle-intro-finished'},location.origin),2750)},4700);
+}
+form.onsubmit=e=>{e.preventDefault();play()};
+play();
+</script>
+</body>
+</html>

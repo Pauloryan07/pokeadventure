@@ -57,6 +57,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelate
 #next{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;font-size:clamp(10px,2.6vw,14px);line-height:2;background:#000}
 #replay{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:12px;font:inherit;font-size:9px;color:#fff;background:rgba(0,0,0,.55);border:3px solid #fff;padding:8px 10px;cursor:pointer}
 #replay:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
+#skip{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));left:12px;font:inherit;font-size:9px;color:#fff;background:rgba(0,0,0,.55);border:3px solid #fff;padding:8px 10px;cursor:pointer}
+#skip:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
 @media (prefers-reduced-motion:reduce){.play #ball,.play #shadow,.play #flash{animation:none;opacity:0}.play #logoWrap{animation:none;opacity:1}.play #shine{animation:none}.play #press{animation:none;opacity:1}.play #copy{animation:none;opacity:1}}
 </style>
 </head>
@@ -71,13 +73,40 @@ canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelate
   <div id="flash"></div>
   <div id="fade"></div>
   <div id="next">Aqui começa o seu jogo.<br>Ligue o menu principal<br>na função startGame().</div>
+  <button id="skip" type="button">PULAR ANIMAÇÃO</button>
   <button id="replay" type="button">Rever</button>
 </div>
 <script>
 (function(){
   var stage=document.getElementById('stage'),logo=document.getElementById('logo'),
       fade=document.getElementById('fade'),next=document.getElementById('next'),
-      cv=document.getElementById('sky'),cx=cv.getContext('2d'),stars=[],clouds=[],S=4,ready=false,started=false;
+      cv=document.getElementById('sky'),cx=cv.getContext('2d'),stars=[],clouds=[],S=4,ready=false,started=false,finished=false;
+  var introParams=new URLSearchParams(location.search),introAudioUrl=introParams.get('music'),introAudio=introAudioUrl?new Audio(introAudioUrl):null,
+      introMusicMuted=introParams.get('muted')==='1';
+  if(introAudio){introAudio.volume=.22;introAudio.loop=true;introAudio.autoplay=true;introAudio.preload='auto';introAudio.muted=true;}
+  function startIntroMusic(userGesture,restart){
+    if(!introAudio||introMusicMuted)return;
+    if(restart)introAudio.currentTime=0;
+    if(userGesture)introAudio.muted=false;
+    if(!introAudio.paused)return;
+    if(!userGesture)introAudio.muted=true;
+    introAudio.play().then(function(){
+      introAudio.muted=introMusicMuted;
+      document.getElementById('press').textContent='Aperte para começar';
+      window.setTimeout(function(){
+        if(!introMusicMuted&&!finished&&introAudio.paused)document.getElementById('press').textContent='Clique para ativar o som';
+      },250);
+    }).catch(function(error){if(error&&error.name==='NotAllowedError')document.getElementById('press').textContent='Clique para ativar o som';});
+  }
+  window.addEventListener('message',function(e){
+    if(!e.data||!introAudio)return;
+    if(e.data.type==='pokeadventure:stop-intro-music'){introAudio.pause();introAudio.currentTime=0;}
+    if(e.data.type==='pokeadventure:set-intro-muted'){
+      introMusicMuted=!!e.data.muted;
+      introAudio.muted=introMusicMuted;
+      if(!introMusicMuted&&introAudio.paused)startIntroMusic(false);
+    }
+  });
   document.getElementById('shine').style.setProperty('--logo','url("'+logo.getAttribute('src')+'")');
   function size(){
     cv.width=Math.ceil(innerWidth/S);cv.height=Math.ceil(innerHeight/S);
@@ -91,20 +120,32 @@ canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelate
       cx.fillRect(c.x|0,c.y|0,c.w,3);cx.fillRect((c.x+3)|0,(c.y-2)|0,c.w-8,2)});
     requestAnimationFrame(draw);
   }
-  function play(){
-    started=false;ready=false;fade.className='';next.style.display='none';
+  function play(userGesture){
+    started=false;finished=false;ready=false;startIntroMusic(!!userGesture,true);fade.className='';next.style.display='none';
     stage.classList.remove('play');void stage.offsetWidth;stage.classList.add('play');
     setTimeout(function(){ready=true},6000);
   }
+  function finishIntro(){
+    if(finished)return;finished=true;started=true;
+    if(introAudio){introAudio.pause();introAudio.currentTime=0;}
+    next.style.display='flex';stage.dispatchEvent(new CustomEvent('game:start',{bubbles:true}));
+    window.parent.postMessage({type:'pokeadventure:intro-finished'},window.location.origin);
+  }
   window.startGame=function(){
     if(started||!ready)return;started=true;fade.classList.add('on');
-    setTimeout(function(){next.style.display='flex';stage.dispatchEvent(new CustomEvent('game:start',{bubbles:true}));window.parent.postMessage({type:'pokeadventure:intro-finished'},window.location.origin)},850);
+    setTimeout(finishIntro,850);
   };
-  stage.addEventListener('click',function(e){if(e.target.id!=='replay')startGame()});
-  addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();startGame()}});
-  document.getElementById('replay').addEventListener('click',function(e){e.stopPropagation();play()});
+  stage.addEventListener('pointerdown',function(e){
+    if(finished||e.target.id==='skip')return;
+    if(e.target.id==='replay'){startIntroMusic(true);return;}
+    startIntroMusic(true);
+  },true);
+  stage.addEventListener('click',function(e){if(e.target.id!=='replay'&&e.target.id!=='skip')startGame()});
+  addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!finished)startIntroMusic(true);startGame()}});
+  document.getElementById('replay').addEventListener('click',function(e){e.stopPropagation();play(true)});
+  document.getElementById('skip').addEventListener('click',function(e){e.stopPropagation();finishIntro()});
   addEventListener('resize',size);
-  size();requestAnimationFrame(draw);play();
+  size();requestAnimationFrame(draw);play(false);
 })();
 </script>
 </body>

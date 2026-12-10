@@ -576,7 +576,7 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
 
 /* Keep the six-ball HUD under the running label and prevent the controls from wrapping. */
 .party-indicator {
-  top: 62px;
+  top: 78px;
   left: auto;
   right: 12px;
   width: min(690px, calc(100% - 24px));
@@ -591,32 +591,35 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
   top: 5px;
   width: var(--party-ball-size);
   height: var(--party-ball-size);
-  border-width: 5px;
-  box-shadow: 2px 3px 0 #07152f;
+  border: 2px solid rgb(255 248 220 / 24%);
+  background: rgb(255 248 220 / 14%);
+  box-shadow: none;
 }
-.party-ball-center {
-  width: calc(var(--party-ball-size) * .31);
-  height: calc(var(--party-ball-size) * .31);
-  border-width: 4px;
+.party-slot.is-filled .party-ball {
+  border-color: rgb(255 248 220 / 58%);
+  background: rgb(255 248 220 / 38%);
 }
+.party-ball-center { display: none; }
 .party-sprite {
   top: calc(5px + var(--party-ball-size) / 2);
-  width: calc(var(--party-ball-size) * 1.2);
-  height: calc(var(--party-ball-size) * 1.2);
+  width: calc(var(--party-ball-size) * .92);
+  height: calc(var(--party-ball-size) * .92);
 }
 .control-hints {
   right: 10px;
   bottom: 8px;
-  width: min(890px, calc(100% - 160px));
+  width: min(580px, calc(100% - 160px));
   min-height: 30px;
   padding: 4px 7px;
   overflow: hidden;
+  justify-content: flex-end;
   font-size: clamp(6px, .8vw, 11px);
+  text-align: right;
   white-space: nowrap;
   line-height: 1;
 }
 @media (max-width: 520px) {
-  .party-indicator { top: 58px; right: 6px; width: calc(100% - 12px); }
+  .party-indicator { top: 68px; right: 6px; width: calc(100% - 12px); }
   .party-slot {
     --party-ball-size: clamp(54px, 12vw, 70px);
     min-height: calc(var(--party-ball-size) + 14px);
@@ -633,4 +636,27 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
     font: 900 7px 'Courier New', monospace;
     white-space: nowrap;
   }
+}
+
+/* Music controls in the trainer inventory. */
+.inv-tab[data-inventory-tab="settings"] .tab-text { font-size: .78em; line-height: 1.1; }
+.music-setting-toggle {
+  min-height: 48px;
+  margin: 8px 0 14px;
+  padding: 0 18px;
+  border: 3px solid var(--ink);
+  background: var(--gold);
+  color: var(--ink);
+  box-shadow: 3px 3px 0 #a4591e;
+  cursor: pointer;
+  font: 900 14px 'Courier New', monospace;
+}
+.music-setting-toggle:hover, .music-setting-toggle:focus-visible {
+  transform: translate(-2px, -2px);
+  outline: 3px dashed var(--blue);
+  outline-offset: 2px;
+}
+@media (max-width: 520px) {
+  .inv-tab[data-inventory-tab="settings"] .tab-text { font-size: 9px; }
+  .music-setting-toggle { min-height: 40px; padding: 0 12px; font-size: 11px; }
 }
