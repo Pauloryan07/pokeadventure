@@ -1,6 +1,11 @@
 import Phaser from 'phaser';
 import { BattleArena } from './battle/engine/BattleArena';
 import './style.css';
+import {
+  BADGES, BAG_POCKETS, CHARACTERS, drawSprite, getCharacter, loadTrainer,
+  randomId, randomName, resolveSprites, sanitizeName, saveTrainer,
+  type Trainer,
+} from './trainer';
 
 const SOURCE_TILE = 16;
 const MAP_SCALE = 3;
@@ -8,7 +13,16 @@ const TILE = SOURCE_TILE * MAP_SCALE;
 const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 576;
 const POKEMON_DISPLAY_SIZE = 86;
+const LOADING_SCREEN_URL = '/anims/Poke%20Adventure%20%E2%80%93%20Tela%20de%20carregamento.html';
 const GRASS_INDEX = 95; // Phaser preserves Tiled's global tile ID (GID).
+const ROUTE103_DEAD_END_PATH_TILES = new Set([2490, 2714, 2715, 2716]);
+// Compact Hoenn-style station placed above Route 103's existing eastbound trail.
+const STATION = {
+  location: 'route103', x: 63, y: 6, width: 7, height: 3,
+  doorX: 66, doorFrontY: 9, trackY: 10, trackStartX: 55, trackEndX: 78,
+  signX: 74, signY: 9, benchX: 59, benchY: 9,
+};
+const INTERIOR = { width: 10, height: 8 };
 const WATER_ROUTES = new Set(['route105', 'route106', 'route107', 'route108', 'route124', 'route125', 'route126', 'route127', 'route128', 'route129', 'route130', 'route131', 'route132', 'route133', 'route134']);
 
 const LOCATIONS: Record<string, { file: string; title: string }> = {
@@ -35,6 +49,7 @@ const LOCATIONS: Record<string, { file: string; title: string }> = {
 };
 
 type LocationId = keyof typeof LOCATIONS & string;
+type InventoryTab = 'profile' | 'team' | 'bag' | 'dex' | 'map';
 type Side = 'north' | 'south' | 'east' | 'west';
 type Exit = { location: LocationId; entry: Side };
 const EXITS: Record<string, Partial<Record<Side, Exit>>> = {};
@@ -51,7 +66,7 @@ function connect(a: LocationId, sideA: Side, b: LocationId, sideB: Side) {
 connect('littleroot', 'north', 'route101', 'south');
 connect('route101', 'north', 'oldale', 'south');
 connect('oldale', 'north', 'route103', 'south');
-connect('oldale', 'east', 'route102', 'east');
+connect('oldale', 'west', 'route102', 'east');
 connect('route102', 'west', 'petalburg', 'east');
 connect('petalburg', 'north', 'route104', 'south');
 connect('route104', 'north', 'rustboro', 'south');
@@ -205,12 +220,33 @@ class RouteScene extends Phaser.Scene {
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private runningToggle = false;
   private moving = false;
+  private gameStarted = false;
+  private menuOpen = true;
+  private inBuildingInterior = false;
+  private currentInteriorTitle = '';
+  private interiorOrigin = { x: 0, y: 0 };
+  private inventoryOpen = false;
+  private inventoryTab: InventoryTab = 'profile';
+  private inventoryScreen?: HTMLElement;
+  private inventoryContent?: HTMLElement;
+  private customizeScreen?: HTMLElement;
+  private openingScreen?: HTMLElement;
+  private loadingScreen?: HTMLElement;
+  private loadingFrame?: HTMLIFrameElement;
+  private trainer?: Trainer;
+  private selectedCharacter = 'brendan';
+  private startAfterCustomize = false;
+  private discoveredPokemon = new Set<number>();
+  private savedOverworldPosition?: { x: number; y: number; width: number; height: number };
+  private frontierInterior?: Phaser.GameObjects.Container;
+  private stationArt?: Phaser.GameObjects.Container;
   private battleOpen = false;
   private pendingEncounter: PendingEncounter | null = null;
   private messageBox?: Phaser.GameObjects.Container;
   private lastEncounter = 0;
   private lastWildId?: number;
   private mapLayers: Phaser.Tilemaps.TilemapLayer[] = [];
+  private mapLayersByGroup: Record<string, Phaser.Tilemaps.TilemapLayer[]> = {};
   private collisionLayer!: Phaser.Tilemaps.TilemapLayer;
   private grassLayer?: Phaser.Tilemaps.TilemapLayer;
   private wildPokemon: Roamer[] = [];
@@ -222,6 +258,7 @@ class RouteScene extends Phaser.Scene {
 
   preload() {
     this.load.image('hoenn-overworld', '/assets/gracidea/tileset.png');
+    this.load.image('pokemon-icon', '/assets/branding/pokeadventure-icon.png');
     for (const [id, location] of Object.entries(LOCATIONS)) {
       this.load.tilemapTiledJSON(`map-${id}`, `/assets/gracidea/hoenn/${location.file}.json`);
     }
@@ -231,6 +268,11 @@ class RouteScene extends Phaser.Scene {
     }
     this.load.spritesheet('player-brendan', '/assets/brendan-walking-alpha.png', { frameWidth: 16, frameHeight: 32 });
     this.load.spritesheet('player-brendan-running', '/assets/brendan-running-alpha.png', { frameWidth: 16, frameHeight: 32 });
+    for (const character of CHARACTERS) {
+      if (character.id === 'brendan') continue;
+      this.load.spritesheet(`player-${character.id}`, character.walkFile, { frameWidth: 16, frameHeight: 32 });
+      this.load.spritesheet(`player-${character.id}-running`, character.runFile, { frameWidth: 16, frameHeight: 32 });
+    }
   }
 
   create() {
@@ -254,16 +296,41 @@ class RouteScene extends Phaser.Scene {
     }).setDepth(20).setScrollFactor(0);
     // Start beside the house path, not on top of the fixed map-person marker.
     this.createPlayer(10 * TILE + TILE / 2, 13 * TILE + TILE / 2);
+    this.setupTitleMenu();
 
     if (this.input.keyboard) {
       this.cursors = this.input.keyboard.createCursorKeys();
-      this.keys = this.input.keyboard.addKeys('W,A,S,D,SPACE') as Record<string, Phaser.Input.Keyboard.Key>;
+      // Do not capture typing keys from the trainer-name field.
+      this.keys = this.input.keyboard.addKeys('W,A,S,D,SPACE', false) as Record<string, Phaser.Input.Keyboard.Key>;
       this.input.keyboard.on('keydown-SHIFT', (event: KeyboardEvent) => {
-        if (event.repeat || this.battleOpen || this.battleOverlay.isOpen()) return;
+        if (event.repeat || this.battleOpen || this.battleOverlay.isOpen() || this.isTextEntry(event.target)) return;
         this.runningToggle = !this.runningToggle;
         this.runStateLabel.setText(`CORRIDA ${this.runningToggle ? 'ON' : 'OFF'}`);
       });
-      this.input.keyboard.on('keydown-SPACE', () => this.interact());
+      this.input.keyboard.on('keydown-SPACE', (event: KeyboardEvent) => {
+        if (!this.isTextEntry(event.target)) this.interact();
+      });
+      this.input.keyboard.on('keydown-TAB', (event: KeyboardEvent) => {
+        if (this.isTextEntry(event.target)) return;
+        event.preventDefault();
+        if (!this.gameStarted || this.menuOpen || this.battleOpen || this.messageBox) return;
+        this.inventoryOpen ? this.closeInventory() : this.openInventory();
+      });
+      for (const key of ['LEFT', 'RIGHT', 'Q', 'E']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
+        if (!this.inventoryOpen || this.isTextEntry(event.target)) return;
+        const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'map'];
+        const step = key === 'LEFT' || key === 'Q' ? -1 : 1;
+        this.inventoryTab = tabs[(tabs.indexOf(this.inventoryTab) + step + tabs.length) % tabs.length];
+        this.renderInventoryTab();
+      });
+      this.input.keyboard.on('keydown-ESC', () => {
+        if (this.inventoryOpen) { this.closeInventory(); return; }
+        if (this.customizeScreen && !this.customizeScreen.hidden) { this.closeCustomization(); return; }
+        if (!this.gameStarted) return;
+        this.menuOpen = !this.menuOpen;
+        this.titleScreen?.classList.toggle('is-hidden', !this.menuOpen);
+        if (this.startButton) this.startButton.textContent = 'VOLTAR AO JOGO';
+      });
     }
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE);
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
@@ -271,9 +338,210 @@ class RouteScene extends Phaser.Scene {
     this.spawnTrainers();
   }
 
+  private titleScreen?: HTMLElement;
+  private startButton?: HTMLButtonElement;
+
+  private setupTitleMenu() {
+    this.titleScreen = document.getElementById('title-screen') ?? undefined;
+    this.openingScreen = document.getElementById('opening-screen') ?? undefined;
+    this.loadingScreen = document.getElementById('loading-screen') ?? undefined;
+    this.loadingFrame = document.getElementById('loading-frame') as HTMLIFrameElement | null ?? undefined;
+    const openingFrame = document.getElementById('opening-frame') as HTMLIFrameElement | null;
+    window.addEventListener('message', (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.source === openingFrame?.contentWindow && event.data?.type === 'pokeadventure:intro-finished') {
+        if (this.openingScreen) this.openingScreen.hidden = true;
+        this.titleScreen?.classList.remove('is-hidden');
+        this.menuOpen = true;
+      }
+      if (event.source === this.loadingFrame?.contentWindow && event.data?.type === 'pokeadventure:loaded') {
+        this.finishLoading();
+      }
+    });
+    this.startButton = document.getElementById('start-button') as HTMLButtonElement | null ?? undefined;
+    const helpButton = document.getElementById('help-button') as HTMLButtonElement | null;
+    const helpPanel = document.getElementById('menu-help');
+    this.customizeScreen = document.getElementById('customize-screen') ?? undefined;
+    this.inventoryScreen = document.getElementById('inventory-screen') ?? undefined;
+    this.inventoryContent = document.getElementById('inventory-content') ?? undefined;
+    this.trainer = loadTrainer();
+    this.selectedCharacter = this.trainer?.character ?? 'brendan';
+    this.updateTrainerDisplays();
+    this.applyTrainerCharacter();
+    this.renderCharacterGrid();
+    document.getElementById('customize-button')?.addEventListener('click', () => this.openCustomization(false));
+    document.getElementById('trainer-chip')?.addEventListener('click', () => this.openCustomization(false));
+    document.getElementById('random-name')?.addEventListener('click', () => {
+      const input = document.getElementById('trainer-name') as HTMLInputElement | null;
+      if (input) input.value = randomName();
+    });
+    document.getElementById('trainer-name')?.addEventListener('input', () => this.updateNamePreview());
+    document.getElementById('customize-cancel')?.addEventListener('click', () => this.closeCustomization());
+    document.getElementById('customize-confirm')?.addEventListener('click', () => this.confirmCustomization());
+    document.querySelectorAll<HTMLButtonElement>('[data-inventory-tab]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const tab = button.dataset.inventoryTab as InventoryTab | undefined;
+        if (!tab) return;
+        this.inventoryTab = tab;
+        this.renderInventoryTab();
+      });
+    });
+    document.getElementById('inventory-close')?.addEventListener('click', () => this.closeInventory());
+    if (!this.titleScreen || !this.startButton) return;
+
+    this.startButton.addEventListener('click', () => {
+      if (this.gameStarted) {
+        this.menuOpen = false;
+        this.titleScreen!.classList.add('is-hidden');
+        return;
+      }
+      if (!this.trainer) { this.openCustomization(true); return; }
+      this.beginGame();
+    });
+    helpButton?.addEventListener('click', () => {
+      if (!helpPanel) return;
+      helpPanel.hidden = !helpPanel.hidden;
+      helpButton.setAttribute('aria-expanded', String(!helpPanel.hidden));
+    });
+  }
+
+  private beginGame() {
+    if (!this.loadingScreen || !this.loadingFrame) { this.finishLoading(); return; }
+    this.loadingScreen.hidden = false;
+    this.loadingFrame.src = `${LOADING_SCREEN_URL}?session=${Date.now()}`;
+  }
+
+  private finishLoading() {
+    if (this.loadingScreen) this.loadingScreen.hidden = true;
+    this.gameStarted = true;
+    this.menuOpen = false;
+    if (this.startButton) this.startButton.textContent = 'VOLTAR AO JOGO';
+    this.titleScreen?.classList.add('is-hidden');
+    this.customizeScreen?.setAttribute('hidden', '');
+  }
+
+  private isTextEntry(target: EventTarget | null) {
+    return target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable);
+  }
+
+  private openCustomization(startAfter: boolean) {
+    if (!this.customizeScreen) return;
+    this.startAfterCustomize = startAfter;
+    const input = document.getElementById('trainer-name') as HTMLInputElement | null;
+    if (input) input.value = this.trainer?.name ?? randomName();
+    this.selectedCharacter = this.trainer?.character ?? this.selectedCharacter;
+    this.renderCharacterGrid();
+    this.customizeScreen.hidden = false;
+    this.titleScreen?.classList.add('is-hidden');
+    this.updateNamePreview();
+    input?.focus();
+  }
+
+  private closeCustomization() {
+    if (this.customizeScreen) this.customizeScreen.hidden = true;
+    this.titleScreen?.classList.remove('is-hidden');
+    this.startAfterCustomize = false;
+  }
+
+  private renderCharacterGrid() {
+    const grid = document.getElementById('character-grid');
+    if (!grid) return;
+    grid.replaceChildren();
+    for (const character of CHARACTERS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'character-option';
+      button.setAttribute('role', 'radio');
+      button.setAttribute('aria-checked', String(character.id === this.selectedCharacter));
+      const canvas = document.createElement('canvas');
+      canvas.className = 'pixel-canvas character-portrait';
+      canvas.width = 16; canvas.height = 32;
+      const label = document.createElement('strong');
+      label.textContent = character.name;
+      const tagline = document.createElement('span');
+      tagline.textContent = character.tagline;
+      button.append(canvas, label, tagline);
+      button.addEventListener('click', () => {
+        this.selectedCharacter = character.id;
+        this.renderCharacterGrid();
+        this.updateNamePreview();
+      });
+      grid.append(button);
+      this.drawCharacter(canvas, character.id);
+    }
+  }
+
+  private drawCharacter(canvas: HTMLCanvasElement, characterId: string) {
+    const character = getCharacter(characterId);
+    const image = new Image();
+    const draw = (source: HTMLImageElement, tint?: number) => drawSprite(canvas, source, tint);
+    image.onload = () => draw(image);
+    image.onerror = () => {
+      const fallback = new Image();
+      fallback.onload = () => draw(fallback);
+      fallback.src = '/assets/brendan-walking-alpha.png';
+    };
+    image.src = character.walkFile;
+  }
+
+  private updateNamePreview() {
+    const input = document.getElementById('trainer-name') as HTMLInputElement | null;
+    const safeName = sanitizeName(input?.value ?? '');
+    const previewName = document.getElementById('preview-name');
+    const previewClass = document.getElementById('preview-class');
+    const hint = document.getElementById('name-hint');
+    if (previewName) previewName.textContent = safeName.toUpperCase() || 'TREINADOR';
+    if (previewClass) previewClass.textContent = getCharacter(this.selectedCharacter).tagline;
+    if (hint) hint.textContent = safeName ? `${safeName.length} / 10 CARACTERES` : 'DIGITE UM NOME';
+    const preview = document.getElementById('trainer-preview') as HTMLCanvasElement | null;
+    if (preview) this.drawCharacter(preview, this.selectedCharacter);
+  }
+
+  private confirmCustomization() {
+    const input = document.getElementById('trainer-name') as HTMLInputElement | null;
+    const name = sanitizeName(input?.value ?? '');
+    const hint = document.getElementById('name-hint');
+    if (!name) {
+      if (hint) hint.textContent = 'DIGITE UM NOME DE 1 A 10 CARACTERES';
+      input?.focus();
+      return;
+    }
+    this.trainer = { name, character: getCharacter(this.selectedCharacter).id, id: this.trainer?.id ?? randomId() };
+    saveTrainer(this.trainer);
+    this.applyTrainerCharacter();
+    this.updateTrainerDisplays();
+    const start = this.startAfterCustomize;
+    this.closeCustomization();
+    if (start) this.beginGame();
+  }
+
+  private applyTrainerCharacter() {
+    const character = getCharacter(this.trainer?.character ?? this.selectedCharacter);
+    this.selectedCharacter = character.id;
+    if (!this.playerSprite) return;
+    const sprites = resolveSprites(this.textures, character);
+    this.playerSprite.setTexture(sprites.walk, 0);
+    sprites.tint === undefined ? this.playerSprite.clearTint() : this.playerSprite.setTint(sprites.tint);
+  }
+
+  private updateTrainerDisplays() {
+    const name = this.trainer?.name ?? '—';
+    for (const id of ['chip-name', 'side-trainer-name']) {
+      const label = document.getElementById(id);
+      if (label) label.textContent = name.toUpperCase();
+    }
+    for (const id of ['chip-sprite', 'side-trainer-sprite']) {
+      const canvas = document.getElementById(id) as HTMLCanvasElement | null;
+      if (canvas) this.drawCharacter(canvas, this.trainer?.character ?? this.selectedCharacter);
+    }
+  }
+
   private createLocationMap(locationId: LocationId) {
+    this.stationArt?.destroy(true);
+    this.stationArt = undefined;
     for (const layer of this.mapLayers) layer.destroy();
     this.mapLayers = [];
+    this.mapLayersByGroup = {};
     this.grassLayer = undefined;
     this.clearWildPokemon();
     this.clearTrainers();
@@ -297,6 +565,7 @@ class RouteScene extends Phaser.Scene {
       layerOffsets[layerGroup] = offset + 0.01;
       layer.setScale(MAP_SCALE).setDepth(layerDepths[layerGroup] + offset);
       this.mapLayers.push(layer);
+      (this.mapLayersByGroup[layerGroup] ??= []).push(layer);
       if (layerGroup === '2' && !this.grassLayer
         && dataLayer.data.some((row) => row.some((tile) => tile.index === GRASS_INDEX))) this.grassLayer = layer;
     }
@@ -306,8 +575,123 @@ class RouteScene extends Phaser.Scene {
     this.mapLayers.push(this.collisionLayer);
     this.mapWidth = tilemap.width;
     this.mapHeight = tilemap.height;
+    if (locationId === 'oldale') this.replaceOldaleRightMartWithHouse();
+    if (locationId === 'route103') {
+      for (const layer of this.mapLayersByGroup['2'] ?? []) {
+        for (let y = 0; y < this.mapHeight; y++) for (let x = 0; x < this.mapWidth; x++) {
+          if (ROUTE103_DEAD_END_PATH_TILES.has(layer.getTileAt(x, y)?.index ?? 0)) layer.removeTileAt(x, y);
+        }
+      }
+    }
+    if (locationId === STATION.location) this.createStation();
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE);
     this.updateLocationLabel();
+  }
+
+  private replaceOldaleRightMartWithHouse() {
+    // Reuse the west house's tiles on the right storefront so Oldale has a normal home there.
+    const source = { x: 4, y: 4 };
+    const target = { x: 13, y: 4 };
+    for (const group of ['2', '3', '4']) {
+      const sourceLayers = this.mapLayersByGroup[group] ?? [];
+      for (let row = 0; row < 4; row++) for (let column = 0; column < 4; column++) {
+        const fromX = source.x + column, fromY = source.y + row;
+        const toX = target.x + column, toY = target.y + row;
+        for (const layer of sourceLayers) {
+          const index = layer.getTileAt(fromX, fromY)?.index ?? 0;
+          if (index) layer.putTileAt(index, toX, toY);
+          else layer.removeTileAt(toX, toY);
+        }
+        const collision = this.collisionLayer.getTileAt(fromX, fromY)?.index ?? 0;
+        if (collision) this.collisionLayer.putTileAt(collision, toX, toY);
+        else this.collisionLayer.removeTileAt(toX, toY);
+      }
+    }
+  }
+
+  private createStation() {
+    // Clear only the station footprint and its approach; the surrounding route tiles stay intact.
+    const clearTile = (x: number, y: number) => {
+      for (const group of ['2', '3', '4']) {
+        for (const layer of this.mapLayersByGroup[group] ?? []) layer.removeTileAt(x, y);
+      }
+      this.collisionLayer.removeTileAt(x, y);
+    };
+    for (let y = STATION.y; y < STATION.y + STATION.height; y++) {
+      for (let x = STATION.x; x < STATION.x + STATION.width; x++) clearTile(x, y);
+    }
+    for (let x = 57; x <= 74; x++) clearTile(x, STATION.doorFrontY);
+    for (let x = STATION.trackStartX; x <= STATION.trackEndX; x++) clearTile(x, STATION.trackY);
+    for (let y = STATION.doorFrontY + 1; y <= 12; y++) clearTile(STATION.doorX, y);
+
+    const station = this.add.container(STATION.x * TILE, STATION.y * TILE)
+      .setDepth(4 + (STATION.y + STATION.height - 2) / Math.max(1, this.mapHeight));
+    const g = this.add.graphics();
+    station.add(g);
+    const localX = (tileX: number) => (tileX - STATION.x) * TILE;
+    const platformY = (STATION.doorFrontY - STATION.y) * TILE;
+    const trackY = (STATION.trackY - STATION.y) * TILE;
+
+    // Sandy approach lines up with the door and stays open across the tracks.
+    g.fillStyle(0xc9ad72).fillRect(localX(STATION.doorX) + 12, platformY, 24, (STATION.trackY - STATION.doorFrontY + 3) * TILE);
+    g.fillStyle(0xd9c68f).fillRect(localX(STATION.doorX) + 16, platformY, 16, (STATION.trackY - STATION.doorFrontY + 3) * TILE);
+
+    // Horizontal track, sleepers, and twin rails; the crossing at the door is walkable.
+    const railX = localX(STATION.trackStartX);
+    const railWidth = (STATION.trackEndX - STATION.trackStartX + 1) * TILE;
+    g.fillStyle(0x685649).fillRect(railX, trackY + 4, railWidth, 36);
+    for (let x = railX + 6; x < railX + railWidth; x += 24) {
+      g.fillStyle(0x7c5b42).fillRect(x, trackY + 1, 8, 42);
+    }
+    g.fillStyle(0x424447).fillRect(railX, trackY + 8, railWidth, 5);
+    g.fillStyle(0x424447).fillRect(railX, trackY + 31, railWidth, 5);
+    g.fillStyle(0xb6b8a9).fillRect(railX, trackY + 8, railWidth, 2);
+    g.fillStyle(0xb6b8a9).fillRect(railX, trackY + 31, railWidth, 2);
+    const crossingX = localX(STATION.doorX);
+    g.fillStyle(0xe0cb94).fillRect(crossingX + 3, trackY + 2, TILE - 6, 40);
+    g.lineStyle(2, 0xb1935e).strokeRect(crossingX + 3, trackY + 2, TILE - 6, 40);
+
+    // Platform with a yellow safety edge.
+    const platformX = localX(57);
+    const platformWidth = 18 * TILE;
+    g.fillStyle(0x8b7360).fillRect(platformX, platformY + 2, platformWidth, 35);
+    g.fillStyle(0xc8b79a).fillRect(platformX + 4, platformY + 4, platformWidth - 8, 25);
+    g.fillStyle(0xeac54c).fillRect(platformX + 5, platformY + 28, platformWidth - 10, 5);
+    g.fillStyle(0x705c4c).fillRect(platformX, platformY + 37, platformWidth, 7);
+
+    // Bench and pixel sign sit at the ends of the platform, away from the open doorway.
+    const benchX = localX(STATION.benchX);
+    g.fillStyle(0x3a3029).fillRect(benchX + 5, platformY + 10, 38, 22);
+    g.fillStyle(0x9b5d34).fillRect(benchX + 7, platformY + 10, 34, 8);
+    g.fillStyle(0xc17a42).fillRect(benchX + 7, platformY + 19, 34, 7);
+    g.fillStyle(0x513a2c).fillRect(benchX + 10, platformY + 26, 5, 10).fillRect(benchX + 33, platformY + 26, 5, 10);
+    const signX = localX(STATION.signX);
+    g.fillStyle(0x49392e).fillRect(signX + 5, platformY - 12, 38, 44);
+    g.fillStyle(0xe7d9b5).fillRect(signX + 9, platformY - 8, 30, 26);
+    station.add(this.add.text(signX + 24, platformY + 5, 'STATION', {
+      fontFamily: 'monospace', fontSize: '6px', color: '#293e3c', fontStyle: 'bold',
+    }).setOrigin(0.5));
+    g.fillStyle(0x49392e).fillRect(signX + 22, platformY + 18, 5, 17);
+
+    // Small Hoenn-style station facade with a centered south-facing door.
+    const buildingWidth = STATION.width * TILE;
+    const buildingHeight = STATION.height * TILE;
+    g.fillStyle(0x243a3c).fillRect(-8, 37, buildingWidth + 16, buildingHeight - 29);
+    g.fillStyle(0x9b6246).fillRect(-4, 34, buildingWidth + 8, 52);
+    g.fillStyle(0xb87950).fillRect(8, 39, buildingWidth - 16, 40);
+    g.fillStyle(0x354c55).fillRect(4, 78, buildingWidth - 8, buildingHeight - 78);
+    g.fillStyle(0xe2d0a4).fillRect(12, 86, buildingWidth - 24, buildingHeight - 94);
+    g.fillStyle(0x779eaa).fillRect(28, 92, 42, 32).fillRect(buildingWidth - 70, 92, 42, 32);
+    g.lineStyle(4, 0x354c55).strokeRect(28, 92, 42, 32).strokeRect(buildingWidth - 70, 92, 42, 32);
+    const doorLocalX = localX(STATION.doorX) + TILE / 2;
+    g.fillStyle(0x263b3d).fillRect(doorLocalX - 21, 92, 42, 52);
+    g.fillStyle(0x8c5840).fillRect(doorLocalX - 16, 97, 32, 47);
+    g.fillStyle(0xe7c45b).fillRect(doorLocalX - 2, 118, 4, 4);
+    g.fillStyle(0xe5d0a1).fillRect(0, 141, buildingWidth, 7);
+    station.add(this.add.text(buildingWidth / 2, 55, 'HOENN STATION', {
+      fontFamily: 'monospace', fontSize: '10px', color: '#fff0cf', stroke: '#263b3d', strokeThickness: 3,
+    }).setOrigin(0.5));
+    this.stationArt = station;
   }
 
   private updateLocationLabel() {
@@ -328,37 +712,41 @@ class RouteScene extends Phaser.Scene {
   }
 
   private createPlayerAnimations() {
-    const directions = [
-      { name: 'down', frames: [0, 3, 4] },
-      { name: 'up', frames: [1, 5, 6] },
-      { name: 'side', frames: [2, 7, 8] },
-    ];
-    const styles = [
-      { name: 'walk', texture: 'player-brendan', frameRate: 8 },
-      { name: 'run', texture: 'player-brendan-running', frameRate: 12 },
-    ];
-    for (const direction of directions) for (const style of styles) {
-      this.anims.create({
-        key: `brendan-${style.name}-${direction.name}`,
-        frames: this.anims.generateFrameNumbers(style.texture, { frames: direction.frames }),
-        frameRate: style.frameRate,
-        repeat: -1,
-      });
+    for (const character of CHARACTERS) {
+      const directions = [
+        { name: 'down', frames: character.frames.down },
+        { name: 'up', frames: character.frames.up },
+        { name: 'side', frames: character.frames.side },
+      ];
+      const textures = resolveSprites(this.textures, character);
+      const styles = [
+        { name: 'walk', texture: textures.walk, frameRate: 8 },
+        { name: 'run', texture: textures.run, frameRate: 12 },
+      ];
+      for (const direction of directions) for (const style of styles) {
+        this.anims.create({
+          key: `${character.id}-${style.name}-${direction.name}`,
+          frames: this.anims.generateFrameNumbers(style.texture, { frames: direction.frames }),
+          frameRate: style.frameRate,
+          repeat: -1,
+        });
+      }
     }
   }
 
   private createPlayer(x: number, y: number) {
-    const shadow = this.add.ellipse(0, 14, 24, 9, 0x243a29, 0.35);
-    const figure = this.add.sprite(0, -TILE / 2, 'player-brendan', 0).setDisplaySize(TILE, TILE * 2);
+    // Feet are the sprite anchor; the small shadow stays tucked against the ground.
+    const shadow = this.add.ellipse(0, -13, 18, 6, 0x243a29, 0.3);
+    const figure = this.add.sprite(0, 0, 'player-brendan', 0)
+      .setDisplaySize(TILE, TILE * 2).setOrigin(0.5, 1);
     this.playerSprite = figure;
     this.gridX = Math.floor(x / TILE);
     this.gridY = Math.floor(y / TILE);
-    this.player = this.add.container(x, y, [shadow, figure]).setDepth(5);
-    this.tweens.add({ targets: figure, y: -TILE / 2 - 1, duration: 1100, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+    this.player = this.add.container(x, y + TILE / 2, [shadow, figure]).setDepth(5);
   }
 
   update() {
-    if (!this.player || this.moving || this.battleOpen || this.messageBox) return;
+    if (!this.gameStarted || this.menuOpen || this.inventoryOpen || !this.player || this.moving || this.battleOpen || this.messageBox) return;
     let dx = 0, dy = 0;
     if (this.cursors.left.isDown || this.keys.A.isDown) dx = -1;
     else if (this.cursors.right.isDown || this.keys.D.isDown) dx = 1;
@@ -367,31 +755,62 @@ class RouteScene extends Phaser.Scene {
     if (!dx && !dy) return;
 
     const direction = this.facePlayer(dx, dy);
+    if (this.inBuildingInterior) {
+      const nextGridX = this.gridX + dx;
+      const nextGridY = this.gridY + dy;
+      const insideRoom = nextGridX >= 1 && nextGridX <= 8 && nextGridY >= 1 && nextGridY <= 5;
+      const atSouthDoor = nextGridY === 6 && nextGridX === Math.floor(INTERIOR.width / 2);
+      if ((!insideRoom && !atSouthDoor) || (insideRoom && this.isInteriorBlocked(nextGridX, nextGridY))) { this.stopPlayer(); return; }
+      this.movePlayerTo(nextGridX, nextGridY, direction);
+      return;
+    }
     const nextGridX = this.gridX + dx;
     const nextGridY = this.gridY + dy;
     const side = this.outsideSide(nextGridX, nextGridY);
     if (side) {
       const exit = EXITS[this.location]?.[side];
-      if (exit) this.changeLocation(exit.location, exit.entry);
+      if (exit) {
+        const along = side === 'north' || side === 'south' ? this.gridX : this.gridY;
+        const edgeLength = side === 'north' || side === 'south' ? this.mapWidth : this.mapHeight;
+        this.changeLocation(exit.location, exit.entry, along, edgeLength);
+      }
       else this.stopPlayer();
       return;
     }
     if (this.isBlocked(nextGridX, nextGridY)) { this.stopPlayer(); return; }
 
     const running = this.runningToggle;
-    this.playerSprite.play(`brendan-${running ? 'run' : 'walk'}-${direction}`, true);
-    const nx = nextGridX * TILE + TILE / 2;
-    const ny = nextGridY * TILE + TILE / 2;
+    this.movePlayerTo(nextGridX, nextGridY, direction);
+  }
+
+  private movePlayerTo(nextGridX: number, nextGridY: number, direction: 'down' | 'up' | 'side') {
+    const running = this.runningToggle;
+    this.playerSprite.play(`${this.trainer?.character ?? 'brendan'}-${running ? 'run' : 'walk'}-${direction}`, true);
+    const nx = this.inBuildingInterior
+      ? this.interiorOrigin.x + nextGridX * TILE + TILE / 2
+      : nextGridX * TILE + TILE / 2;
+    const ny = this.inBuildingInterior
+      ? this.interiorOrigin.y + (nextGridY + 1) * TILE
+      : (nextGridY + 1) * TILE;
     this.moving = true;
     this.tweens.add({ targets: this.player, x: nx, y: ny, duration: running ? 150 : 248, ease: 'Linear', onComplete: () => {
       this.gridX = nextGridX;
       this.gridY = nextGridY;
       this.moving = false;
-      this.player.setDepth(4 + this.gridY / Math.max(1, this.mapHeight));
+      this.player.setDepth(this.inBuildingInterior ? 8 : 4 + this.gridY / Math.max(1, this.mapHeight));
       if (!this.isMovementKeyDown()) this.stopPlayer();
+      if (this.inBuildingInterior) return;
       if (this.isInGrass(this.gridX, this.gridY) && WILD_BY_LOCATION[this.location]?.length
         && this.time.now - this.lastEncounter > 1500 && Math.random() < 0.12) this.openBattle();
     }});
+  }
+
+  private isInteriorBlocked(x: number, y: number) {
+    if (this.currentInteriorTitle !== 'CENTRO POKÉMON') return false;
+    const nurseCounter = y === 3 && x >= 6 && x <= 13;
+    const leftSeats = x >= 2 && x <= 3 && y >= 5 && y <= 6;
+    const rightSeats = x >= 15 && x <= 17 && y >= 5 && y <= 6;
+    return nurseCounter || leftSeats || rightSeats;
   }
 
   private outsideSide(x: number, y: number): Side | undefined {
@@ -404,6 +823,15 @@ class RouteScene extends Phaser.Scene {
 
   private isBlocked(x: number, y: number) {
     if (this.trainers.some((t) => t.gridX === x && t.gridY === y)) return true;
+    if (this.location === STATION.location) {
+      const stationBuilding = x >= STATION.x && x < STATION.x + STATION.width
+        && y >= STATION.y && y < STATION.y + STATION.height;
+      const stationTrack = y === STATION.trackY && x >= STATION.trackStartX && x <= STATION.trackEndX
+        && x !== STATION.doorX;
+      const stationSign = x === STATION.signX && y === STATION.signY;
+      const stationBench = x === STATION.benchX && y === STATION.benchY;
+      if (stationBuilding || stationTrack || stationSign || stationBench) return true;
+    }
     const exitSide = x === 0 ? 'west' : x === this.mapWidth - 1 ? 'east'
       : y === 0 ? 'north' : y === this.mapHeight - 1 ? 'south' : undefined;
     if (exitSide && EXITS[this.location]?.[exitSide]) return false;
@@ -438,24 +866,25 @@ class RouteScene extends Phaser.Scene {
     return this.grassLayer?.getTileAt(x, y)?.index === GRASS_INDEX;
   }
 
-  private changeLocation(location: LocationId, entry: Side) {
+  private changeLocation(location: LocationId, entry: Side, sourceAlong?: number, sourceEdgeLength?: number) {
     this.clearWildPokemon();
     this.clearTrainers();
     this.createLocationMap(location);
-    const entryPoint = this.findEntryPoint(entry);
+    const entryPoint = this.findEntryPoint(entry, sourceAlong, sourceEdgeLength);
     this.gridX = entryPoint.x;
     this.gridY = entryPoint.y;
-    this.player.setPosition(this.gridX * TILE + TILE / 2, this.gridY * TILE + TILE / 2).setDepth(5);
+    this.player.setPosition(this.gridX * TILE + TILE / 2, (this.gridY + 1) * TILE).setDepth(5);
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.lastEncounter = this.time.now;
     this.refreshWildPokemon();
     this.spawnTrainers();
   }
 
-  private findEntryPoint(side: Side) {
+  private findEntryPoint(side: Side, sourceAlong?: number, sourceEdgeLength?: number) {
     const candidates: { x: number; y: number; score: number }[] = [];
     const edgeLength = side === 'north' || side === 'south' ? this.mapWidth : this.mapHeight;
-    const center = Math.floor(edgeLength / 2);
+    const center = sourceAlong === undefined ? Math.floor(edgeLength / 2)
+      : Math.round((sourceAlong / Math.max(1, (sourceEdgeLength ?? edgeLength) - 1)) * (edgeLength - 1));
     for (let depth = 0; depth < 6; depth++) {
       for (let offset = 0; offset < edgeLength; offset++) {
         const positions = offset === 0 ? [center] : [center - offset, center + offset];
@@ -631,9 +1060,10 @@ class RouteScene extends Phaser.Scene {
   }
 
   private interact() {
-    if (this.battleOverlay.isOpen()) return;
+    if (!this.gameStarted || this.menuOpen || this.battleOverlay.isOpen()) return;
+    if (this.inventoryOpen) { this.closeInventory(); return; }
 
-    // 1. Se há um aviso de encontro selvagem aberto, ESPAÇO inicia a batalha real
+    // Confirma encontros selvagens e desafios de treinadores do fluxo novo de batalha.
     if (this.battleOpen && this.pendingEncounter?.type === 'WILD') {
       const encounter = this.pendingEncounter;
       this.pendingEncounter = null;
@@ -642,7 +1072,6 @@ class RouteScene extends Phaser.Scene {
       return;
     }
 
-    // 2. Se há uma caixa de diálogo aberta (info do mapa ou desafio de treinador)
     if (this.messageBox) {
       this.messageBox.destroy(true);
       this.messageBox = undefined;
@@ -655,7 +1084,6 @@ class RouteScene extends Phaser.Scene {
       return;
     }
 
-    // 3. Verifica se há um treinador NPC adjacente para iniciar diálogo de desafio
     const trainer = this.findAdjacentTrainer();
     if (trainer) {
       this.pendingEncounter = { type: 'TRAINER', trainerName: trainer.name };
@@ -674,13 +1102,270 @@ class RouteScene extends Phaser.Scene {
       return;
     }
 
-    // 4. Diálogo padrão de exploração do mapa
+    if (!this.inBuildingInterior && this.location === STATION.location
+      && this.gridX === STATION.doorX && this.gridY === STATION.doorFrontY && this.facingFrame === 1) {
+      this.showMessage('STATION', 'Welcome to the station. The next train will arrive shortly.');
+      return;
+    }
+    if (this.inBuildingInterior) {
+      if (this.gridY >= 6 && this.gridX === Math.floor(INTERIOR.width / 2)) this.exitBuilding();
+      else if (this.currentInteriorTitle === 'CENTRO POKÉMON' && this.gridY <= 6 && this.gridX >= 7 && this.gridX <= 13) {
+        this.showMessage('CENTRO POKÉMON', 'Bem-vindo! Este é o Centro Pokémon de Hoenn.');
+      }
+      else if (this.currentInteriorTitle === 'POKÉ LOJA' && this.gridY <= 7) {
+        this.showMessage('POKÉ LOJA', 'Bem-vindo! Consulte a Mochila com Tab. As compras estarão disponíveis em breve.');
+      }
+      else this.showMessage('INTERIOR', 'Explore a sala. A porta para sair fica ao sul.');
+      return;
+    }
+    const entrance = this.findBuildingEntrance();
+    if (entrance) {
+      if (entrance.title === 'CENTRO POKÉMON' || entrance.title === 'POKÉ LOJA') {
+        this.showMessage(entrance.title, 'Interior temporariamente desativado.');
+        return;
+      }
+      this.enterBuilding(entrance.title);
+      return;
+    }
+    this.showMessage(LOCATIONS[this.location].title.toUpperCase(), 'Explore as trilhas, atravesse as saídas nas bordas e procure Pokémon na grama alta.');
+  }
+
+  private showMessage(title: string, message: string) {
     const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
     box.add(this.add.rectangle(480, 508, 900, 82, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
-    box.add(this.add.text(60, 481, LOCATIONS[this.location].title.toUpperCase(), { fontFamily: 'monospace', fontSize: '11px', color: '#b6e58c' }));
-    box.add(this.add.text(60, 500, 'Explore as trilhas, desafie treinadores (!) com ESPAÇO e procure Pokémon na grama alta.', { fontFamily: 'sans-serif', fontSize: '16px', color: '#f2f0dc' }));
+    box.add(this.add.text(60, 481, title, { fontFamily: 'monospace', fontSize: '11px', color: '#b6e58c' }));
+    box.add(this.add.text(60, 500, message, { fontFamily: 'sans-serif', fontSize: '16px', color: '#f2f0dc' }));
     box.add(this.add.text(858, 530, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '9px', color: '#a6c2a4' }));
     this.messageBox = box;
+  }
+
+  private findBuildingEntrance(): { title: string } | undefined {
+    let frontX = this.gridX, frontY = this.gridY;
+    if (this.facingFrame === 0) frontY++;
+    else if (this.facingFrame === 1) frontY--;
+    else frontX += this.playerSprite.flipX ? 1 : -1;
+    if (frontX < 0 || frontY < 0 || frontX >= this.mapWidth || frontY >= this.mapHeight) return undefined;
+    if (this.collisionLayer.getTileAt(frontX, frontY)?.index !== 1) return undefined;
+
+    // Buildings have a broad collision footprint; this keeps trees, rocks, and signs from acting like doors.
+    let solidTiles = 0;
+    for (let y = frontY - 2; y <= frontY + 2; y++) {
+      for (let x = frontX - 2; x <= frontX + 2; x++) {
+        if (this.collisionLayer.getTileAt(x, y)?.index === 1) solidTiles++;
+      }
+    }
+    if (solidTiles < 5) return undefined;
+
+    // Oldale's red Center is on the lower left; its blue right building is a regular house.
+    if (this.location === 'oldale') {
+      const leftCenter = frontX >= 5 && frontX <= 8 && frontY >= 13 && frontY <= 16;
+      if (leftCenter) return { title: 'CENTRO POKÉMON' };
+      const oldaleHouses = [
+        { x1: 4, x2: 7, y1: 4, y2: 7 },
+        { x1: 13, x2: 16, y1: 4, y2: 7 },
+        { x1: 14, x2: 17, y1: 13, y2: 16 },
+      ];
+      if (oldaleHouses.some(({ x1, x2, y1, y2 }) => frontX >= x1 && frontX <= x2 && frontY >= y1 && frontY <= y2)) {
+        return { title: 'CASA DE HOENN' };
+      }
+    }
+
+    const rawMap = this.cache.tilemap.get(`map-${this.location}`) as unknown as {
+      data?: { layers?: { name: string; objects?: { name?: string; x: number; y: number }[] }[] }
+    };
+    const people = rawMap.data?.layers?.find((layer) => layer.name === 'people')?.objects ?? [];
+    const service = people.find((object) => {
+      const name = (object.name ?? '').toLowerCase();
+      const isService = name.includes('shopkeeper') || name.includes('nurse') || name.includes('center') || name.includes('mart');
+      const px = object.x / SOURCE_TILE, py = object.y / SOURCE_TILE;
+      return isService && Math.abs(px - frontX) + Math.abs(py - frontY) <= 7;
+    });
+    // In the Hoenn tileset, blue facades are Poké Marts and red facades are Centers.
+    const martFacadeTiles = new Set([140, 141, 142, 143, 253, 254, 255, 256, 362, 363, 368, 369]);
+    const centerFacadeTiles = new Set([3650, 3651, 3653, 3763, 3764, 3766, 3876, 3877, 3878, 3879, 3989, 3990, 3991, 3992]);
+    let martFacadeCount = 0, centerFacadeCount = 0;
+    for (const layer of this.mapLayersByGroup['3'] ?? []) {
+      for (let y = frontY - 4; y <= frontY + 1; y++) for (let x = frontX - 4; x <= frontX + 4; x++) {
+        const index = layer.getTileAt(x, y)?.index ?? 0;
+        if (martFacadeTiles.has(index)) martFacadeCount++;
+        if (centerFacadeTiles.has(index)) centerFacadeCount++;
+      }
+    }
+    if (martFacadeCount >= 6) return { title: 'POKÉ LOJA' };
+    if (centerFacadeCount >= 6) return { title: 'CENTRO POKÉMON' };
+    // Use NPC names only as a fallback, so a nearby shopkeeper cannot override the facade.
+    const serviceName = (service?.name ?? '').toLowerCase();
+    if (serviceName.includes('shopkeeper') || serviceName.includes('mart')) return { title: 'POKÉ LOJA' };
+    if (serviceName.includes('nurse') || serviceName.includes('center')) return { title: 'CENTRO POKÉMON' };
+    return { title: 'CASA DE HOENN' };
+  }
+
+  private enterBuilding(title: string) {
+    this.inBuildingInterior = true;
+    this.currentInteriorTitle = title;
+    this.savedOverworldPosition = { x: this.gridX, y: this.gridY, width: this.mapWidth, height: this.mapHeight };
+    for (const layer of this.mapLayers) layer.setVisible(false);
+    for (const wild of this.wildPokemon) wild.sprite.setVisible(false);
+    this.mapWidth = INTERIOR.width;
+    this.mapHeight = INTERIOR.height;
+    this.interiorOrigin = {
+      x: Math.floor((VIEW_WIDTH - this.mapWidth * TILE) / 2),
+      y: Math.floor((VIEW_HEIGHT - this.mapHeight * TILE) / 2),
+    };
+    this.gridX = Math.floor(INTERIOR.width / 2);
+    this.gridY = INTERIOR.height - 3;
+    this.player.setScrollFactor(0).setPosition(
+      this.interiorOrigin.x + this.gridX * TILE + TILE / 2,
+      this.interiorOrigin.y + (this.gridY + 1) * TILE,
+    ).setDepth(8);
+    this.cameras.main.stopFollow().setScroll(0, 0).setBounds(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+    const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
+    const g = this.add.graphics();
+    this.drawEmptyInterior(room, g);
+    this.frontierInterior = room;
+    this.locationLabel.setText(`${title}  ·  INTERIOR`);
+  }
+
+  private drawEmptyInterior(room: Phaser.GameObjects.Container, g: Phaser.GameObjects.Graphics) {
+    g.fillStyle(0x17252a).fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+    const x = this.interiorOrigin.x, y = this.interiorOrigin.y;
+    const width = INTERIOR.width * TILE, height = INTERIOR.height * TILE;
+    // House interior is 10×8 tiles, centered, with the exit mat in the bottom wall.
+    g.fillStyle(0x6b594d).fillRect(x - 4, y - 4, width + 8, height + 8);
+    g.fillStyle(0x8b7264).fillRect(x, y, width, height);
+    g.fillStyle(0xe5d8b6).fillRect(x + 12, y + 12, width - 24, height - 24);
+    g.fillStyle(0xc9b991).fillRect(x + 24, y + TILE, width - 48, height - TILE - 48);
+    g.lineStyle(4, 0x6b594d).strokeRect(x, y, width, height);
+    for (let gx = x + TILE; gx < x + width - TILE / 2; gx += TILE) {
+      g.lineStyle(1, 0xb8a77f, 0.45).lineBetween(gx, y + TILE, gx, y + height - TILE);
+    }
+    for (let gy = y + TILE * 2; gy < y + height - TILE / 2; gy += TILE) {
+      g.lineStyle(1, 0xb8a77f, 0.45).lineBetween(x + TILE / 2, gy, x + width - TILE / 2, gy);
+    }
+    const matX = x + width / 2 - 38;
+    const matY = y + height - 48;
+    g.fillStyle(0x78493e).fillRect(matX - 4, matY - 4, 84, 38);
+    g.fillStyle(0xb75e4c).fillRect(matX, matY, 76, 30);
+    g.lineStyle(2, 0xe2bd7b).strokeRect(matX, matY, 76, 30);
+    room.add(g);
+  }
+
+  private exitBuilding() {
+    if (!this.savedOverworldPosition) return;
+    this.inBuildingInterior = false;
+    this.currentInteriorTitle = '';
+    this.frontierInterior?.destroy(true);
+    this.frontierInterior = undefined;
+    this.mapWidth = this.savedOverworldPosition.width;
+    this.mapHeight = this.savedOverworldPosition.height;
+    this.gridX = this.savedOverworldPosition.x;
+    this.gridY = this.savedOverworldPosition.y + 1;
+    this.interiorOrigin = { x: 0, y: 0 };
+    this.player.setScrollFactor(1).setPosition(this.gridX * TILE + TILE / 2, (this.gridY + 1) * TILE).setDepth(4 + this.gridY / this.mapHeight);
+    this.savedOverworldPosition = undefined;
+    for (const layer of this.mapLayers) layer.setVisible(true);
+    for (const wild of this.wildPokemon) wild.sprite.setVisible(true);
+    this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE).startFollow(this.player, true, 0.12, 0.12);
+    this.updateLocationLabel();
+  }
+
+  private openInventory() {
+    if (!this.inventoryScreen) return;
+    this.inventoryOpen = true;
+    this.inventoryScreen.hidden = false;
+    const location = document.getElementById('inventory-location');
+    if (location) location.textContent = `${LOCATIONS[this.location].title.toUpperCase()} · TAB / ESC FECHA`;
+    this.renderInventoryTab();
+  }
+
+  private renderInventoryTab() {
+    const content = this.inventoryContent;
+    if (!content) return;
+    content.replaceChildren();
+    document.querySelectorAll<HTMLButtonElement>('[data-inventory-tab]').forEach((button) => {
+      const active = button.dataset.inventoryTab === this.inventoryTab;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-selected', String(active));
+    });
+    const heading = (text: string) => {
+      const element = document.createElement('h3');
+      element.className = 'inventory-section-title';
+      element.textContent = text;
+      content.append(element);
+    };
+    const line = (text: string) => {
+      const element = document.createElement('p');
+      element.className = 'inventory-line';
+      element.textContent = text;
+      content.append(element);
+    };
+    if (this.inventoryTab === 'profile') {
+      heading(`TREINADOR · ${this.trainer?.name.toUpperCase() ?? 'SEM PERFIL'}`);
+      line(`VISUAL: ${getCharacter(this.trainer?.character ?? this.selectedCharacter).name}`);
+      line(`ID: ${this.trainer?.id ?? '—'}`);
+      heading('INSÍGNIAS · 0 / 8');
+      const badges = document.createElement('div');
+      badges.className = 'badge-grid';
+      BADGES.forEach((badge) => {
+        const item = document.createElement('span');
+        item.className = 'badge-chip locked';
+        item.textContent = `◇ ${badge}`;
+        badges.append(item);
+      });
+      content.append(badges);
+    } else if (this.inventoryTab === 'team') {
+      heading('SEU TIME · 0 / 6');
+      line('Seu time ainda está vazio.');
+      line('Encontre Pokémon nas áreas de grama alta para iniciar sua equipe.');
+    } else if (this.inventoryTab === 'bag') {
+      heading('ITENS');
+      BAG_POCKETS.forEach((pocket) => {
+        const row = document.createElement('div');
+        row.className = 'inventory-item-row';
+        const icon = document.createElement('span');
+        icon.className = `pocket-icon ${pocket.icon}`;
+        icon.setAttribute('aria-hidden', 'true');
+        const label = document.createElement('div');
+        const pocketName = document.createElement('strong');
+        pocketName.textContent = pocket.name;
+        const contents = document.createElement('span');
+        contents.textContent = pocket.items.length
+          ? pocket.items.map((item) => `${item.name} × ${item.qty}`).join(' · ')
+          : 'Nenhum item';
+        label.append(pocketName, contents);
+        row.append(icon, label);
+        content.append(row);
+      });
+    } else if (this.inventoryTab === 'dex') {
+      heading(`POKÉDEX · ${this.discoveredPokemon.size} REGISTRADOS`);
+      const ids = [...this.discoveredPokemon].sort((a, b) => a - b);
+      if (!ids.length) line('Ainda sem registros. Encontre Pokémon durante a exploração.');
+      ids.forEach((id) => {
+        const row = document.createElement('div');
+        row.className = 'inventory-pokemon-row';
+        const sprite = document.createElement('img');
+        sprite.alt = '';
+        sprite.loading = 'lazy';
+        sprite.src = `https://archives.bulbagarden.net/wiki/Special:FilePath/Ani${String(id).padStart(3, '0')}MS.png`;
+        sprite.addEventListener('error', () => sprite.remove(), { once: true });
+        const name = document.createElement('span');
+        name.textContent = `#${String(id).padStart(3, '0')}  ${SPECIES[id] ?? 'Pokémon'}`;
+        row.append(sprite, name);
+        content.append(row);
+      });
+    } else {
+      heading('MAPA DE HOENN');
+      const exits = Object.values(EXITS[this.location] ?? {}).map((exit) => LOCATIONS[exit.location].title.toUpperCase());
+      line(`VOCÊ ESTÁ EM: ${LOCATIONS[this.location].title.toUpperCase()}`);
+      line('PRÓXIMOS CAMINHOS');
+      exits.length ? exits.forEach(line) : line('Nenhuma saída mapeada neste local.');
+      line('Atravesse as bordas da área para continuar.');
+    }
+  }
+
+  private closeInventory() {
+    this.inventoryOpen = false;
+    if (this.inventoryScreen) this.inventoryScreen.hidden = true;
   }
 
   private openBattle() {
@@ -693,6 +1378,7 @@ class RouteScene extends Phaser.Scene {
     const available = species.filter((id) => id !== this.lastWildId && this.textures.exists(`pokemon-${id}`));
     const encounterId = Phaser.Utils.Array.GetRandom(available.length ? available : species);
     this.lastWildId = encounterId;
+    this.discoveredPokemon.add(encounterId);
     const name = SPECIES[encounterId] ?? `Pokémon #${encounterId}`;
     const level = 3;
 
