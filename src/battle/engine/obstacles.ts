@@ -30,6 +30,20 @@ const GRASS_LOCATIONS = new Set([
   'petalburg',
 ]);
 
+export function computeArenaBounds(w: number, h: number): ArenaBounds {
+  const sideMargin = Math.max(92, Math.round(w * 0.088));
+  const topMargin = Math.max(108, Math.round(h * 0.155));
+  const bottomMargin = Math.max(96, Math.round(h * 0.135));
+  return {
+    left: sideMargin,
+    right: w - sideMargin,
+    top: topMargin,
+    bottom: h - bottomMargin,
+    width: Math.max(320, w - sideMargin * 2),
+    height: Math.max(220, h - topMargin - bottomMargin),
+  };
+}
+
 export function resolveArenaTheme(location?: string): ArenaTheme {
   if (!location) return 'GRASS';
   const key = location.toLowerCase();

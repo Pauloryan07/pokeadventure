@@ -1,24 +1,41 @@
 import { ArenaTheme, ObstacleVariant } from './types';
 
+export type OffscreenSurface = OffscreenCanvas | HTMLCanvasElement;
+export type OffscreenCtx2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+
 export interface SplitTreeSprite {
-  trunk: HTMLCanvasElement;
-  canopy: HTMLCanvasElement;
+  trunk: OffscreenSurface;
+  canopy: OffscreenSurface;
   /** Offset Y da copa relativo à base do tronco (em pixels do sprite base) */
   canopyOffsetY: number;
   baseScale: number;
 }
 
-function makeOffscreen(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+export function createOffscreenSurface(
+  w: number,
+  h: number,
+  willReadFrequently = false
+): [OffscreenSurface, OffscreenCtx2D] {
+  const width = Math.max(1, Math.round(w));
+  const height = Math.max(1, Math.round(h));
+  if (typeof OffscreenCanvas !== 'undefined') {
+    const c = new OffscreenCanvas(width, height);
+    const ctx = c.getContext('2d', willReadFrequently ? { willReadFrequently: true } : undefined);
+    if (ctx) {
+      ctx.imageSmoothingEnabled = false;
+      return [c, ctx];
+    }
+  }
   const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(w));
-  c.height = Math.max(1, Math.round(h));
-  const ctx = c.getContext('2d')!;
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext('2d', willReadFrequently ? { willReadFrequently: true } : undefined)!;
   ctx.imageSmoothingEnabled = false;
   return [c, ctx];
 }
 
 function drawPixelMatrix(
-  ctx: CanvasRenderingContext2D,
+  ctx: OffscreenCtx2D,
   rows: string[],
   palette: Record<string, string>,
   ox = 0,
@@ -38,13 +55,13 @@ function drawPixelMatrix(
 // Paletas coesas estilo Pokémon FireRed / Emerald + GBA RPG (contorno escuro definido)
 const FOLIAGE_PALETTES = {
   emerald: {
-    k: '#132418', // contorno escuro profundo
-    y: '#b5e862', // brilho solar amarelo-esverdeado
-    h: '#7ad151', // luz folha vibrante
-    l: '#47ab42', // verde médio FireRed/Emerald
-    m: '#2c7d36', // sombra média
-    d: '#1b5228', // sombra densa inferior
-    s: '#143820', // sombra oclusão interna
+    k: '#132418',
+    y: '#b5e862',
+    h: '#7ad151',
+    l: '#47ab42',
+    m: '#2c7d36',
+    d: '#1b5228',
+    s: '#143820',
   },
   deepForest: {
     k: '#102016',
@@ -66,7 +83,7 @@ const FOLIAGE_PALETTES = {
   },
   pineVibrant: {
     k: '#101f15',
-    y: '#c4e864', // topo claro estilo referência do pinheiro
+    y: '#c4e864',
     h: '#84cc4e',
     l: '#4ea843',
     m: '#288038',
@@ -77,16 +94,16 @@ const FOLIAGE_PALETTES = {
 
 const WOOD_PALETTE = {
   k: '#1b120c',
-  h: '#b87640', // casca iluminada quente (FireRed/Emerald)
-  t: '#96592d', // marrom médio
-  b: '#703e1d', // marrom sombra
-  d: '#4a2611', // sombra profunda
-  g: '#47ab42', // tufo de grama na base
-  l: '#7ad151', // brilho da grama
-  c: '#e8cfa0', // miolo claro da madeira cortada
-  r: '#d4ab70', // anel da madeira
-  f: '#ef4444', // cogumelo vermelho
-  w: '#f8fafc', // pintinha branca
+  h: '#b87640',
+  t: '#96592d',
+  b: '#703e1d',
+  d: '#4a2611',
+  g: '#47ab42',
+  l: '#7ad151',
+  c: '#e8cfa0',
+  r: '#d4ab70',
+  f: '#ef4444',
+  w: '#f8fafc',
 };
 
 const ROCK_PALETTES: Record<ArenaTheme, Record<string, string>> = {
@@ -124,10 +141,6 @@ const ROCK_PALETTES: Record<ArenaTheme, Record<string, string>> = {
     e: '#b45309',
   },
 };
-
-// ============================================================================
-// MATRIZES PIXEL ART — ÁRVORES (5 SILHUETAS DISTINTAS INSPIRADAS NAS REFERÊNCIAS)
-// ============================================================================
 
 const BROADLEAF_TRUNK = [
   '......kkkkkk......',
@@ -172,7 +185,6 @@ const PINE_TRUNK = [
   '..kkkkkkkkkkkk..',
 ];
 
-// Pinheiro em camadas estilo referência 3 (topo amarelo-esverdeado, faixas esmeralda e sombra)
 const PINE_CANOPY = [
   '..........kk..........',
   '.........kyyk.........',
@@ -200,7 +212,6 @@ const PINE_CANOPY = [
   '.....kkkkkkkkkkkk.....',
 ];
 
-// Árvore de copa larga / espalhada (referência 1 — canto inferior esquerdo)
 const WIDE_TRUNK = [
   '........kkkkkk........',
   '.......khtbbdk........',
@@ -229,7 +240,6 @@ const WIDE_CANOPY = [
   '.....kkkkkkkkkkkkkkkkkkkk.....',
 ];
 
-// Cipreste / árvore alta esguia em tufos (referência 1 — topo centro-direita)
 const CYPRESS_TRUNK = [
   '....kkkk....',
   '....ktbk....',
@@ -260,7 +270,6 @@ const CYPRESS_CANOPY = [
   '....kkkkkkkk....',
 ];
 
-// Árvore retorcida com tufos pequenos (quebra monotonia nas bordas)
 const GNARLED_TREE = [
   '.....kk..........kk.....',
   '....khtk...kk...kthk....',
@@ -281,10 +290,6 @@ const GNARLED_TREE = [
   '...kgggttbbbbddtgggk....',
   '...kkkkkkkkkkkkkkkkk....',
 ];
-
-// ============================================================================
-// MATRIZES PIXEL ART — CONJUNTOS DE PEDRAS (4 VARIAÇÕES DA REFERÊNCIA 1)
-// ============================================================================
 
 const ROCK_CLUSTER_TALL = [
   '.........kkkk...........',
@@ -351,10 +356,6 @@ const ROCK_SPLIT_LARGE = [
   '.kgygssssssssssssssddgygk.',
   '..kkkkkkkkkkkkkkkkkkkkkk..',
 ];
-
-// ============================================================================
-// MATRIZES PIXEL ART — TRONCOS CAÍDOS, TOCOS, ARBUSTOS E MATO ALTO
-// ============================================================================
 
 const LOG_HOLLOW = [
   '........kffk................',
@@ -474,14 +475,46 @@ const PILLAR_CRACKED = [
 
 export type TreeStyle = 'BROADLEAF' | 'BROADLEAF_DEEP' | 'PINE' | 'WIDE' | 'CYPRESS';
 
+const ALL_TREE_STYLES: TreeStyle[] = ['BROADLEAF', 'BROADLEAF_DEEP', 'PINE', 'WIDE', 'CYPRESS'];
+const ALL_ROCK_VARIANTS: Array<'ROCK_CLUSTER_TALL' | 'ROCK_BOULDER_WIDE' | 'ROCK_OUTCROP_LOW' | 'ROCK_SPLIT_LARGE'> = [
+  'ROCK_CLUSTER_TALL',
+  'ROCK_BOULDER_WIDE',
+  'ROCK_OUTCROP_LOW',
+  'ROCK_SPLIT_LARGE',
+];
+const ALL_LOG_VARIANTS: Array<'LOG_HOLLOW' | 'LOG_SPLIT' | 'STUMP'> = ['LOG_HOLLOW', 'LOG_SPLIT', 'STUMP'];
+const ALL_BUSH_VARIANTS: Array<'ROUND' | 'FLOWER_YELLOW' | 'FLOWER_WHITE' | 'DEEP'> = [
+  'ROUND',
+  'FLOWER_YELLOW',
+  'FLOWER_WHITE',
+  'DEEP',
+];
+
 export class NatureSpriteBank {
   private treeCache = new Map<TreeStyle, SplitTreeSprite>();
-  private gnarledTree: HTMLCanvasElement | null = null;
-  private rockCache = new Map<string, HTMLCanvasElement>();
-  private logCache = new Map<string, HTMLCanvasElement>();
-  private bushCache = new Map<string, HTMLCanvasElement>();
-  private grassClumpCache = new Map<string, HTMLCanvasElement>();
-  private pillarCache = new Map<string, HTMLCanvasElement>();
+  private gnarledTree: OffscreenSurface | null = null;
+  private rockCache = new Map<string, OffscreenSurface>();
+  private logCache = new Map<string, OffscreenSurface>();
+  private bushCache = new Map<string, OffscreenSurface>();
+  private grassClumpCache = new Map<string, OffscreenSurface>();
+  private pillarCache = new Map<string, OffscreenSurface>();
+  private warmedThemes = new Set<ArenaTheme>();
+
+  /** Pré-aquecimento rápido de todos os sprites do tema em cache global de módulo */
+  public warmUp(theme: ArenaTheme): void {
+    if (this.warmedThemes.has(theme)) return;
+    this.warmedThemes.add(theme);
+
+    for (const style of ALL_TREE_STYLES) this.getTree(style);
+    this.getGnarledTree();
+    for (const rv of ALL_ROCK_VARIANTS) this.getRock(theme, rv);
+    for (const lv of ALL_LOG_VARIANTS) this.getLog(lv);
+    for (const bv of ALL_BUSH_VARIANTS) this.getBush(bv);
+    this.getTallGrassClump('bright');
+    this.getTallGrassClump('deep');
+    this.getPillar(theme, false);
+    this.getPillar(theme, true);
+  }
 
   public getTree(style: TreeStyle): SplitTreeSprite {
     const cached = this.treeCache.get(style);
@@ -516,10 +549,10 @@ export class NatureSpriteBank {
       baseScale = 2.55;
     }
 
-    const [trunk, tCtx] = makeOffscreen(trunkRows[0].length, trunkRows.length);
+    const [trunk, tCtx] = createOffscreenSurface(trunkRows[0].length, trunkRows.length);
     drawPixelMatrix(tCtx, trunkRows, WOOD_PALETTE);
 
-    const [canopy, cCtx] = makeOffscreen(canopyRows[0].length, canopyRows.length);
+    const [canopy, cCtx] = createOffscreenSurface(canopyRows[0].length, canopyRows.length);
     drawPixelMatrix(cCtx, canopyRows, foliage);
 
     const sprite: SplitTreeSprite = { trunk, canopy, canopyOffsetY, baseScale };
@@ -527,9 +560,9 @@ export class NatureSpriteBank {
     return sprite;
   }
 
-  public getGnarledTree(): HTMLCanvasElement {
+  public getGnarledTree(): OffscreenSurface {
     if (this.gnarledTree) return this.gnarledTree;
-    const [c, ctx] = makeOffscreen(GNARLED_TREE[0].length, GNARLED_TREE.length);
+    const [c, ctx] = createOffscreenSurface(GNARLED_TREE[0].length, GNARLED_TREE.length);
     drawPixelMatrix(ctx, GNARLED_TREE, WOOD_PALETTE);
     this.gnarledTree = c;
     return c;
@@ -538,7 +571,7 @@ export class NatureSpriteBank {
   public getRock(
     theme: ArenaTheme,
     variant: 'ROCK_CLUSTER_TALL' | 'ROCK_BOULDER_WIDE' | 'ROCK_OUTCROP_LOW' | 'ROCK_SPLIT_LARGE' = 'ROCK_CLUSTER_TALL'
-  ): HTMLCanvasElement {
+  ): OffscreenSurface {
     const key = `${theme}:${variant}`;
     const cached = this.rockCache.get(key);
     if (cached) return cached;
@@ -552,25 +585,25 @@ export class NatureSpriteBank {
         ? ROCK_SPLIT_LARGE
         : ROCK_CLUSTER_TALL;
 
-    const [c, ctx] = makeOffscreen(rows[0].length, rows.length);
+    const [c, ctx] = createOffscreenSurface(rows[0].length, rows.length);
     drawPixelMatrix(ctx, rows, ROCK_PALETTES[theme]);
     this.rockCache.set(key, c);
     return c;
   }
 
-  public getLog(variant: 'LOG_HOLLOW' | 'LOG_SPLIT' | 'STUMP' = 'LOG_HOLLOW'): HTMLCanvasElement {
+  public getLog(variant: 'LOG_HOLLOW' | 'LOG_SPLIT' | 'STUMP' = 'LOG_HOLLOW'): OffscreenSurface {
     const cached = this.logCache.get(variant);
     if (cached) return cached;
 
     const rows =
       variant === 'LOG_SPLIT' ? LOG_SPLIT : variant === 'STUMP' ? TREE_STUMP : LOG_HOLLOW;
-    const [c, ctx] = makeOffscreen(rows[0].length, rows.length);
+    const [c, ctx] = createOffscreenSurface(rows[0].length, rows.length);
     drawPixelMatrix(ctx, rows, WOOD_PALETTE);
     this.logCache.set(variant, c);
     return c;
   }
 
-  public getBush(variant: 'ROUND' | 'FLOWER_YELLOW' | 'FLOWER_WHITE' | 'DEEP' = 'ROUND'): HTMLCanvasElement {
+  public getBush(variant: 'ROUND' | 'FLOWER_YELLOW' | 'FLOWER_WHITE' | 'DEEP' = 'ROUND'): OffscreenSurface {
     const cached = this.bushCache.get(variant);
     if (cached) return cached;
 
@@ -582,17 +615,17 @@ export class NatureSpriteBank {
       f: variant === 'FLOWER_WHITE' ? '#fff7d6' : '#fde047',
     };
 
-    const [c, ctx] = makeOffscreen(rows[0].length, rows.length);
+    const [c, ctx] = createOffscreenSurface(rows[0].length, rows.length);
     drawPixelMatrix(ctx, rows, palette);
     this.bushCache.set(variant, c);
     return c;
   }
 
-  public getTallGrassClump(tone: 'bright' | 'deep' = 'bright'): HTMLCanvasElement {
+  public getTallGrassClump(tone: 'bright' | 'deep' = 'bright'): OffscreenSurface {
     const cached = this.grassClumpCache.get(tone);
     if (cached) return cached;
 
-    const [c, ctx] = makeOffscreen(TALL_GRASS_CLUMP[0].length, TALL_GRASS_CLUMP.length);
+    const [c, ctx] = createOffscreenSurface(TALL_GRASS_CLUMP[0].length, TALL_GRASS_CLUMP.length);
     const pal =
       tone === 'bright'
         ? { k: '#16301b', h: '#9ce05d', l: '#5ab846', m: '#348736', d: '#1e5727' }
@@ -602,13 +635,13 @@ export class NatureSpriteBank {
     return c;
   }
 
-  public getPillar(theme: ArenaTheme, cracked = false): HTMLCanvasElement {
+  public getPillar(theme: ArenaTheme, cracked = false): OffscreenSurface {
     const key = `${theme}:${cracked ? 'cracked' : 'intact'}`;
     const cached = this.pillarCache.get(key);
     if (cached) return cached;
 
     const rows = cracked ? PILLAR_CRACKED : PILLAR_INTACT;
-    const [c, ctx] = makeOffscreen(rows[0].length, rows.length);
+    const [c, ctx] = createOffscreenSurface(rows[0].length, rows.length);
     drawPixelMatrix(ctx, rows, ROCK_PALETTES[theme]);
     this.pillarCache.set(key, c);
     return c;
@@ -622,3 +655,6 @@ export class NatureSpriteBank {
     return 'BROADLEAF';
   }
 }
+
+/** Singleton global de módulo para evitar recriação de sprites entre batalhas */
+export const sharedNatureSprites = new NatureSpriteBank();

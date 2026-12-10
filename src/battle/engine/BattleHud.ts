@@ -88,6 +88,7 @@ export class BattleHud {
   private noticeText: string | null = null;
   private noticeTimer: number | null = null;
   private lastSnapshot: ArenaHudSnapshot | null = null;
+  private lastRenderedHtml = '';
 
   constructor(container: HTMLElement, callbacks: HudCallbacks) {
     this.container = container;
@@ -99,6 +100,7 @@ export class BattleHud {
     if (this.noticeTimer !== null) window.clearTimeout(this.noticeTimer);
     this.container.removeEventListener('click', this.handleClick);
     this.container.innerHTML = '';
+    this.lastRenderedHtml = '';
   }
 
   public showNotice(message: string): void {
@@ -206,7 +208,7 @@ export class BattleHud {
         `
         : '';
 
-    this.container.innerHTML = `
+    const html = `
       <div class="th-top-row">
         <!-- Topo Esquerdo: Placa Tática Chanfrada do Jogador -->
         <div class="th-side-col th-side-col--left">
@@ -301,6 +303,11 @@ export class BattleHud {
 
       ${endOverlayHtml}
     `;
+
+    if (html !== this.lastRenderedHtml) {
+      this.lastRenderedHtml = html;
+      this.container.innerHTML = html;
+    }
   }
 
   private handleClick = (e: MouseEvent): void => {

@@ -1,10 +1,10 @@
-import { ArenaThemeRenderer } from './arenaTheme';
+import { sharedThemeRenderer } from './arenaTheme';
 import {
   angleToDir8,
   DirectionalClip,
   DirectionalPokemonPack,
-  PixelArtAssets,
   sampleDirectionalFrame,
+  sharedPixelAssets,
   SpriteAsset,
 } from './pixelArt';
 import {
@@ -22,14 +22,78 @@ import {
 const TARGET_POKEMON_HEIGHT = 44;
 const MAX_POKEMON_WIDTH = 58;
 
-export class ArenaRenderer {
-  private pixelAssets = new PixelArtAssets();
-  private themeRenderer = new ArenaThemeRenderer();
+// Constantes reutilizáveis para evitar alocações de arrays a cada frame
+const DECAL_DASH = [6, 5];
+const SLOW_DASH = [5, 4];
+const EMPTY_DASH: number[] = [];
 
-  public preloadTeam(pokedexNumbers: number[]): void {
-    const unique = new Set(pokedexNumbers);
-    for (const id of unique) {
-      this.pixelAssets.preloadPokemon(id);
+type RenderSlotKind = 'TRAINER_PLAYER' | 'TRAINER_OPPONENT' | 'OBSTACLE' | 'FIGHTER_PLAYER' | 'FIGHTER_OPPONENT' | 'PROJECTILE';
+
+interface RenderSlot {
+  kind: RenderSlotKind;
+  sortY: number;
+  x: number;
+  y: number;
+  obstacle: Obstacle | null;
+  fighter: Fighter | null;
+  projectile: Projectile | null;
+}
+
+function isFighterBehindTree(f: Fighter, obs: Obstacle, halfCanopyW: number, canopyH: number): boolean {
+  return (
+    f.hp > 0 &&
+    f.y < obs.y &&
+    Math.abs(f.x - obs.x) < halfCanopyW &&
+    obs.y - f.y < canopyH
+  );
+}
+
+export class ArenaRenderer {
+  private pixelAssets = sharedPixelAssets;
+  private themeRenderer = sharedThemeRenderer;
+
+  // Pool reutilizável para Y-Sorting sem alocar arrays nem closures a cada frame
+  private renderPool: RenderSlot[] = [];
+  private renderCount = 0;
+
+  private pushSlot(
+    kind: RenderSlotKind,
+    sortY: number,
+    x: number,
+    y: number,
+    obstacle: Obstacle | null,
+    fighter: Fighter | null,
+    projectile: Projectile | null
+  ): void {
+    const idx = this.renderCount++;
+    let slot = this.renderPool[idx];
+    if (!slot) {
+      slot = { kind, sortY, x, y, obstacle, fighter, projectile };
+      this.renderPool[idx] = slot;
+    } else {
+      slot.kind = kind;
+      slot.sortY = sortY;
+      slot.x = x;
+      slot.y = y;
+      slot.obstacle = obstacle;
+      slot.fighter = fighter;
+      slot.projectile = projectile;
+    }
+  }
+
+  private sortRenderSlots(): void {
+    // Insertion sort in-place em ~10..25 itens: O(n) na prática e 0 alocações
+    const pool = this.renderPool;
+    const n = this.renderCount;
+    for (let i = 1; i < n; i++) {
+      const cur = pool[i];
+      const curY = cur.sortY;
+      let j = i - 1;
+      while (j >= 0 && pool[j].sortY > curY) {
+        pool[j + 1] = pool[j];
+        j--;
+      }
+      pool[j + 1] = cur;
     }
   }
 
@@ -37,104 +101,100 @@ export class ArenaRenderer {
     const w = state.worldWidth;
     const h = state.worldHeight;
 
-    ctx.save();
+    const hasShake = state.screenShake > 0;
+    if (hasShake) {
+      ctx.save();
+      const shakeX = (Math.random() - 0.5) * state.screenShake * 13;
+      const shakeY = (Math.random() - 0.5) * state.screenShake * 13;
+      ctx.translate(shakeX, shakeY);
+    }
 
-    // Screen shake proporcional ao impacto
-    const shakeX = state.screenShake > 0 ? (Math.random() - 0.5) * state.screenShake * 13 : 0;
-    const shakeY = state.screenShake > 0 ? (Math.random() - 0.5) * state.screenShake * 13 : 0;
-    ctx.translate(shakeX, shakeY);
-
-    // 1. Cenário orgânico pré-renderizado em offscreen (60 FPS sólidos!)
-    const terrain = this.themeRenderer.getTerrainCanvas(state.theme, w, h, state.bounds);
-    ctx.drawImage(terrain, 0, 0);
+    // 1. Cenário estático pré-renderizado em OffscreenCanvas (único drawImage!)
+    const terrainPair = this.themeRenderer.getTerrainPair(state.theme, w, h, state.bounds);
+    ctx.drawImage(terrainPair.bg, 0, 0);
 
     // 2. Marcas temporárias de batalha no solo (decals)
-    this.drawGroundDecals(ctx, state.decals);
+    if (state.decals.length > 0) {
+      this.drawGroundDecals(ctx, state.decals);
+    }
 
     // 3. Telegraphs e efeitos de chão
-    this.drawTelegraphs(ctx, state.telegraphs);
-    this.drawAreaEffects(ctx, state.areaEffects);
+    if (state.telegraphs.length > 0) {
+      this.drawTelegraphs(ctx, state.telegraphs);
+    }
+    if (state.areaEffects.length > 0) {
+      this.drawAreaEffects(ctx, state.areaEffects);
+    }
 
-    // 4. Y-Sorting 2.5D preciso
-    const drawList: Array<{ sortY: number; draw: () => void }> = [];
+    // 4. Y-Sorting 2.5D sem alocações por frame
+    this.renderCount = 0;
 
-    // Treinador do jogador (borda esquerda, com respiração e reação)
     const playerTrainerX = state.bounds.left - 44;
     const playerTrainerY = state.bounds.top + state.bounds.height * 0.52;
-    drawList.push({
-      sortY: playerTrainerY,
-      draw: () =>
-        this.drawTrainerSprite(
-          ctx,
-          playerTrainerX,
-          playerTrainerY,
-          'PLAYER',
-          state.elapsed,
-          state.playerTrainerReact
-        ),
-    });
+    this.pushSlot('TRAINER_PLAYER', playerTrainerY, playerTrainerX, playerTrainerY, null, null, null);
 
-    // Treinador oponente (somente em batalhas TRAINER)
     if (state.opponentType === 'TRAINER') {
       const oppTrainerX = state.bounds.right + 44;
       const oppTrainerY = state.bounds.top + state.bounds.height * 0.48;
-      drawList.push({
-        sortY: oppTrainerY,
-        draw: () =>
-          this.drawTrainerSprite(
-            ctx,
-            oppTrainerX,
-            oppTrainerY,
-            'OPPONENT',
-            state.elapsed,
-            state.opponentTrainerReact
-          ),
-      });
+      this.pushSlot('TRAINER_OPPONENT', oppTrainerY, oppTrainerX, oppTrainerY, null, null, null);
     }
 
-    for (const obs of state.obstacles) {
-      drawList.push({
-        sortY: obs.y,
-        draw: () => this.drawObstacle(ctx, obs, state),
-      });
+    const obstacles = state.obstacles;
+    for (let i = 0; i < obstacles.length; i++) {
+      const obs = obstacles[i];
+      this.pushSlot('OBSTACLE', obs.y, obs.x, obs.y, obs, null, null);
     }
 
     if (state.player.hp > 0 || state.player.anim.state === 'FAINT') {
-      drawList.push({
-        sortY: state.player.y,
-        draw: () => this.drawFighter(ctx, state.player, true, state.mouseWorld),
-      });
+      this.pushSlot('FIGHTER_PLAYER', state.player.y, state.player.x, state.player.y, null, state.player, null);
     }
 
     if (state.opponent.hp > 0 || state.opponent.anim.state === 'FAINT') {
-      drawList.push({
-        sortY: state.opponent.y,
-        draw: () => this.drawFighter(ctx, state.opponent, false, state.mouseWorld),
-      });
+      this.pushSlot('FIGHTER_OPPONENT', state.opponent.y, state.opponent.x, state.opponent.y, null, state.opponent, null);
     }
 
-    for (const proj of state.projectiles) {
-      drawList.push({
-        sortY: proj.y + 4,
-        draw: () => this.drawProjectile(ctx, proj),
-      });
+    const projectiles = state.projectiles;
+    for (let i = 0; i < projectiles.length; i++) {
+      const proj = projectiles[i];
+      this.pushSlot('PROJECTILE', proj.y + 4, proj.x, proj.y, null, null, proj);
     }
 
-    drawList.sort((a, b) => a.sortY - b.sortY);
-    for (const item of drawList) {
-      item.draw();
+    this.sortRenderSlots();
+    for (let i = 0; i < this.renderCount; i++) {
+      const slot = this.renderPool[i];
+      switch (slot.kind) {
+        case 'TRAINER_PLAYER':
+          this.drawTrainerSprite(ctx, slot.x, slot.y, 'PLAYER', state.elapsed, state.playerTrainerReact);
+          break;
+        case 'TRAINER_OPPONENT':
+          this.drawTrainerSprite(ctx, slot.x, slot.y, 'OPPONENT', state.elapsed, state.opponentTrainerReact);
+          break;
+        case 'OBSTACLE':
+          this.drawObstacle(ctx, slot.obstacle!, state);
+          break;
+        case 'FIGHTER_PLAYER':
+          this.drawFighter(ctx, slot.fighter!, true, state.mouseWorld);
+          break;
+        case 'FIGHTER_OPPONENT':
+          this.drawFighter(ctx, slot.fighter!, false, state.mouseWorld);
+          break;
+        case 'PROJECTILE':
+          this.drawProjectile(ctx, slot.projectile!);
+          break;
+      }
     }
 
-    // 4b. Moldura orgânica de primeiro plano na borda inferior (profundidade 2.5D natural)
-    const fg = this.themeRenderer.getForegroundCanvas();
-    if (fg) {
-      ctx.drawImage(fg, 0, 0);
-    }
+    // 4b. Moldura orgânica de primeiro plano na borda inferior (único drawImage!)
+    ctx.drawImage(terrainPair.fg, 0, 0);
 
-    // 5. Partículas de combate, atmosfera viva (folhas, pólen e raios de sol sutis) e números de dano
-    this.drawParticles(ctx, state);
+    // 5. Partículas de combate, atmosfera viva e números de dano
+    if (state.particles.length > 0) {
+      this.drawParticles(ctx, state);
+    }
     this.drawAmbientAtmosphere(ctx, state, w, h);
-    this.drawFloatingTexts(ctx, state);
+    if (state.floatingTexts.length > 0) {
+      this.drawFloatingTexts(ctx, state);
+    }
 
     if (state.countdownTimer > 0 && state.status === 'ONGOING') {
       this.drawCountdown(ctx, state.countdownTimer, w, h);
@@ -144,14 +204,17 @@ export class ArenaRenderer {
       this.drawCrosshair(ctx, state.mouseWorld.x, state.mouseWorld.y);
     }
 
-    ctx.restore();
+    if (hasShake) {
+      ctx.restore();
+    }
   }
 
   private drawGroundDecals(ctx: CanvasRenderingContext2D, decals: GroundDecal[]): void {
-    for (const d of decals) {
-      const alpha = Math.min(1, d.life / 2.2) * 0.58;
-      ctx.save();
-      ctx.globalAlpha = alpha;
+    ctx.save();
+    let dashActive = false;
+    for (let i = 0; i < decals.length; i++) {
+      const d = decals[i];
+      ctx.globalAlpha = Math.min(1, d.life / 2.2) * 0.58;
       if (d.kind === 'SCORCH') {
         ctx.fillStyle = '#181412';
         ctx.beginPath();
@@ -162,6 +225,10 @@ export class ArenaRenderer {
         ctx.ellipse(d.x, d.y, d.radius * 0.65, d.radius * 0.35, 0, 0, Math.PI * 2);
         ctx.fill();
       } else if (d.kind === 'CRATER') {
+        if (dashActive) {
+          ctx.setLineDash(EMPTY_DASH);
+          dashActive = false;
+        }
         ctx.fillStyle = '#3e2d1d';
         ctx.beginPath();
         ctx.ellipse(d.x, d.y, d.radius, d.radius * 0.58, 0, 0, Math.PI * 2);
@@ -170,15 +237,18 @@ export class ArenaRenderer {
         ctx.lineWidth = 3;
         ctx.stroke();
       } else {
+        if (!dashActive) {
+          ctx.setLineDash(DECAL_DASH);
+          dashActive = true;
+        }
         ctx.strokeStyle = '#cbd5e1';
         ctx.lineWidth = 2.5;
-        ctx.setLineDash([6, 5]);
         ctx.beginPath();
         ctx.ellipse(d.x, d.y, d.radius, d.radius * 0.55, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
-      ctx.restore();
     }
+    ctx.restore();
   }
 
   private drawTrainerSprite(
@@ -189,7 +259,6 @@ export class ArenaRenderer {
     elapsed: number,
     react: { state: TrainerReactState; timer: number }
   ): void {
-    // Sombra elíptica em duas camadas ancorando o treinador ao solo
     ctx.fillStyle = 'rgba(10, 26, 14, 0.22)';
     ctx.beginPath();
     ctx.ellipse(x + 2, y + 6, 18, 7.5, 0, 0, Math.PI * 2);
@@ -203,6 +272,8 @@ export class ArenaRenderer {
       side === 'PLAYER'
         ? this.pixelAssets.getPlayerTrainerSheet()
         : this.pixelAssets.getRivalTrainerSheet();
+
+    if (!sheet) return;
 
     const breath = Math.sin(elapsed * 3.4 + (side === 'PLAYER' ? 0 : 1.5));
     let rx = 0;
@@ -222,24 +293,19 @@ export class ArenaRenderer {
       scaleX = 1.06;
     }
 
-    if (sheet) {
-      const frameIndex = 2;
-      const drawW = 28;
-      const drawH = 56;
-
-      ctx.save();
-      ctx.imageSmoothingEnabled = false;
-      ctx.translate(x + rx, y + 6 + ry);
-      ctx.scale((side === 'PLAYER' ? -1 : 1) * scaleX, scaleY);
-      ctx.drawImage(sheet, frameIndex * 16, 0, 16, 32, -drawW * 0.5, -drawH, drawW, drawH);
-      ctx.restore();
-    }
+    const drawW = 28;
+    const drawH = 56;
+    ctx.save();
+    ctx.translate(x + rx, y + 6 + ry);
+    ctx.scale((side === 'PLAYER' ? -1 : 1) * scaleX, scaleY);
+    ctx.drawImage(sheet, 32, 0, 16, 32, -drawW * 0.5, -drawH, drawW, drawH);
+    ctx.restore();
   }
 
   private drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle, state: ArenaState): void {
-    // Sombra projetada 3/4 em duas camadas (luz vindo do topo esquerdo)
-    const shadowRx = obs.kind === 'TREE' ? obs.radius * 1.75 : obs.radius * 1.35;
-    const shadowRy = obs.kind === 'TREE' ? obs.radius * 0.72 : obs.radius * 0.56;
+    const isTree = obs.kind === 'TREE';
+    const shadowRx = isTree ? obs.radius * 1.75 : obs.radius * 1.35;
+    const shadowRy = isTree ? obs.radius * 0.72 : obs.radius * 0.56;
     ctx.fillStyle = 'rgba(10, 26, 14, 0.22)';
     ctx.beginPath();
     ctx.ellipse(obs.x + 7, obs.y + obs.radius * 0.36, shadowRx, shadowRy, 0, 0, Math.PI * 2);
@@ -250,11 +316,10 @@ export class ArenaRenderer {
     ctx.fill();
 
     ctx.save();
-    ctx.imageSmoothingEnabled = false;
     ctx.translate(Math.round(obs.x), Math.round(obs.y));
     if (obs.flipX) ctx.scale(-1, 1);
 
-    if (obs.kind === 'TREE') {
+    if (isTree) {
       const tree = this.themeRenderer.getTreeSprites(obs.variant);
       const scale = tree.baseScale;
       const tw = tree.trunk.width * scale;
@@ -262,14 +327,16 @@ export class ArenaRenderer {
       const cw = tree.canopy.width * scale;
       const ch = tree.canopy.height * scale;
 
-      // Desenha tronco sólido ancorado na hitbox da base
       ctx.drawImage(tree.trunk, -tw * 0.5, -th + 10, tw, th);
 
-      // Se algum Pokémon passar por trás da copa, deixa a copa suavemente translúcida!
-      const occluded = [state.player, state.opponent].some(
-        (f) => f.hp > 0 && f.y < obs.y && Math.abs(f.x - obs.x) < cw * 0.56 && obs.y - f.y < ch * 0.95
-      );
-      if (occluded) ctx.globalAlpha = 0.52;
+      const halfCw = cw * 0.56;
+      const chBound = ch * 0.95;
+      if (
+        isFighterBehindTree(state.player, obs, halfCw, chBound) ||
+        isFighterBehindTree(state.opponent, obs, halfCw, chBound)
+      ) {
+        ctx.globalAlpha = 0.52;
+      }
       ctx.drawImage(tree.canopy, -cw * 0.5, -ch - tree.canopyOffsetY * scale + 10, cw, ch);
     } else if (obs.kind === 'LOG') {
       const log = this.themeRenderer.getDetailedLogSprite(obs.variant);
@@ -322,7 +389,7 @@ export class ArenaRenderer {
     const pokedexId = fighter.pokemon.species.pokedex_number;
     const animated = this.pixelAssets.getAnimatedPokemon(pokedexId);
 
-    if (animated.status === 'ready' && animated.frames.length > 0) {
+    if (animated.status === 'ready' && animated.frames.length > 0 && animated.sheet) {
       return { asset: animated, isLocalSheet: true };
     }
 
@@ -358,7 +425,7 @@ export class ArenaRenderer {
     const fallback = useDirectional ? null : this.resolveFallbackPokemonAsset(fighter);
     const a = fighter.anim;
 
-    // 1. Efeito de impulso e rastro translúcido do Dash na cor do tipo!
+    // 1. Efeito de impulso e rastro translúcido do Dash na cor do tipo
     if (fighter.dashTimer > 0) {
       ctx.save();
       ctx.globalAlpha = 0.55;
@@ -366,63 +433,72 @@ export class ArenaRenderer {
       const tailY = -fighter.dashDirY;
       const perpX = -tailY;
       const perpY = tailX;
-      const streakColor = fighter.afterimages[fighter.afterimages.length - 1]?.tintColor || '#fef08a';
+      const afterLen = fighter.afterimages.length;
+      const streakColor = afterLen > 0 ? fighter.afterimages[afterLen - 1].tintColor : '#fef08a';
       ctx.strokeStyle = streakColor;
       ctx.lineWidth = 2.5;
-      for (const offset of [-10, 0, 10]) {
+      ctx.beginPath();
+      for (let oi = -1; oi <= 1; oi++) {
+        const offset = oi * 10;
         const sx = fighter.x + perpX * offset + tailX * 8;
         const sy = fighter.y - fighter.z - 12 + perpY * offset + tailY * 8;
-        ctx.beginPath();
+        const len = 22 - Math.abs(offset) * 0.5;
         ctx.moveTo(sx, sy);
-        ctx.lineTo(sx + tailX * (22 - Math.abs(offset) * 0.5), sy + tailY * (22 - Math.abs(offset) * 0.5));
-        ctx.stroke();
+        ctx.lineTo(sx + tailX * len, sy + tailY * len);
       }
+      ctx.stroke();
       ctx.restore();
     }
 
-    for (const ghost of fighter.afterimages) {
-      if (useDirectional) {
-        const clipSel = this.selectDirectionalClip(dirPack, 'DASH');
-        if (clipSel) {
-          const dir8 = angleToDir8(ghost.facingAngle);
-          const dirFrames = clipSel.clip.directions[dir8];
-          if (dirFrames && dirFrames.length > 0) {
-            const gFrame = dirFrames[ghost.frameIdx % dirFrames.length];
-            const sc = dirPack.drawScale;
-            const drawW = gFrame.width * sc;
-            const drawH = gFrame.height * sc;
-            const tinted = this.pixelAssets.getTintedSilhouette(gFrame.canvas, ghost.tintColor);
+    const afterimages = fighter.afterimages;
+    if (afterimages.length > 0) {
+      for (let i = 0; i < afterimages.length; i++) {
+        const ghost = afterimages[i];
+        if (useDirectional) {
+          const clipSel = this.selectDirectionalClip(dirPack, 'DASH');
+          if (clipSel) {
+            const dir8 = angleToDir8(ghost.facingAngle);
+            const dirFrames = clipSel.clip.directions[dir8];
+            if (dirFrames && dirFrames.length > 0) {
+              const gFrame = dirFrames[ghost.frameIdx % dirFrames.length];
+              const sc = dirPack.drawScale;
+              const drawW = gFrame.width * sc;
+              const drawH = gFrame.height * sc;
+              const tintedAtlas = this.pixelAssets.getTintedAtlas(clipSel.clip.sheet, ghost.tintColor);
 
-            ctx.save();
-            ctx.imageSmoothingEnabled = false;
-            ctx.globalAlpha = ghost.alpha * 0.48;
-            ctx.translate(ghost.x, ghost.y - ghost.z + 5);
-            ctx.scale(1.14, 0.88);
-            ctx.drawImage(
-              tinted,
-              -drawW * 0.5 + gFrame.anchorOffsetX * sc,
-              -drawH - gFrame.anchorLiftY * sc,
-              drawW,
-              drawH
-            );
-            ctx.restore();
+              ctx.save();
+              ctx.globalAlpha = ghost.alpha * 0.48;
+              ctx.translate(ghost.x, ghost.y - ghost.z + 5);
+              ctx.scale(1.14, 0.88);
+              ctx.drawImage(
+                tintedAtlas,
+                gFrame.sx,
+                gFrame.sy,
+                gFrame.sw,
+                gFrame.sh,
+                -drawW * 0.5 + gFrame.anchorOffsetX * sc,
+                -drawH - gFrame.anchorLiftY * sc,
+                drawW,
+                drawH
+              );
+              ctx.restore();
+            }
           }
-        }
-      } else if (fallback && fallback.asset.status === 'ready' && fallback.asset.frames.length > 0) {
-        const gFrame = fallback.asset.frames[ghost.frameIdx % fallback.asset.frames.length];
-        const { drawW, drawH } = this.computeSpriteSize(gFrame.width, gFrame.height);
-        const shouldFlip = fallback.isLocalSheet
-          ? ghost.facingDir === 'right' || (!ghost.flipX && ghost.facingDir !== 'left')
-          : ghost.flipX && ghost.facingDir !== 'up';
-        const tinted = this.pixelAssets.getTintedSilhouette(gFrame.canvas, ghost.tintColor);
+        } else if (fallback && fallback.asset.status === 'ready' && fallback.asset.sheet && fallback.asset.frames.length > 0) {
+          const gFrame = fallback.asset.frames[ghost.frameIdx % fallback.asset.frames.length];
+          const { drawW, drawH } = this.computeSpriteSize(gFrame.width, gFrame.height);
+          const shouldFlip = fallback.isLocalSheet
+            ? ghost.facingDir === 'right' || (!ghost.flipX && ghost.facingDir !== 'left')
+            : ghost.flipX && ghost.facingDir !== 'up';
+          const tintedAtlas = this.pixelAssets.getTintedAtlas(fallback.asset.sheet, ghost.tintColor);
 
-        ctx.save();
-        ctx.imageSmoothingEnabled = false;
-        ctx.globalAlpha = ghost.alpha * 0.45;
-        ctx.translate(ghost.x, ghost.y - ghost.z + 4);
-        ctx.scale(shouldFlip ? -1.12 : 1.12, 0.9);
-        ctx.drawImage(tinted, -drawW * 0.5, -drawH, drawW, drawH);
-        ctx.restore();
+          ctx.save();
+          ctx.globalAlpha = ghost.alpha * 0.45;
+          ctx.translate(ghost.x, ghost.y - ghost.z + 4);
+          ctx.scale(shouldFlip ? -1.12 : 1.12, 0.9);
+          ctx.drawImage(tintedAtlas, gFrame.sx, gFrame.sy, gFrame.sw, gFrame.sh, -drawW * 0.5, -drawH, drawW, drawH);
+          ctx.restore();
+        }
       }
     }
 
@@ -431,7 +507,7 @@ export class ArenaRenderer {
     const shadowAlphaMul = Math.max(0.55, 1 - fighter.z * 0.025);
     const shadowRx = fighter.radius * 1.24 * shadowScale;
     const shadowRy = fighter.radius * 0.5 * shadowScale;
-    ctx.save();
+    const prevAlpha = ctx.globalAlpha;
     ctx.globalAlpha = shadowAlphaMul;
     ctx.fillStyle = 'rgba(10, 26, 14, 0.24)';
     ctx.beginPath();
@@ -441,7 +517,7 @@ export class ArenaRenderer {
     ctx.beginPath();
     ctx.ellipse(fighter.x, fighter.y + 5.5, shadowRx * 0.84, shadowRy * 0.84, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
+    ctx.globalAlpha = prevAlpha;
 
     // 3. Anel tático discreto + seta direcional apontando para o mouse
     if (a.state !== 'FAINT') {
@@ -478,19 +554,18 @@ export class ArenaRenderer {
     if (fighter.slowTimer > 0 && a.state !== 'FAINT') {
       ctx.strokeStyle = '#60a5fa';
       ctx.lineWidth = 2.5;
-      ctx.setLineDash([5, 4]);
+      ctx.setLineDash(SLOW_DASH);
       ctx.beginPath();
       ctx.ellipse(fighter.x, fighter.y + 5.5, fighter.radius * 1.5, fighter.radius * 0.72, 0, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(EMPTY_DASH);
     }
 
-    // 4. Sprite Top-Down 3/4 lateralizado ancorado nos pés
+    // 4. Sprite Top-Down 3/4 lateralizado desenhado direto do atlas GPU
     let visualHeight = TARGET_POKEMON_HEIGHT;
     ctx.save();
-    ctx.imageSmoothingEnabled = false;
     ctx.translate(fighter.x + a.offsetX, fighter.y - fighter.z + 5.5 + a.offsetY);
-    ctx.rotate(a.rotation);
+    if (a.rotation !== 0) ctx.rotate(a.rotation);
 
     if (a.state === 'FAINT') {
       ctx.globalAlpha = Math.max(0.1, a.faintTimer / Math.max(0.01, a.faintDuration));
@@ -519,10 +594,10 @@ export class ArenaRenderer {
 
         const dx = -drawW * 0.5 + frame.anchorOffsetX * sc;
         const dy = -drawH - frame.anchorLiftY * sc;
-        const imgCanvas = fighter.hitFlashTimer > 0 ? frame.flashCanvas : frame.canvas;
-        ctx.drawImage(imgCanvas, dx, dy, drawW, drawH);
+        const atlas = fighter.hitFlashTimer > 0 ? clipSel.clip.flashSheet : clipSel.clip.sheet;
+        ctx.drawImage(atlas, frame.sx, frame.sy, frame.sw, frame.sh, dx, dy, drawW, drawH);
       }
-    } else if (fallback && fallback.asset.status === 'ready' && fallback.asset.frames.length > 0) {
+    } else if (fallback && fallback.asset.status === 'ready' && fallback.asset.sheet && fallback.asset.frames.length > 0) {
       const fps = a.state === 'RUN' ? 11 : a.state === 'DASH' ? 14 : 5;
       const frameIdx = Math.floor(fighter.animTime * fps) % fallback.asset.frames.length;
       const frame = fallback.asset.frames[frameIdx];
@@ -534,10 +609,12 @@ export class ArenaRenderer {
         : fighter.flipX && fighter.facingDir !== 'up';
 
       ctx.scale((shouldFlip ? -1 : 1) * a.scaleX, a.scaleY);
-      const imgCanvas = fighter.hitFlashTimer > 0 ? frame.flashCanvas : frame.canvas;
-      ctx.drawImage(imgCanvas, -drawW * 0.5, -drawH, drawW, drawH);
+      const atlas =
+        fighter.hitFlashTimer > 0 && fallback.asset.flashSheet
+          ? fallback.asset.flashSheet
+          : fallback.asset.sheet;
+      ctx.drawImage(atlas, frame.sx, frame.sy, frame.sw, frame.sh, -drawW * 0.5, -drawH, drawW, drawH);
     } else {
-      // Placeholder discreto apenas enquanto a rede inicializa (<150ms)
       ctx.fillStyle = fighter.hitFlashTimer > 0 ? '#ffffff' : isPlayer ? '#34d399' : '#f43f5e';
       ctx.beginPath();
       ctx.ellipse(0, -14, 13, 12, 0, 0, Math.PI * 2);
@@ -558,23 +635,21 @@ export class ArenaRenderer {
       ctx.fillRect(bx - 1, by - 1, barW + 2, 7);
       ctx.fillStyle = '#253330';
       ctx.fillRect(bx, by, barW, 5);
-      // Rastro de dano branco/dourado
       ctx.fillStyle = '#fef08a';
       ctx.fillRect(bx, by, barW * trailPct, 5);
-      // Barra principal
       ctx.fillStyle = pct > 0.5 ? '#22c55e' : pct > 0.2 ? '#f59e0b' : '#ef4444';
       ctx.fillRect(bx, by, barW * pct, 5);
     }
   }
 
   private drawTelegraphs(ctx: CanvasRenderingContext2D, telegraphs: Telegraph[]): void {
-    for (const t of telegraphs) {
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < telegraphs.length; i++) {
+      const t = telegraphs[i];
       const progress = Math.min(1, t.elapsed / Math.max(0.01, t.duration));
-      ctx.save();
       if (t.kind === 'CIRCLE') {
         ctx.fillStyle = 'rgba(225, 29, 72, 0.16)';
-        ctx.strokeStyle = '#fb7185';
-        ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2);
         ctx.fill();
@@ -586,8 +661,6 @@ export class ArenaRenderer {
         ctx.fill();
       } else {
         ctx.fillStyle = 'rgba(225, 29, 72, 0.26)';
-        ctx.strokeStyle = '#fb7185';
-        ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.moveTo(t.x, t.y);
         ctx.arc(t.x, t.y, t.radius * progress, t.angle - t.spread * 0.5, t.angle + t.spread * 0.5);
@@ -595,14 +668,14 @@ export class ArenaRenderer {
         ctx.fill();
         ctx.stroke();
       }
-      ctx.restore();
     }
   }
 
   private drawAreaEffects(ctx: CanvasRenderingContext2D, effects: AreaEffect[]): void {
-    for (const fx of effects) {
+    const prevAlpha = ctx.globalAlpha;
+    for (let i = 0; i < effects.length; i++) {
+      const fx = effects[i];
       const alpha = Math.max(0, fx.life / fx.maxLife);
-      ctx.save();
       ctx.globalAlpha = alpha;
       if (fx.kind === 'CONE') {
         ctx.fillStyle = fx.color;
@@ -626,8 +699,8 @@ export class ArenaRenderer {
         ctx.lineWidth = 3;
         ctx.stroke();
       }
-      ctx.restore();
     }
+    ctx.globalAlpha = prevAlpha;
   }
 
   private drawProjectile(ctx: CanvasRenderingContext2D, proj: Projectile): void {
@@ -647,15 +720,17 @@ export class ArenaRenderer {
   }
 
   private drawParticles(ctx: CanvasRenderingContext2D, state: ArenaState): void {
-    for (const p of state.particles) {
+    const particles = state.particles;
+    const prevAlpha = ctx.globalAlpha;
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
       const ratio = Math.max(0, p.life / p.maxLife);
-      ctx.save();
       ctx.globalAlpha = p.kind === 'SMOKE' || p.kind === 'DUST' ? ratio * 0.72 : ratio;
       ctx.fillStyle = p.color;
       const s = Math.max(2, p.size * (p.kind === 'SMOKE' ? 1.4 - ratio * 0.4 : ratio));
       ctx.fillRect(p.x - s * 0.5, p.y - p.z - s * 0.5, s, s);
-      ctx.restore();
     }
+    ctx.globalAlpha = prevAlpha;
   }
 
   private drawAmbientAtmosphere(
@@ -664,56 +739,67 @@ export class ArenaRenderer {
     w: number,
     h: number
   ): void {
-    // Raios de sol suaves em diagonal na clareira (muito sutis para manter leitura limpa)
+    const prevAlpha = ctx.globalAlpha;
+
     if (state.theme !== 'CAVE') {
-      ctx.save();
       ctx.globalAlpha = 0.05;
       ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
       for (let i = 0; i < 3; i++) {
         const bx = w * (0.18 + i * 0.3) + Math.sin(state.elapsed * 0.3 + i) * 18;
-        ctx.beginPath();
         ctx.moveTo(bx, 0);
         ctx.lineTo(bx + 110, 0);
         ctx.lineTo(bx - 90, h);
         ctx.lineTo(bx - 200, h);
         ctx.closePath();
-        ctx.fill();
       }
-      ctx.restore();
+      ctx.fill();
     }
 
-    // Folhas caindo e pólen flutuando
-    for (const ap of state.ambientParticles) {
-      ctx.save();
-      if (ap.kind === 'LEAF') {
+    const amb = state.ambientParticles;
+    for (let i = 0; i < amb.length; i++) {
+      const ap = amb[i];
+      if (ap.kind === 'POLLEN') {
+        ctx.globalAlpha = 0.35 + Math.sin(ap.phase * 1.5) * 0.25;
+        ctx.fillStyle = ap.color;
+        ctx.fillRect(ap.x, ap.y, ap.size, ap.size);
+      } else {
+        ctx.globalAlpha = prevAlpha;
+        ctx.save();
         ctx.translate(ap.x, ap.y);
         ctx.rotate(Math.sin(ap.phase) * 0.9);
         ctx.fillStyle = '#0e1f12';
         ctx.fillRect(-ap.size * 0.6, -ap.size * 0.4, ap.size * 1.2 + 1, ap.size * 0.8 + 1);
         ctx.fillStyle = ap.color;
         ctx.fillRect(-ap.size * 0.5, -ap.size * 0.3, ap.size, ap.size * 0.6);
-      } else {
-        ctx.globalAlpha = 0.35 + Math.sin(ap.phase * 1.5) * 0.25;
-        ctx.fillStyle = ap.color;
-        ctx.fillRect(ap.x, ap.y, ap.size, ap.size);
+        ctx.restore();
       }
-      ctx.restore();
     }
+
+    ctx.globalAlpha = prevAlpha;
   }
 
   private drawFloatingTexts(ctx: CanvasRenderingContext2D, state: ArenaState): void {
-    for (const ft of state.floatingTexts) {
-      const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.font = `700 ${Math.round(13 * ft.scale)}px "Press Start 2P", monospace`;
-      ctx.textAlign = 'center';
+    const list = state.floatingTexts;
+    const prevAlpha = ctx.globalAlpha;
+    ctx.textAlign = 'center';
+    let lastFontPx = -1;
+
+    for (let i = 0; i < list.length; i++) {
+      const ft = list[i];
+      ctx.globalAlpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
+      const fontPx = Math.round(13 * ft.scale);
+      if (fontPx !== lastFontPx) {
+        ctx.font = `700 ${fontPx}px "Press Start 2P", monospace`;
+        lastFontPx = fontPx;
+      }
       ctx.fillStyle = '#0e1715';
       ctx.fillText(ft.text, ft.x + 2, ft.y - ft.z + 2);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, ft.x, ft.y - ft.z);
-      ctx.restore();
     }
+
+    ctx.globalAlpha = prevAlpha;
   }
 
   private drawCountdown(ctx: CanvasRenderingContext2D, timer: number, w: number, h: number): void {
@@ -734,7 +820,6 @@ export class ArenaRenderer {
   }
 
   private drawCrosshair(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-    ctx.save();
     ctx.fillStyle = '#0e1715';
     ctx.fillRect(x - 13, y - 2, 9, 4);
     ctx.fillRect(x + 5, y - 2, 9, 4);
@@ -749,6 +834,5 @@ export class ArenaRenderer {
 
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(x - 1, y - 1, 2, 2);
-    ctx.restore();
   }
 }
