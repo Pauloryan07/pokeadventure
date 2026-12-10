@@ -1,0 +1,37 @@
+import cors from 'cors';
+import express from 'express';
+import { env } from './config/env.js';
+import { errorMiddleware } from './middlewares/error.middleware.js';
+import { battleRouter } from './routes/battle.routes.js';
+import { resourceRouter } from './routes/resource.routes.js';
+
+export function createApp() {
+  const app = express();
+
+  app.use(
+    cors({
+      origin: env.corsOrigin === '*' ? true : env.corsOrigin.split(',').map((o) => o.trim()),
+    })
+  );
+  app.use(express.json());
+
+  app.get(['/health', '/api/health'], (_req, res) => {
+    res.json({ status: 'ok', service: 'pokeadventure-battle-backend' });
+  });
+
+  // Aceita tanto rotas diretas (/battles/...) quanto prefixadas (/api/battles/...)
+  app.use('/battles', battleRouter);
+  app.use('/api/battles', battleRouter);
+  app.use('/', resourceRouter);
+  app.use('/api', resourceRouter);
+
+  app.use((req, res) => {
+    res.status(404).json({
+      error: `Rota não encontrada no backend: ${req.method} ${req.originalUrl}`,
+    });
+  });
+
+  app.use(errorMiddleware);
+
+  return app;
+}

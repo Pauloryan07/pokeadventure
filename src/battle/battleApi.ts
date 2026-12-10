@@ -1,0 +1,119 @@
+import { BattleStateDTO, PlayerPokemon, StartBattleParams } from './types';
+
+const CONFIGURED_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
+const DIRECT_BACKEND_FALLBACK = 'http://localhost:3001';
+
+async function parseErrorDetail(res: Response): Promise<{ isJson: boolean; message: string | null }> {
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    return { isJson: true, message: data.error || data.message || null };
+  }
+  return { isJson: false, message: null };
+}
+
+async function doFetch(url: string, options?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, {
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options?.headers || {}),
+      },
+      ...options,
+    });
+  } catch {
+    throw new Error(
+      `Não foi possível conectar ao backend em ${url}. Verifique se o servidor está rodando em http://localhost:3001 (cd backend && npm run dev).`
+    );
+  }
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const primaryUrl = `${CONFIGURED_BASE}${path}`;
+  let res = await doFetch(primaryUrl, options);
+  let activeUrl = primaryUrl;
+
+  // Se o proxy "/api" do Vite ainda não foi carregado (404 sem JSON), tenta conexão direta na porta 3001
+  if (!res.ok && res.status === 404 && CONFIGURED_BASE === '/api') {
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      activeUrl = `${DIRECT_BACKEND_FALLBACK}${path}`;
+      res = await doFetch(activeUrl, options);
+    }
+  }
+
+  if (!res.ok) {
+    const { message } = await parseErrorDetail(res);
+    const detail = message ? ` — ${message}` : '';
+    throw new Error(`Erro na API de batalha (${res.status}) em ${activeUrl}${detail}`);
+  }
+
+  return (await res.json()) as T;
+}
+
+export const battleApi = {
+  startBattle(params: StartBattleParams): Promise<BattleStateDTO> {
+    return request<BattleStateDTO>('/battles/start', {
+      method: 'POST',
+      body: JSON.stringify({
+        opponent_type: params.opponentType,
+        opponent_species_id: params.opponentSpeciesId,
+        opponent_name: params.opponentName,
+        opponent_level: params.opponentLevel,
+        trainer_name: params.trainerName,
+      }),
+    });
+  },
+
+  executeFight(battleId: number, moveId: number): Promise<BattleStateDTO> {
+    return request<BattleStateDTO>(`/battles/${battleId}/turn`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'FIGHT', moveId }),
+    });
+  },
+
+  executeSwitch(battleId: number, pokemonId: number): Promise<BattleStateDTO> {
+    return request<BattleStateDTO>(`/battles/${battleId}/turn`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'SWITCH', pokemonId }),
+    });
+  },
+
+  executeItem(battleId: number, itemId: number): Promise<BattleStateDTO> {
+    return request<BattleStateDTO>(`/battles/${battleId}/turn`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'ITEM', itemId }),
+    });
+  },
+
+  executeRun(battleId: number): Promise<BattleStateDTO> {
+    return request<BattleStateDTO>(`/battles/${battleId}/turn`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'RUN' }),
+    });
+  },
+
+  healTeam(): Promise<{ message: string; team: PlayerPokemon[] }> {
+    return request('/team/heal', {
+      method: 'POST',
+      body: JSON.stringify({ trainerId: 1 }),
+    });
+  },
+
+  finishBattle(
+    battleId: number,
+    payload: {
+      status: 'PLAYER_WON' | 'OPPONENT_WON' | 'ESCAPED';
+      activePlayerPokemonId?: number;
+      playerTeamHp?: Array<{ id: number; currentHp: number }>;
+      opponentTeamHp?: Array<{ id: number; currentHp: number }>;
+      durationSeconds?: number;
+      summary?: string;
+    }
+  ): Promise<BattleStateDTO> {
+    return request<BattleStateDTO>(`/battles/${battleId}/finish`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+};

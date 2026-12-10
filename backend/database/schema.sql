@@ -1,0 +1,112 @@
+-- ============================================================================
+-- PokeAdventure Battle System - SQLite Schema
+-- ============================================================================
+
+PRAGMA foreign_keys = ON;
+
+-- 1. Espécies de Pokémon (sincronizadas da PokéAPI)
+CREATE TABLE IF NOT EXISTS pokemon_species (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  pokedex_number INTEGER NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  type_primary TEXT NOT NULL,
+  type_secondary TEXT NULL,
+  base_hp INTEGER NOT NULL,
+  base_attack INTEGER NOT NULL,
+  base_defense INTEGER NOT NULL,
+  base_sp_attack INTEGER NOT NULL,
+  base_sp_defense INTEGER NOT NULL,
+  base_speed INTEGER NOT NULL,
+  sprite_front_url TEXT NOT NULL,
+  sprite_back_url TEXT NOT NULL,
+  sprite_icon_url TEXT NOT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_species_pokedex ON pokemon_species(pokedex_number);
+CREATE INDEX IF NOT EXISTS idx_species_name ON pokemon_species(name);
+
+-- 2. Instâncias de Pokémon (equipe do jogador, oponentes selvagens e treinadores)
+-- trainer_id = 1 -> Jogador principal
+-- trainer_id = 0 -> Pokémon selvagem temporário
+-- trainer_id >= 2 -> Treinadores NPC / Rivais
+CREATE TABLE IF NOT EXISTS player_pokemons (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  trainer_id INTEGER NOT NULL DEFAULT 1,
+  species_id INTEGER NOT NULL,
+  nickname TEXT NOT NULL,
+  level INTEGER NOT NULL DEFAULT 5,
+  gender TEXT NOT NULL DEFAULT 'M' CHECK (gender IN ('M', 'F', 'N')),
+  current_hp INTEGER NOT NULL,
+  max_hp INTEGER NOT NULL,
+  attack INTEGER NOT NULL,
+  defense INTEGER NOT NULL,
+  speed INTEGER NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 0,
+  slot_position INTEGER NOT NULL DEFAULT 1 CHECK (slot_position BETWEEN 1 AND 6),
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (species_id) REFERENCES pokemon_species(id) ON DELETE RESTRICT ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_player_pokemons_trainer ON player_pokemons(trainer_id, slot_position);
+
+-- 3. Ataques / Movimentos (estrutura pronta para expansão de movesets)
+CREATE TABLE IF NOT EXISTS moves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL,
+  power INTEGER NOT NULL DEFAULT 0,
+  accuracy INTEGER NOT NULL DEFAULT 100,
+  category TEXT NOT NULL DEFAULT 'PHYSICAL' CHECK (category IN ('PHYSICAL', 'SPECIAL', 'STATUS')),
+  description TEXT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 4. Itens da Mochila (Inventário)
+CREATE TABLE IF NOT EXISTS inventory_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  trainer_id INTEGER NOT NULL DEFAULT 1,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('POTION', 'POKEBALL', 'STATUS')),
+  effect_value INTEGER NOT NULL DEFAULT 0,
+  quantity INTEGER NOT NULL DEFAULT 0,
+  description TEXT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (trainer_id, name)
+);
+
+-- 5. Sessões de Batalha
+CREATE TABLE IF NOT EXISTS battles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  player_trainer_id INTEGER NOT NULL DEFAULT 1,
+  opponent_trainer_id INTEGER NOT NULL DEFAULT 0,
+  opponent_type TEXT NOT NULL DEFAULT 'WILD' CHECK (opponent_type IN ('WILD', 'TRAINER')),
+  status TEXT NOT NULL DEFAULT 'ONGOING' CHECK (status IN ('ONGOING', 'PLAYER_WON', 'OPPONENT_WON', 'ESCAPED')),
+  current_turn INTEGER NOT NULL DEFAULT 1,
+  active_player_pokemon_id INTEGER NOT NULL,
+  active_opponent_pokemon_id INTEGER NOT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (active_player_pokemon_id) REFERENCES player_pokemons(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  FOREIGN KEY (active_opponent_pokemon_id) REFERENCES player_pokemons(id) ON DELETE RESTRICT ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_battles_status ON battles(status);
+CREATE INDEX IF NOT EXISTS idx_battles_player ON battles(player_trainer_id);
+
+-- 6. Histórico de Turnos / Logs de Batalha
+CREATE TABLE IF NOT EXISTS battle_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  battle_id INTEGER NOT NULL,
+  turn_number INTEGER NOT NULL,
+  actor TEXT NOT NULL CHECK (actor IN ('PLAYER', 'OPPONENT', 'SYSTEM')),
+  action_type TEXT NOT NULL CHECK (action_type IN ('FIGHT', 'SWITCH', 'ITEM', 'RUN', 'SYSTEM')),
+  message TEXT NOT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (battle_id) REFERENCES battles(id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_battle_logs_battle_turn ON battle_logs(battle_id, turn_number, id);

@@ -1,0 +1,175 @@
+import { execute, queryAll, queryOne } from '../config/database.js';
+import { Gender, PlayerPokemon } from '../models/types.js';
+
+interface JoinedPokemonRow {
+  id: number;
+  trainer_id: number;
+  species_id: number;
+  nickname: string;
+  level: number;
+  gender: Gender;
+  current_hp: number;
+  max_hp: number;
+  attack: number;
+  defense: number;
+  speed: number;
+  is_active: number;
+  slot_position: number;
+  s_id: number;
+  s_pokedex_number: number;
+  s_name: string;
+  s_type_primary: string;
+  s_type_secondary: string | null;
+  s_base_hp: number;
+  s_base_attack: number;
+  s_base_defense: number;
+  s_base_sp_attack: number;
+  s_base_sp_defense: number;
+  s_base_speed: number;
+  s_sprite_front_url: string;
+  s_sprite_back_url: string;
+  s_sprite_icon_url: string;
+}
+
+const BASE_SELECT = `
+  SELECT
+    p.id, p.trainer_id, p.species_id, p.nickname, p.level, p.gender,
+    p.current_hp, p.max_hp, p.attack, p.defense, p.speed, p.is_active, p.slot_position,
+    s.id AS s_id, s.pokedex_number AS s_pokedex_number, s.name AS s_name,
+    s.type_primary AS s_type_primary, s.type_secondary AS s_type_secondary,
+    s.base_hp AS s_base_hp, s.base_attack AS s_base_attack, s.base_defense AS s_base_defense,
+    s.base_sp_attack AS s_base_sp_attack, s.base_sp_defense AS s_base_sp_defense,
+    s.base_speed AS s_base_speed, s.sprite_front_url AS s_sprite_front_url,
+    s.sprite_back_url AS s_sprite_back_url, s.sprite_icon_url AS s_sprite_icon_url
+  FROM player_pokemons p
+  INNER JOIN pokemon_species s ON s.id = p.species_id
+`;
+
+function mapRow(row: JoinedPokemonRow): PlayerPokemon {
+  return {
+    id: Number(row.id),
+    trainer_id: Number(row.trainer_id),
+    species_id: Number(row.species_id),
+    nickname: String(row.nickname),
+    level: Number(row.level),
+    gender: row.gender,
+    current_hp: Number(row.current_hp),
+    max_hp: Number(row.max_hp),
+    attack: Number(row.attack),
+    defense: Number(row.defense),
+    speed: Number(row.speed),
+    is_active: Boolean(row.is_active),
+    slot_position: Number(row.slot_position),
+    species: {
+      id: Number(row.s_id),
+      pokedex_number: Number(row.s_pokedex_number),
+      name: String(row.s_name),
+      type_primary: String(row.s_type_primary),
+      type_secondary: row.s_type_secondary ? String(row.s_type_secondary) : null,
+      base_hp: Number(row.s_base_hp),
+      base_attack: Number(row.s_base_attack),
+      base_defense: Number(row.s_base_defense),
+      base_sp_attack: Number(row.s_base_sp_attack),
+      base_sp_defense: Number(row.s_base_sp_defense),
+      base_speed: Number(row.s_base_speed),
+      sprite_front_url: String(row.s_sprite_front_url),
+      sprite_back_url: String(row.s_sprite_back_url),
+      sprite_icon_url: String(row.s_sprite_icon_url),
+    },
+  };
+}
+
+export interface CreatePokemonInput {
+  trainer_id: number;
+  species_id: number;
+  nickname: string;
+  level: number;
+  gender: Gender;
+  current_hp: number;
+  max_hp: number;
+  attack: number;
+  defense: number;
+  speed: number;
+  is_active: boolean;
+  slot_position: number;
+}
+
+export class PokemonRepository {
+  async create(input: CreatePokemonInput): Promise<PlayerPokemon> {
+    const result = await execute(
+      `INSERT INTO player_pokemons (
+        trainer_id, species_id, nickname, level, gender,
+        current_hp, max_hp, attack, defense, speed, is_active, slot_position
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.trainer_id,
+        input.species_id,
+        input.nickname,
+        input.level,
+        input.gender,
+        input.current_hp,
+        input.max_hp,
+        input.attack,
+        input.defense,
+        input.speed,
+        input.is_active ? 1 : 0,
+        input.slot_position,
+      ]
+    );
+
+    const created = await this.findById(result.insertId);
+    if (!created) {
+      throw new Error('Falha ao buscar Pokémon criado.');
+    }
+    return created;
+  }
+
+  async findById(id: number): Promise<PlayerPokemon | null> {
+    const row = await queryOne<JoinedPokemonRow>(`${BASE_SELECT} WHERE p.id = ?`, [id]);
+    return row ? mapRow(row) : null;
+  }
+
+  async findByTrainer(trainerId: number): Promise<PlayerPokemon[]> {
+    const rows = await queryAll<JoinedPokemonRow>(
+      `${BASE_SELECT} WHERE p.trainer_id = ? ORDER BY p.slot_position ASC, p.id ASC`,
+      [trainerId]
+    );
+    return rows.map(mapRow);
+  }
+
+  async updateHp(id: number, currentHp: number): Promise<void> {
+    const safeHp = Math.max(0, Math.floor(currentHp));
+    await execute(
+      `UPDATE player_pokemons SET current_hp = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [safeHp, id]
+    );
+  }
+
+  async setActiveForTrainer(trainerId: number, pokemonId: number): Promise<void> {
+    await execute(
+      `UPDATE player_pokemons SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE trainer_id = ?`,
+      [trainerId]
+    );
+    await execute(
+      `UPDATE player_pokemons SET is_active = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND trainer_id = ?`,
+      [pokemonId, trainerId]
+    );
+  }
+
+  async healTrainerTeam(trainerId: number): Promise<void> {
+    await execute(
+      `UPDATE player_pokemons SET current_hp = max_hp, updated_at = CURRENT_TIMESTAMP WHERE trainer_id = ?`,
+      [trainerId]
+    );
+  }
+
+  async countByTrainer(trainerId: number): Promise<number> {
+    const row = await queryOne<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM player_pokemons WHERE trainer_id = ?`,
+      [trainerId]
+    );
+    return Number(row?.total || 0);
+  }
+}
+
+export const pokemonRepository = new PokemonRepository();

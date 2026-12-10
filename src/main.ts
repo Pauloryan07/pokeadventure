@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { BattleArena } from './battle/engine/BattleArena';
 import './style.css';
 
 const SOURCE_TILE = 16;
@@ -128,7 +129,70 @@ const WILD_BY_LOCATION: Record<string, number[]> = {
 
 type Roamer = { sprite: Phaser.GameObjects.Sprite; tiles: { x: number; y: number }[] };
 
+type TrainerSpec = {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  challengeText: string;
+  tint: number;
+};
+
+type ActiveTrainer = TrainerSpec & {
+  gridX: number;
+  gridY: number;
+  container: Phaser.GameObjects.Container;
+};
+
+type PendingEncounter =
+  | { type: 'WILD'; speciesId: number; speciesName: string; level: number }
+  | { type: 'TRAINER'; trainerName: string };
+
+const TRAINERS_BY_LOCATION: Partial<Record<LocationId, TrainerSpec[]>> = {
+  littleroot: [
+    {
+      id: 'rival-littleroot',
+      name: 'Rival May',
+      x: 11,
+      y: 9,
+      challengeText: 'Ei! Antes de sair de Littleroot, vamos testar nossas equipes em uma batalha Pokémon!',
+      tint: 0xffb4b4,
+    },
+  ],
+  route101: [
+    {
+      id: 'youngster-101',
+      name: 'Jovem Calvin',
+      x: 10,
+      y: 10,
+      challengeText: 'Nossos olhares se cruzaram! Quando dois treinadores se encaram, é hora de batalhar!',
+      tint: 0xb7d8ff,
+    },
+  ],
+  route102: [
+    {
+      id: 'bugcatcher-102',
+      name: 'Caçador Rick',
+      x: 14,
+      y: 10,
+      challengeText: 'Meus Pokémon da Rota 102 estão prontos! Mostre do que você é capaz!',
+      tint: 0xc9f2b3,
+    },
+  ],
+  route103: [
+    {
+      id: 'lass-103',
+      name: 'Treinadora Tiana',
+      x: 12,
+      y: 11,
+      challengeText: 'Treinei minha equipe a manhã inteira! Aceita um desafio de treinador?',
+      tint: 0xf9c8ff,
+    },
+  ],
+};
+
 class RouteScene extends Phaser.Scene {
+  private battleOverlay!: BattleArena;
   private player!: Phaser.GameObjects.Container;
   private playerSprite!: Phaser.GameObjects.Sprite;
   private gridX = 10;
@@ -142,6 +206,7 @@ class RouteScene extends Phaser.Scene {
   private runningToggle = false;
   private moving = false;
   private battleOpen = false;
+  private pendingEncounter: PendingEncounter | null = null;
   private messageBox?: Phaser.GameObjects.Container;
   private lastEncounter = 0;
   private lastWildId?: number;
@@ -149,6 +214,7 @@ class RouteScene extends Phaser.Scene {
   private collisionLayer!: Phaser.Tilemaps.TilemapLayer;
   private grassLayer?: Phaser.Tilemaps.TilemapLayer;
   private wildPokemon: Roamer[] = [];
+  private trainers: ActiveTrainer[] = [];
   private locationLabel!: Phaser.GameObjects.Text;
   private runStateLabel!: Phaser.GameObjects.Text;
 
@@ -168,6 +234,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   create() {
+    this.battleOverlay = new BattleArena('battle-root');
     this.cameras.main.setBackgroundColor('#78a665');
     this.createPlayerAnimations();
     this.createPokemonAnimations();
@@ -192,7 +259,7 @@ class RouteScene extends Phaser.Scene {
       this.cursors = this.input.keyboard.createCursorKeys();
       this.keys = this.input.keyboard.addKeys('W,A,S,D,SPACE') as Record<string, Phaser.Input.Keyboard.Key>;
       this.input.keyboard.on('keydown-SHIFT', (event: KeyboardEvent) => {
-        if (event.repeat) return;
+        if (event.repeat || this.battleOpen || this.battleOverlay.isOpen()) return;
         this.runningToggle = !this.runningToggle;
         this.runStateLabel.setText(`CORRIDA ${this.runningToggle ? 'ON' : 'OFF'}`);
       });
@@ -201,6 +268,7 @@ class RouteScene extends Phaser.Scene {
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE);
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.refreshWildPokemon();
+    this.spawnTrainers();
   }
 
   private createLocationMap(locationId: LocationId) {
@@ -208,6 +276,7 @@ class RouteScene extends Phaser.Scene {
     this.mapLayers = [];
     this.grassLayer = undefined;
     this.clearWildPokemon();
+    this.clearTrainers();
     this.location = locationId;
 
     const tilemap = this.make.tilemap({ key: `map-${locationId}` });
@@ -334,6 +403,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private isBlocked(x: number, y: number) {
+    if (this.trainers.some((t) => t.gridX === x && t.gridY === y)) return true;
     const exitSide = x === 0 ? 'west' : x === this.mapWidth - 1 ? 'east'
       : y === 0 ? 'north' : y === this.mapHeight - 1 ? 'south' : undefined;
     if (exitSide && EXITS[this.location]?.[exitSide]) return false;
@@ -370,6 +440,7 @@ class RouteScene extends Phaser.Scene {
 
   private changeLocation(location: LocationId, entry: Side) {
     this.clearWildPokemon();
+    this.clearTrainers();
     this.createLocationMap(location);
     const entryPoint = this.findEntryPoint(entry);
     this.gridX = entryPoint.x;
@@ -378,6 +449,7 @@ class RouteScene extends Phaser.Scene {
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.lastEncounter = this.time.now;
     this.refreshWildPokemon();
+    this.spawnTrainers();
   }
 
   private findEntryPoint(side: Side) {
@@ -500,13 +572,113 @@ class RouteScene extends Phaser.Scene {
     this.wildPokemon = [];
   }
 
+  private clearTrainers() {
+    for (const trainer of this.trainers) {
+      trainer.container.destroy(true);
+    }
+    this.trainers = [];
+  }
+
+  private findNearestWalkable(targetX: number, targetY: number): { x: number; y: number } {
+    for (let radius = 0; radius <= 6; radius++) {
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const x = targetX + dx;
+          const y = targetY + dy;
+          if (x <= 0 || y <= 0 || x >= this.mapWidth - 1 || y >= this.mapHeight - 1) continue;
+          if (x === this.gridX && y === this.gridY) continue;
+          if (!this.isBlocked(x, y)) return { x, y };
+        }
+      }
+    }
+    return { x: Math.max(1, Math.min(this.mapWidth - 2, targetX)), y: Math.max(1, Math.min(this.mapHeight - 2, targetY)) };
+  }
+
+  private spawnTrainers() {
+    this.clearTrainers();
+    const specs = TRAINERS_BY_LOCATION[this.location] ?? [];
+    for (const spec of specs) {
+      const pos = this.findNearestWalkable(spec.x, spec.y);
+      const px = pos.x * TILE + TILE / 2;
+      const py = pos.y * TILE + TILE / 2;
+      const shadow = this.add.ellipse(0, 14, 24, 9, 0x243a29, 0.35);
+      const figure = this.add.sprite(0, -TILE / 2, 'player-brendan', 0)
+        .setDisplaySize(TILE, TILE * 2)
+        .setTint(spec.tint);
+      const badgeBg = this.add.circle(0, -TILE - 12, 10, 0xdc2626, 0.95).setStrokeStyle(1.5, 0xffffff);
+      const badgeText = this.add.text(0, -TILE - 12, '!', {
+        fontFamily: 'monospace',
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+      }).setOrigin(0.5);
+      const container = this.add.container(px, py, [shadow, figure, badgeBg, badgeText])
+        .setDepth(4 + pos.y / Math.max(1, this.mapHeight));
+
+      this.trainers.push({
+        ...spec,
+        gridX: pos.x,
+        gridY: pos.y,
+        container,
+      });
+    }
+  }
+
+  private findAdjacentTrainer(): ActiveTrainer | undefined {
+    return this.trainers.find(
+      (t) => Math.abs(t.gridX - this.gridX) + Math.abs(t.gridY - this.gridY) === 1
+    );
+  }
+
   private interact() {
-    if (this.messageBox) { this.messageBox.destroy(true); this.messageBox = undefined; return; }
-    if (this.battleOpen) { this.battleOpen = false; this.children.getByName('battle-overlay')?.destroy(true); return; }
+    if (this.battleOverlay.isOpen()) return;
+
+    // 1. Se há um aviso de encontro selvagem aberto, ESPAÇO inicia a batalha real
+    if (this.battleOpen && this.pendingEncounter?.type === 'WILD') {
+      const encounter = this.pendingEncounter;
+      this.pendingEncounter = null;
+      this.children.getByName('battle-overlay')?.destroy(true);
+      this.launchRealBattle(encounter);
+      return;
+    }
+
+    // 2. Se há uma caixa de diálogo aberta (info do mapa ou desafio de treinador)
+    if (this.messageBox) {
+      this.messageBox.destroy(true);
+      this.messageBox = undefined;
+
+      if (this.pendingEncounter?.type === 'TRAINER') {
+        const encounter = this.pendingEncounter;
+        this.pendingEncounter = null;
+        this.launchRealBattle(encounter);
+      }
+      return;
+    }
+
+    // 3. Verifica se há um treinador NPC adjacente para iniciar diálogo de desafio
+    const trainer = this.findAdjacentTrainer();
+    if (trainer) {
+      this.pendingEncounter = { type: 'TRAINER', trainerName: trainer.name };
+      const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
+      box.add(this.add.rectangle(480, 504, 900, 92, 0x17252a, 0.96).setStrokeStyle(2, 0xfca5a5));
+      box.add(this.add.text(60, 474, `TREINADOR · ${trainer.name.toUpperCase()}`, {
+        fontFamily: 'monospace', fontSize: '11px', color: '#fca5a5',
+      }));
+      box.add(this.add.text(60, 494, trainer.challengeText, {
+        fontFamily: 'sans-serif', fontSize: '15px', color: '#f2f0dc', wordWrap: { width: 780 },
+      }));
+      box.add(this.add.text(792, 530, 'ESPAÇO · BATALHAR ›', {
+        fontFamily: 'monospace', fontSize: '9px', color: '#fca5a5',
+      }));
+      this.messageBox = box;
+      return;
+    }
+
+    // 4. Diálogo padrão de exploração do mapa
     const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
     box.add(this.add.rectangle(480, 508, 900, 82, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
     box.add(this.add.text(60, 481, LOCATIONS[this.location].title.toUpperCase(), { fontFamily: 'monospace', fontSize: '11px', color: '#b6e58c' }));
-    box.add(this.add.text(60, 500, 'Explore as trilhas, atravesse as saídas nas bordas e procure Pokémon na grama alta.', { fontFamily: 'sans-serif', fontSize: '16px', color: '#f2f0dc' }));
+    box.add(this.add.text(60, 500, 'Explore as trilhas, desafie treinadores (!) com ESPAÇO e procure Pokémon na grama alta.', { fontFamily: 'sans-serif', fontSize: '16px', color: '#f2f0dc' }));
     box.add(this.add.text(858, 530, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '9px', color: '#a6c2a4' }));
     this.messageBox = box;
   }
@@ -516,18 +688,67 @@ class RouteScene extends Phaser.Scene {
     if (!species.length) return;
     this.lastEncounter = this.time.now;
     this.battleOpen = true;
+    this.stopPlayer();
+
     const available = species.filter((id) => id !== this.lastWildId && this.textures.exists(`pokemon-${id}`));
     const encounterId = Phaser.Utils.Array.GetRandom(available.length ? available : species);
     this.lastWildId = encounterId;
     const name = SPECIES[encounterId] ?? `Pokémon #${encounterId}`;
+    const level = 3;
+
+    this.pendingEncounter = {
+      type: 'WILD',
+      speciesId: encounterId,
+      speciesName: name,
+      level,
+    };
+
     const overlay = this.add.container(0, 0).setDepth(30).setName('battle-overlay').setScrollFactor(0);
     overlay.add(this.add.rectangle(VIEW_WIDTH / 2, VIEW_HEIGHT / 2, VIEW_WIDTH, VIEW_HEIGHT, 0x101a23, 0.88));
     overlay.add(this.add.rectangle(480, 289, 572, 318, 0x23343a).setStrokeStyle(2, 0xb6ce99));
     overlay.add(this.add.text(240, 165, 'UM DESAFIO SELVAGEM!', { fontFamily: 'monospace', fontSize: '12px', color: '#c4e69b' }));
     if (this.textures.exists(`pokemon-${encounterId}`)) overlay.add(this.add.image(670, 260, `pokemon-${encounterId}`).setDisplaySize(112, 112));
-    overlay.add(this.add.text(592, 320, `${name.toUpperCase()}  Nv. 3`, { fontFamily: 'monospace', fontSize: '12px', color: '#eff1d9' }));
+    overlay.add(this.add.text(592, 320, `${name.toUpperCase()}  Nv. ${level}`, { fontFamily: 'monospace', fontSize: '12px', color: '#eff1d9' }));
     overlay.add(this.add.text(250, 376, `Um ${name} selvagem apareceu!`, { fontFamily: 'sans-serif', fontSize: '17px', color: '#f5f1db' }));
     overlay.add(this.add.text(250, 430, 'ESPAÇO  ·  CONTINUAR', { fontFamily: 'monospace', fontSize: '10px', color: '#b6e58c' }));
+  }
+
+  private launchRealBattle(encounter: PendingEncounter) {
+    this.battleOpen = true;
+    this.stopPlayer();
+    this.tweens.pauseAll();
+
+    if (this.input.keyboard) {
+      this.input.keyboard.resetKeys();
+      this.input.keyboard.enabled = false;
+    }
+
+    const params =
+      encounter.type === 'WILD'
+        ? {
+            opponentType: 'WILD' as const,
+            opponentSpeciesId: encounter.speciesId,
+            opponentName: encounter.speciesName,
+            opponentLevel: encounter.level,
+            location: this.location,
+          }
+        : {
+            opponentType: 'TRAINER' as const,
+            trainerName: encounter.trainerName,
+            location: this.location,
+          };
+
+    void this.battleOverlay.open(params, () => {
+      this.battleOpen = false;
+      this.pendingEncounter = null;
+      this.lastEncounter = this.time.now;
+      this.tweens.resumeAll();
+
+      if (this.input.keyboard) {
+        this.input.keyboard.enabled = true;
+        this.input.keyboard.resetKeys();
+      }
+    });
   }
 }
 

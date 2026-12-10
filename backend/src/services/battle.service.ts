@@ -1,0 +1,687 @@
+import {
+  Battle,
+  BattleStateDTO,
+  Gender,
+  Move,
+  OpponentType,
+  PlayerPokemon,
+  TurnEvent,
+} from '../models/types.js';
+import { battleRepository } from '../repositories/battle.repository.js';
+import { inventoryRepository } from '../repositories/inventory.repository.js';
+import { moveRepository } from '../repositories/move.repository.js';
+import { pokemonRepository } from '../repositories/pokemon.repository.js';
+import { speciesRepository } from '../repositories/species.repository.js';
+import { pokeApiService } from './pokeapi.service.js';
+import { AppError } from '../utils/errors.js';
+import { calculateDamage, calculatePokemonStats } from '../utils/stats.js';
+
+export interface StartBattleInput {
+  playerTrainerId?: number;
+  opponentType?: OpponentType;
+  opponentSpeciesId?: number;
+  opponentName?: string;
+  opponentLevel?: number;
+  trainerName?: string;
+}
+
+export type TurnActionInput =
+  | { action: 'FIGHT'; moveId: number }
+  | { action: 'SWITCH'; pokemonId: number }
+  | { action: 'ITEM'; itemId: number }
+  | { action: 'RUN' };
+
+function randomGender(): Gender {
+  return Math.random() < 0.5 ? 'M' : 'F';
+}
+
+export class BattleService {
+  async startBattle(input: StartBattleInput): Promise<BattleStateDTO> {
+    const playerTrainerId = input.playerTrainerId ?? 1;
+    const opponentType: OpponentType = input.opponentType ?? 'WILD';
+
+    const playerTeam = await pokemonRepository.findByTrainer(playerTrainerId);
+    if (playerTeam.length === 0) {
+      throw new AppError(
+        'Nenhum Pokémon encontrado na equipe do jogador. Execute o script de seed primeiro (npm run db:seed).',
+        400
+      );
+    }
+
+    let activePlayer =
+      playerTeam.find((p) => p.is_active && p.current_hp > 0) ||
+      playerTeam.find((p) => p.current_hp > 0);
+
+    if (!activePlayer) {
+      throw new AppError(
+        'Todos os Pokémon da sua equipe estão desmaiados. Cure sua equipe antes de iniciar uma nova batalha.',
+        400
+      );
+    }
+
+    await pokemonRepository.setActiveForTrainer(playerTrainerId, activePlayer.id);
+
+    const allSpecies = await speciesRepository.findAll();
+    if (allSpecies.length === 0) {
+      throw new AppError(
+        'Nenhuma espécie cadastrada em pokemon_species. Execute npm run db:seed.',
+        400
+      );
+    }
+
+    const baseLevel = input.opponentLevel ?? Math.max(3, activePlayer.level);
+    let opponentTrainerId = 0;
+    let activeOpponent: PlayerPokemon;
+
+    if (opponentType === 'WILD') {
+      opponentTrainerId = 0;
+
+      // Busca no MySQL ou sincroniza sob demanda via PokéAPI (com fallback seguro)
+      let chosenSpecies =
+        input.opponentSpeciesId || input.opponentName
+          ? await pokeApiService.ensureSpecies({
+              pokedexNumber: input.opponentSpeciesId,
+              name: input.opponentName,
+            })
+          : null;
+
+      if (!chosenSpecies) {
+        chosenSpecies = allSpecies[Math.floor(Math.random() * allSpecies.length)];
+      }
+
+      const level =
+        input.opponentLevel ??
+        Math.max(2, baseLevel - 1 + Math.floor(Math.random() * 3));
+      const stats = calculatePokemonStats(chosenSpecies, level);
+
+      activeOpponent = await pokemonRepository.create({
+        trainer_id: opponentTrainerId,
+        species_id: chosenSpecies.id,
+        nickname: chosenSpecies.name,
+        level,
+        gender: randomGender(),
+        current_hp: stats.max_hp,
+        max_hp: stats.max_hp,
+        attack: stats.attack,
+        defense: stats.defense,
+        speed: stats.speed,
+        is_active: true,
+        slot_position: 1,
+      });
+    } else {
+      // Gera um ID exclusivo para o treinador oponente desta sessão (3 Pokémon)
+      opponentTrainerId = 1000 + Math.floor(Math.random() * 899000);
+      const shuffled = [...allSpecies].sort(() => Math.random() - 0.5).slice(0, 3);
+      const createdTeam: PlayerPokemon[] = [];
+
+      for (let i = 0; i < shuffled.length; i++) {
+        const sp = shuffled[i];
+        const level = Math.max(3, baseLevel + (i === shuffled.length - 1 ? 1 : 0));
+        const stats = calculatePokemonStats(sp, level);
+
+        const created = await pokemonRepository.create({
+          trainer_id: opponentTrainerId,
+          species_id: sp.id,
+          nickname: sp.name,
+          level,
+          gender: randomGender(),
+          current_hp: stats.max_hp,
+          max_hp: stats.max_hp,
+          attack: stats.attack,
+          defense: stats.defense,
+          speed: stats.speed,
+          is_active: i === 0,
+          slot_position: i + 1,
+        });
+        createdTeam.push(created);
+      }
+
+      activeOpponent = createdTeam[0];
+    }
+
+    const battle = await battleRepository.create({
+      player_trainer_id: playerTrainerId,
+      opponent_trainer_id: opponentTrainerId,
+      opponent_type: opponentType,
+      active_player_pokemon_id: activePlayer.id,
+      active_opponent_pokemon_id: activeOpponent.id,
+    });
+
+    const trainerLabel = input.trainerName || 'Treinador Rival';
+    const introMsg =
+      opponentType === 'WILD'
+        ? `Um ${activeOpponent.nickname} selvagem (Lv. ${activeOpponent.level}) apareceu!`
+        : `${trainerLabel} desafiou você e enviou ${activeOpponent.nickname} (Lv. ${activeOpponent.level})!`;
+
+    await battleRepository.addLog({
+      battle_id: battle.id,
+      turn_number: 1,
+      actor: 'SYSTEM',
+      action_type: 'SYSTEM',
+      message: introMsg,
+    });
+
+    return this.getBattleState(battle.id);
+  }
+
+  async getBattleState(battleId: number, turnEvents?: TurnEvent[]): Promise<BattleStateDTO> {
+    const battle = await battleRepository.findById(battleId);
+    if (!battle) {
+      throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
+    }
+
+    const [activePlayerPokemon, activeOpponentPokemon, playerTeam, moves, inventory, logs] =
+      await Promise.all([
+        pokemonRepository.findById(battle.active_player_pokemon_id),
+        pokemonRepository.findById(battle.active_opponent_pokemon_id),
+        pokemonRepository.findByTrainer(battle.player_trainer_id),
+        moveRepository.findAll(),
+        inventoryRepository.findByTrainer(battle.player_trainer_id),
+        battleRepository.getLogs(battle.id, 60),
+      ]);
+
+    if (!activePlayerPokemon || !activeOpponentPokemon) {
+      throw new AppError('Pokémon ativo da batalha não encontrado.', 500);
+    }
+
+    const opponentTeam =
+      battle.opponent_type === 'TRAINER'
+        ? await pokemonRepository.findByTrainer(battle.opponent_trainer_id)
+        : [activeOpponentPokemon];
+
+    const mustSwitch =
+      battle.status === 'ONGOING' &&
+      activePlayerPokemon.current_hp <= 0 &&
+      playerTeam.some((p) => p.current_hp > 0);
+
+    return {
+      battle,
+      activePlayerPokemon,
+      activeOpponentPokemon,
+      playerTeam,
+      opponentTeam,
+      moves,
+      inventory,
+      logs,
+      mustSwitch,
+      turnEvents,
+    };
+  }
+
+  async executeTurn(battleId: number, input: TurnActionInput): Promise<BattleStateDTO> {
+    const battle = await battleRepository.findById(battleId);
+    if (!battle) {
+      throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
+    }
+
+    if (battle.status !== 'ONGOING') {
+      throw new AppError(`Esta batalha já foi encerrada (status: ${battle.status}).`, 400);
+    }
+
+    let activePlayer = await pokemonRepository.findById(battle.active_player_pokemon_id);
+    let activeOpponent = await pokemonRepository.findById(battle.active_opponent_pokemon_id);
+    const playerTeam = await pokemonRepository.findByTrainer(battle.player_trainer_id);
+    const moves = await moveRepository.findAll();
+
+    if (!activePlayer || !activeOpponent) {
+      throw new AppError('Estado inválido da batalha: Pokémon ativo ausente.', 500);
+    }
+
+    const turnNumber = battle.current_turn;
+    const events: TurnEvent[] = [];
+
+    const recordEvent = async (ev: TurnEvent) => {
+      events.push(ev);
+      await battleRepository.addLog({
+        battle_id: battle.id,
+        turn_number: turnNumber,
+        actor: ev.actor,
+        action_type: ev.actionType,
+        message: ev.message,
+      });
+    };
+
+    // Caso o Pokémon ativo do jogador esteja desmaiado, obriga troca sem ataque do oponente
+    if (activePlayer.current_hp <= 0) {
+      if (input.action !== 'SWITCH') {
+        throw new AppError('Seu Pokémon ativo desmaiou! Escolha outro Pokémon da equipe.', 400);
+      }
+
+      const nextPokemon = playerTeam.find((p) => p.id === input.pokemonId);
+      if (!nextPokemon) {
+        throw new AppError('Pokémon escolhido não pertence à sua equipe.', 400);
+      }
+      if (nextPokemon.current_hp <= 0) {
+        throw new AppError(`${nextPokemon.nickname} está desmaiado e não pode entrar em campo.`, 400);
+      }
+
+      await pokemonRepository.setActiveForTrainer(battle.player_trainer_id, nextPokemon.id);
+      await battleRepository.updateState(battle.id, {
+        active_player_pokemon_id: nextPokemon.id,
+        current_turn: turnNumber + 1,
+      });
+
+      await recordEvent({
+        actor: 'PLAYER',
+        actionType: 'SWITCH',
+        message: `Vai, ${nextPokemon.nickname}!`,
+        playerHpAfter: nextPokemon.current_hp,
+        opponentHpAfter: activeOpponent.current_hp,
+      });
+
+      return this.getBattleState(battle.id, events);
+    }
+
+    const opponentMove = this.pickOpponentMove(moves);
+    let battleEnded = false;
+
+    const handlePlayerKnockout = async () => {
+      await recordEvent({
+        actor: 'SYSTEM',
+        actionType: 'SYSTEM',
+        message: `${activePlayer!.nickname} desmaiou!`,
+        target: 'PLAYER',
+        fainted: true,
+        playerHpAfter: 0,
+        opponentHpAfter: activeOpponent!.current_hp,
+      });
+
+      const refreshedTeam = await pokemonRepository.findByTrainer(battle.player_trainer_id);
+      const hasHealthy = refreshedTeam.some((p) => p.current_hp > 0);
+      if (!hasHealthy) {
+        await battleRepository.updateState(battle.id, { status: 'OPPONENT_WON' });
+        await recordEvent({
+          actor: 'SYSTEM',
+          actionType: 'SYSTEM',
+          message: 'Todos os seus Pokémon desmaiaram! Você perdeu a batalha.',
+        });
+        battleEnded = true;
+      }
+    };
+
+    const handleOpponentKnockout = async () => {
+      await recordEvent({
+        actor: 'SYSTEM',
+        actionType: 'SYSTEM',
+        message: `${activeOpponent!.nickname} inimigo desmaiou!`,
+        target: 'OPPONENT',
+        fainted: true,
+        playerHpAfter: activePlayer!.current_hp,
+        opponentHpAfter: 0,
+      });
+
+      if (battle.opponent_type === 'TRAINER') {
+        const oppTeam = await pokemonRepository.findByTrainer(battle.opponent_trainer_id);
+        const nextOpp = oppTeam.find((p) => p.current_hp > 0);
+        if (nextOpp) {
+          await pokemonRepository.setActiveForTrainer(battle.opponent_trainer_id, nextOpp.id);
+          await battleRepository.updateState(battle.id, {
+            active_opponent_pokemon_id: nextOpp.id,
+          });
+          activeOpponent = nextOpp;
+          await recordEvent({
+            actor: 'OPPONENT',
+            actionType: 'SWITCH',
+            message: `O Treinador Rival enviou ${nextOpp.nickname} (Lv. ${nextOpp.level})!`,
+            playerHpAfter: activePlayer!.current_hp,
+            opponentHpAfter: nextOpp.current_hp,
+          });
+          return;
+        }
+      }
+
+      await battleRepository.updateState(battle.id, { status: 'PLAYER_WON' });
+      await recordEvent({
+        actor: 'SYSTEM',
+        actionType: 'SYSTEM',
+        message: `Vitória! Você venceu a batalha contra ${activeOpponent!.nickname}!`,
+      });
+      battleEnded = true;
+    };
+
+    const executeAttack = async (
+      actor: 'PLAYER' | 'OPPONENT',
+      move: Move,
+      defenderGuarding: boolean
+    ): Promise<{ guarded: boolean; targetFainted: boolean }> => {
+      const attacker = actor === 'PLAYER' ? activePlayer! : activeOpponent!;
+      const defender = actor === 'PLAYER' ? activeOpponent! : activePlayer!;
+      const targetSide = actor === 'PLAYER' ? 'OPPONENT' : 'PLAYER';
+
+      if (move.category === 'STATUS' || move.power === 0) {
+        await recordEvent({
+          actor,
+          actionType: 'FIGHT',
+          message: `${attacker.nickname} usou ${move.name} e assumiu postura defensiva!`,
+          playerHpAfter: activePlayer!.current_hp,
+          opponentHpAfter: activeOpponent!.current_hp,
+        });
+        return { guarded: true, targetFainted: false };
+      }
+
+      const hitRoll = Math.random() * 100;
+      if (hitRoll > move.accuracy) {
+        await recordEvent({
+          actor,
+          actionType: 'FIGHT',
+          message: `${attacker.nickname} usou ${move.name}, mas errou o alvo!`,
+          playerHpAfter: activePlayer!.current_hp,
+          opponentHpAfter: activeOpponent!.current_hp,
+        });
+        return { guarded: false, targetFainted: false };
+      }
+
+      const damage = calculateDamage({
+        attackerLevel: attacker.level,
+        attackerAttack: attacker.attack,
+        defenderDefense: defender.defense,
+        movePower: move.power,
+        defenderGuarding,
+      });
+
+      const newHp = Math.max(0, defender.current_hp - damage);
+      defender.current_hp = newHp;
+      await pokemonRepository.updateHp(defender.id, newHp);
+
+      await recordEvent({
+        actor,
+        actionType: 'FIGHT',
+        message: `${attacker.nickname} usou ${move.name}! Causou ${damage} de dano.`,
+        damage,
+        target: targetSide,
+        playerHpAfter: activePlayer!.current_hp,
+        opponentHpAfter: activeOpponent!.current_hp,
+      });
+
+      if (newHp <= 0) {
+        if (targetSide === 'OPPONENT') {
+          await handleOpponentKnockout();
+        } else {
+          await handlePlayerKnockout();
+        }
+        return { guarded: false, targetFainted: true };
+      }
+
+      return { guarded: false, targetFainted: false };
+    };
+
+    // =========================================================================
+    // AÇÃO 1: FUGIR (Prioridade sobre ataque do oponente)
+    // =========================================================================
+    if (input.action === 'RUN') {
+      if (battle.opponent_type === 'TRAINER') {
+        await recordEvent({
+          actor: 'PLAYER',
+          actionType: 'RUN',
+          message: 'Não é possível fugir de uma batalha contra treinador!',
+          playerHpAfter: activePlayer.current_hp,
+          opponentHpAfter: activeOpponent.current_hp,
+        });
+      } else {
+        const escapeChance =
+          activePlayer.speed >= activeOpponent.speed
+            ? 1
+            : Math.min(0.95, 0.5 + (activePlayer.speed / Math.max(1, activeOpponent.speed)) * 0.4);
+
+        if (Math.random() <= escapeChance) {
+          await battleRepository.updateState(battle.id, { status: 'ESCAPED' });
+          await recordEvent({
+            actor: 'PLAYER',
+            actionType: 'RUN',
+            message: 'Você fugiu da batalha em segurança!',
+            escaped: true,
+            playerHpAfter: activePlayer.current_hp,
+            opponentHpAfter: activeOpponent.current_hp,
+          });
+          return this.getBattleState(battle.id, events);
+        }
+
+        await recordEvent({
+          actor: 'PLAYER',
+          actionType: 'RUN',
+          message: 'Você tentou fugir, mas o Pokémon selvagem bloqueou o caminho!',
+          playerHpAfter: activePlayer.current_hp,
+          opponentHpAfter: activeOpponent.current_hp,
+        });
+      }
+
+      // Oponente age após tentativa falha de fuga
+      if (!battleEnded) {
+        await executeAttack('OPPONENT', opponentMove, false);
+      }
+    }
+
+    // =========================================================================
+    // AÇÃO 2: TROCAR POKÉMON (Prioridade sobre ataque do oponente)
+    // =========================================================================
+    else if (input.action === 'SWITCH') {
+      const target = playerTeam.find((p) => p.id === input.pokemonId);
+      if (!target) {
+        throw new AppError('Pokémon não encontrado na sua equipe.', 400);
+      }
+      if (target.id === activePlayer.id) {
+        throw new AppError(`${target.nickname} já está em campo!`, 400);
+      }
+      if (target.current_hp <= 0) {
+        throw new AppError(`${target.nickname} está desmaiado e não pode lutar.`, 400);
+      }
+
+      const oldName = activePlayer.nickname;
+      await pokemonRepository.setActiveForTrainer(battle.player_trainer_id, target.id);
+      await battleRepository.updateState(battle.id, {
+        active_player_pokemon_id: target.id,
+      });
+      activePlayer = target;
+
+      await recordEvent({
+        actor: 'PLAYER',
+        actionType: 'SWITCH',
+        message: `Volte, ${oldName}! Vai, ${target.nickname}!`,
+        playerHpAfter: activePlayer.current_hp,
+        opponentHpAfter: activeOpponent.current_hp,
+      });
+
+      // Oponente ataca o Pokémon recém-enviado
+      await executeAttack('OPPONENT', opponentMove, false);
+    }
+
+    // =========================================================================
+    // AÇÃO 3: USAR ITEM DA MOCHILA (Prioridade sobre ataque do oponente)
+    // =========================================================================
+    else if (input.action === 'ITEM') {
+      const item = await inventoryRepository.findById(input.itemId);
+      if (!item || item.trainer_id !== battle.player_trainer_id) {
+        throw new AppError('Item não encontrado na sua mochila.', 404);
+      }
+      if (item.quantity <= 0) {
+        throw new AppError(`Você não possui mais ${item.name} na mochila.`, 400);
+      }
+
+      if (item.category === 'POTION') {
+        if (activePlayer.current_hp >= activePlayer.max_hp) {
+          throw new AppError(`O HP de ${activePlayer.nickname} já está no máximo!`, 400);
+        }
+
+        await inventoryRepository.decrementQuantity(item.id);
+        const beforeHp = activePlayer.current_hp;
+        const newHp = Math.min(activePlayer.max_hp, beforeHp + item.effect_value);
+        const healed = newHp - beforeHp;
+        activePlayer.current_hp = newHp;
+        await pokemonRepository.updateHp(activePlayer.id, newHp);
+
+        await recordEvent({
+          actor: 'PLAYER',
+          actionType: 'ITEM',
+          message: `Você usou ${item.name} em ${activePlayer.nickname} e recuperou ${healed} de HP!`,
+          heal: healed,
+          target: 'PLAYER',
+          playerHpAfter: activePlayer.current_hp,
+          opponentHpAfter: activeOpponent.current_hp,
+        });
+
+        await executeAttack('OPPONENT', opponentMove, false);
+      } else if (item.category === 'POKEBALL') {
+        if (battle.opponent_type === 'TRAINER') {
+          throw new AppError('Você não pode capturar o Pokémon de outro treinador!', 400);
+        }
+
+        await inventoryRepository.decrementQuantity(item.id);
+        const hpRatio = activeOpponent.current_hp / Math.max(1, activeOpponent.max_hp);
+        const catchChance = Math.min(0.95, (item.effect_value / 100) * (1.5 - hpRatio));
+
+        if (Math.random() <= catchChance) {
+          await battleRepository.updateState(battle.id, { status: 'PLAYER_WON' });
+          await recordEvent({
+            actor: 'PLAYER',
+            actionType: 'ITEM',
+            message: `Você lançou ${item.name}... Sucesso! ${activeOpponent.nickname} foi capturado!`,
+            caught: true,
+            target: 'OPPONENT',
+            playerHpAfter: activePlayer.current_hp,
+            opponentHpAfter: activeOpponent.current_hp,
+          });
+          return this.getBattleState(battle.id, events);
+        }
+
+        await recordEvent({
+          actor: 'PLAYER',
+          actionType: 'ITEM',
+          message: `Você lançou ${item.name}, mas ${activeOpponent.nickname} escapou!`,
+          target: 'OPPONENT',
+          playerHpAfter: activePlayer.current_hp,
+          opponentHpAfter: activeOpponent.current_hp,
+        });
+
+        await executeAttack('OPPONENT', opponentMove, false);
+      } else {
+        throw new AppError(`Categoria de item "${item.category}" ainda não suportada.`, 400);
+      }
+    }
+
+    // =========================================================================
+    // AÇÃO 4: LUTAR (Ordem definida por Speed; empate = 50/50)
+    // =========================================================================
+    else if (input.action === 'FIGHT') {
+      const playerMove = await moveRepository.findById(input.moveId);
+      if (!playerMove) {
+        throw new AppError('Ataque selecionado não encontrado.', 404);
+      }
+
+      let playerGoesFirst: boolean;
+      if (activePlayer.speed > activeOpponent.speed) {
+        playerGoesFirst = true;
+      } else if (activeOpponent.speed > activePlayer.speed) {
+        playerGoesFirst = false;
+      } else {
+        playerGoesFirst = Math.random() < 0.5;
+      }
+
+      if (playerGoesFirst) {
+        const firstResult = await executeAttack('PLAYER', playerMove, false);
+        if (!firstResult.targetFainted && !battleEnded) {
+          await executeAttack('OPPONENT', opponentMove, firstResult.guarded);
+        }
+      } else {
+        const firstResult = await executeAttack('OPPONENT', opponentMove, false);
+        if (!firstResult.targetFainted && !battleEnded) {
+          await executeAttack('PLAYER', playerMove, firstResult.guarded);
+        }
+      }
+    }
+
+    if (!battleEnded) {
+      await battleRepository.updateState(battle.id, {
+        current_turn: turnNumber + 1,
+      });
+    }
+
+    return this.getBattleState(battle.id, events);
+  }
+
+  async finishBattle(
+    battleId: number,
+    input: {
+      status: 'PLAYER_WON' | 'OPPONENT_WON' | 'ESCAPED';
+      activePlayerPokemonId?: number;
+      playerTeamHp?: Array<{ id: number; currentHp: number }>;
+      opponentTeamHp?: Array<{ id: number; currentHp: number }>;
+      durationSeconds?: number;
+      summary?: string;
+    }
+  ): Promise<BattleStateDTO> {
+    const battle = await battleRepository.findById(battleId);
+    if (!battle) {
+      throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
+    }
+
+    if (input.playerTeamHp) {
+      for (const entry of input.playerTeamHp) {
+        await pokemonRepository.updateHp(entry.id, entry.currentHp);
+      }
+    }
+
+    if (input.opponentTeamHp) {
+      for (const entry of input.opponentTeamHp) {
+        await pokemonRepository.updateHp(entry.id, entry.currentHp);
+      }
+    }
+
+    if (input.activePlayerPokemonId) {
+      await pokemonRepository.setActiveForTrainer(
+        battle.player_trainer_id,
+        input.activePlayerPokemonId
+      );
+    }
+
+    await battleRepository.updateState(battle.id, {
+      status: input.status,
+      active_player_pokemon_id: input.activePlayerPokemonId ?? battle.active_player_pokemon_id,
+    });
+
+    const durationNote =
+      input.durationSeconds !== undefined ? ` (${Math.round(input.durationSeconds)}s)` : '';
+    const defaultMsg =
+      input.status === 'PLAYER_WON'
+        ? `Vitória na Arena em Tempo Real${durationNote}!`
+        : input.status === 'OPPONENT_WON'
+        ? `Derrota na Arena em Tempo Real${durationNote}.`
+        : `Você fugiu da Arena em segurança${durationNote}.`;
+
+    await battleRepository.addLog({
+      battle_id: battle.id,
+      turn_number: battle.current_turn,
+      actor: 'SYSTEM',
+      action_type: 'SYSTEM',
+      message: input.summary || defaultMsg,
+    });
+
+    return this.getBattleState(battle.id);
+  }
+
+  private pickOpponentMove(moves: Move[]): Move {
+    if (moves.length === 0) {
+      return {
+        id: 0,
+        name: 'Investida',
+        type: 'Normal',
+        power: 40,
+        accuracy: 100,
+        category: 'PHYSICAL',
+        description: null,
+      };
+    }
+
+    const attackMoves = moves.filter((m) => m.power > 0);
+    const statusMoves = moves.filter((m) => m.power === 0);
+
+    // IA simples: 85% de chance de atacar, 15% de usar Defesa se disponível
+    if (statusMoves.length > 0 && Math.random() < 0.15) {
+      return statusMoves[Math.floor(Math.random() * statusMoves.length)];
+    }
+
+    const poolToPick = attackMoves.length > 0 ? attackMoves : moves;
+    return poolToPick[Math.floor(Math.random() * poolToPick.length)];
+  }
+}
+
+export const battleService = new BattleService();
