@@ -1,13 +1,37 @@
 import { ArenaThemeRenderer } from './arenaTheme';
-import { PixelArtAssets, SpriteAsset } from './pixelArt';
-import { ArenaState, AreaEffect, Fighter, GroundDecal, Obstacle, Projectile, Telegraph, TrainerReactState } from './types';
+import {
+  angleToDir8,
+  DirectionalClip,
+  DirectionalPokemonPack,
+  PixelArtAssets,
+  sampleDirectionalFrame,
+  SpriteAsset,
+} from './pixelArt';
+import {
+  AnimState,
+  ArenaState,
+  AreaEffect,
+  Fighter,
+  GroundDecal,
+  Obstacle,
+  Projectile,
+  Telegraph,
+  TrainerReactState,
+} from './types';
 
-const TARGET_POKEMON_HEIGHT = 42;
+const TARGET_POKEMON_HEIGHT = 44;
 const MAX_POKEMON_WIDTH = 58;
 
 export class ArenaRenderer {
   private pixelAssets = new PixelArtAssets();
   private themeRenderer = new ArenaThemeRenderer();
+
+  public preloadTeam(pokedexNumbers: number[]): void {
+    const unique = new Set(pokedexNumbers);
+    for (const id of unique) {
+      this.pixelAssets.preloadPokemon(id);
+    }
+  }
 
   public render(ctx: CanvasRenderingContext2D, state: ArenaState): void {
     const w = state.worldWidth;
@@ -101,6 +125,12 @@ export class ArenaRenderer {
       item.draw();
     }
 
+    // 4b. Moldura orgânica de primeiro plano na borda inferior (profundidade 2.5D natural)
+    const fg = this.themeRenderer.getForegroundCanvas();
+    if (fg) {
+      ctx.drawImage(fg, 0, 0);
+    }
+
     // 5. Partículas de combate, atmosfera viva (folhas, pólen e raios de sol sutis) e números de dano
     this.drawParticles(ctx, state);
     this.drawAmbientAtmosphere(ctx, state, w, h);
@@ -159,9 +189,14 @@ export class ArenaRenderer {
     elapsed: number,
     react: { state: TrainerReactState; timer: number }
   ): void {
-    ctx.fillStyle = 'rgba(8, 22, 12, 0.36)';
+    // Sombra elíptica em duas camadas ancorando o treinador ao solo
+    ctx.fillStyle = 'rgba(10, 26, 14, 0.22)';
     ctx.beginPath();
-    ctx.ellipse(x, y + 6, 16, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + 2, y + 6, 18, 7.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(8, 20, 12, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(x, y + 6, 13, 5.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
     const sheet =
@@ -171,15 +206,15 @@ export class ArenaRenderer {
 
     const breath = Math.sin(elapsed * 3.4 + (side === 'PLAYER' ? 0 : 1.5));
     let rx = 0;
-    let ry = breath * 1.4;
-    let scaleY = 1 + breath * 0.03;
-    let scaleX = 1 - breath * 0.02;
+    let ry = breath * 1.3;
+    let scaleY = 1 + breath * 0.025;
+    let scaleX = 1 - breath * 0.018;
 
     if (react.state === 'COMMAND' && react.timer > 0) {
       const p = Math.sin((react.timer / 0.32) * Math.PI);
       rx = (side === 'PLAYER' ? 1 : -1) * p * 5;
       ry -= p * 4;
-      scaleY = 1 + p * 0.07;
+      scaleY = 1 + p * 0.06;
     } else if (react.state === 'FLINCH' && react.timer > 0) {
       const p = react.timer / 0.28;
       rx = (side === 'PLAYER' ? -1 : 1) * p * 4 + Math.sin(elapsed * 65) * 2 * p;
@@ -202,56 +237,88 @@ export class ArenaRenderer {
   }
 
   private drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle, state: ArenaState): void {
-    // Sombra suave no chão
-    ctx.fillStyle = 'rgba(10, 24, 14, 0.34)';
+    // Sombra projetada 3/4 em duas camadas (luz vindo do topo esquerdo)
+    const shadowRx = obs.kind === 'TREE' ? obs.radius * 1.75 : obs.radius * 1.35;
+    const shadowRy = obs.kind === 'TREE' ? obs.radius * 0.72 : obs.radius * 0.56;
+    ctx.fillStyle = 'rgba(10, 26, 14, 0.22)';
     ctx.beginPath();
-    ctx.ellipse(obs.x + 5, obs.y + obs.radius * 0.44, obs.radius * 1.18, obs.radius * 0.54, 0, 0, Math.PI * 2);
+    ctx.ellipse(obs.x + 7, obs.y + obs.radius * 0.36, shadowRx, shadowRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(8, 20, 12, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(obs.x + 4, obs.y + obs.radius * 0.32, shadowRx * 0.68, shadowRy * 0.68, 0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
+    ctx.translate(Math.round(obs.x), Math.round(obs.y));
+    if (obs.flipX) ctx.scale(-1, 1);
 
     if (obs.kind === 'TREE') {
-      const { trunk, canopy } = this.themeRenderer.getTreeSprites();
-      const scale = 3.3;
-      const tw = trunk.width * scale;
-      const th = trunk.height * scale;
-      const cw = canopy.width * scale;
-      const ch = canopy.height * scale;
+      const tree = this.themeRenderer.getTreeSprites(obs.variant);
+      const scale = tree.baseScale;
+      const tw = tree.trunk.width * scale;
+      const th = tree.trunk.height * scale;
+      const cw = tree.canopy.width * scale;
+      const ch = tree.canopy.height * scale;
 
-      // Desenha tronco sólido
-      ctx.drawImage(trunk, obs.x - tw * 0.5, obs.y - th + 12, tw, th);
+      // Desenha tronco sólido ancorado na hitbox da base
+      ctx.drawImage(tree.trunk, -tw * 0.5, -th + 10, tw, th);
 
-      // Se algum Pokémon passar por trás da copa, deixa a copa levemente translúcida!
+      // Se algum Pokémon passar por trás da copa, deixa a copa suavemente translúcida!
       const occluded = [state.player, state.opponent].some(
-        (f) => f.hp > 0 && f.y < obs.y && Math.abs(f.x - obs.x) < cw * 0.58 && obs.y - f.y < ch * 0.95
+        (f) => f.hp > 0 && f.y < obs.y && Math.abs(f.x - obs.x) < cw * 0.56 && obs.y - f.y < ch * 0.95
       );
       if (occluded) ctx.globalAlpha = 0.52;
-      ctx.drawImage(canopy, obs.x - cw * 0.5, obs.y - ch - 6, cw, ch);
+      ctx.drawImage(tree.canopy, -cw * 0.5, -ch - tree.canopyOffsetY * scale + 10, cw, ch);
     } else if (obs.kind === 'LOG') {
-      const log = this.themeRenderer.getDetailedLogSprite();
-      const scale = 2.9;
+      const log = this.themeRenderer.getDetailedLogSprite(obs.variant);
+      const scale = 2.45;
       const lw = log.width * scale;
       const lh = log.height * scale;
-      ctx.drawImage(log, obs.x - lw * 0.5, obs.y - lh + obs.radius * 0.55, lw, lh);
+      ctx.drawImage(log, -lw * 0.5, -lh + obs.radius * 0.58, lw, lh);
     } else if (obs.kind === 'PILLAR') {
-      const pillar = this.themeRenderer.getPillarSprite(state.theme);
-      const scale = 3.1;
+      const pillar = this.themeRenderer.getPillarSprite(state.theme, obs.variant);
+      const scale = 2.8;
       const pw = pillar.width * scale;
       const ph = pillar.height * scale;
-      ctx.drawImage(pillar, obs.x - pw * 0.5, obs.y - ph + obs.radius * 0.65, pw, ph);
+      ctx.drawImage(pillar, -pw * 0.5, -ph + obs.radius * 0.62, pw, ph);
     } else {
-      const rock = this.themeRenderer.getMossyRockSprite(state.theme);
-      const scale = 3.0;
+      const rock = this.themeRenderer.getMossyRockSprite(state.theme, obs.variant);
+      const scale = 2.45;
       const rw = rock.width * scale;
       const rh = rock.height * scale;
-      ctx.drawImage(rock, obs.x - rw * 0.5, obs.y - rh + obs.radius * 0.6, rw, rh);
+      ctx.drawImage(rock, -rw * 0.5, -rh + obs.radius * 0.62, rw, rh);
     }
 
     ctx.restore();
   }
 
-  private resolvePokemonAsset(fighter: Fighter): { asset: SpriteAsset; isLocalSheet: boolean } {
+  private selectDirectionalClip(
+    pack: DirectionalPokemonPack,
+    animState: AnimState
+  ): { clip: DirectionalClip; speedMul: number; loop: boolean } | null {
+    if (animState === 'ATTACK' && pack.clips.attack) {
+      return {
+        clip: pack.clips.attack,
+        speedMul: Math.max(1.3, pack.clips.attack.totalDuration / 0.26),
+        loop: false,
+      };
+    }
+    if ((animState === 'HURT' || animState === 'FAINT') && pack.clips.hurt) {
+      return { clip: pack.clips.hurt, speedMul: 1.0, loop: true };
+    }
+    if (animState === 'DASH' && pack.clips.walk) {
+      return { clip: pack.clips.walk, speedMul: 2.0, loop: true };
+    }
+    if (animState === 'RUN' && pack.clips.walk) {
+      return { clip: pack.clips.walk, speedMul: 1.35, loop: true };
+    }
+    const idleClip = pack.clips.idle ?? pack.clips.walk;
+    return idleClip ? { clip: idleClip, speedMul: 1.0, loop: true } : null;
+  }
+
+  private resolveFallbackPokemonAsset(fighter: Fighter): { asset: SpriteAsset; isLocalSheet: boolean } {
     const pokedexId = fighter.pokemon.species.pokedex_number;
     const animated = this.pixelAssets.getAnimatedPokemon(pokedexId);
 
@@ -285,49 +352,103 @@ export class ArenaRenderer {
     isPlayer: boolean,
     mouseWorld: { x: number; y: number }
   ): void {
-    const { asset, isLocalSheet } = this.resolvePokemonAsset(fighter);
+    const pokedexId = fighter.pokemon.species.pokedex_number;
+    const dirPack = this.pixelAssets.getDirectionalPokemon(pokedexId);
+    const useDirectional = dirPack.status === 'ready';
+    const fallback = useDirectional ? null : this.resolveFallbackPokemonAsset(fighter);
     const a = fighter.anim;
 
-    // 1. Afterimages translúcidos do Dash (com silhueta do sprite na cor do tipo!)
+    // 1. Efeito de impulso e rastro translúcido do Dash na cor do tipo!
+    if (fighter.dashTimer > 0) {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      const tailX = -fighter.dashDirX;
+      const tailY = -fighter.dashDirY;
+      const perpX = -tailY;
+      const perpY = tailX;
+      const streakColor = fighter.afterimages[fighter.afterimages.length - 1]?.tintColor || '#fef08a';
+      ctx.strokeStyle = streakColor;
+      ctx.lineWidth = 2.5;
+      for (const offset of [-10, 0, 10]) {
+        const sx = fighter.x + perpX * offset + tailX * 8;
+        const sy = fighter.y - fighter.z - 12 + perpY * offset + tailY * 8;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + tailX * (22 - Math.abs(offset) * 0.5), sy + tailY * (22 - Math.abs(offset) * 0.5));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     for (const ghost of fighter.afterimages) {
-      if (asset.status === 'ready' && asset.frames.length > 0) {
-        const gFrame = asset.frames[ghost.frameIdx % asset.frames.length];
+      if (useDirectional) {
+        const clipSel = this.selectDirectionalClip(dirPack, 'DASH');
+        if (clipSel) {
+          const dir8 = angleToDir8(ghost.facingAngle);
+          const dirFrames = clipSel.clip.directions[dir8];
+          if (dirFrames && dirFrames.length > 0) {
+            const gFrame = dirFrames[ghost.frameIdx % dirFrames.length];
+            const sc = dirPack.drawScale;
+            const drawW = gFrame.width * sc;
+            const drawH = gFrame.height * sc;
+            const tinted = this.pixelAssets.getTintedSilhouette(gFrame.canvas, ghost.tintColor);
+
+            ctx.save();
+            ctx.imageSmoothingEnabled = false;
+            ctx.globalAlpha = ghost.alpha * 0.48;
+            ctx.translate(ghost.x, ghost.y - ghost.z + 5);
+            ctx.scale(1.14, 0.88);
+            ctx.drawImage(
+              tinted,
+              -drawW * 0.5 + gFrame.anchorOffsetX * sc,
+              -drawH - gFrame.anchorLiftY * sc,
+              drawW,
+              drawH
+            );
+            ctx.restore();
+          }
+        }
+      } else if (fallback && fallback.asset.status === 'ready' && fallback.asset.frames.length > 0) {
+        const gFrame = fallback.asset.frames[ghost.frameIdx % fallback.asset.frames.length];
         const { drawW, drawH } = this.computeSpriteSize(gFrame.width, gFrame.height);
-        const shouldFlip = isLocalSheet
+        const shouldFlip = fallback.isLocalSheet
           ? ghost.facingDir === 'right' || (!ghost.flipX && ghost.facingDir !== 'left')
           : ghost.flipX && ghost.facingDir !== 'up';
+        const tinted = this.pixelAssets.getTintedSilhouette(gFrame.canvas, ghost.tintColor);
 
         ctx.save();
         ctx.imageSmoothingEnabled = false;
         ctx.globalAlpha = ghost.alpha * 0.45;
         ctx.translate(ghost.x, ghost.y - ghost.z + 4);
         ctx.scale(shouldFlip ? -1.12 : 1.12, 0.9);
-        ctx.drawImage(gFrame.flashCanvas, -drawW * 0.5, -drawH, drawW, drawH);
+        ctx.drawImage(tinted, -drawW * 0.5, -drawH, drawW, drawH);
         ctx.restore();
       }
     }
 
-    // 2. Sombra elíptica fixa no chão (diminui levemente conforme z sobe)
-    const shadowScale = Math.max(0.68, 1 - fighter.z * 0.022);
-    ctx.fillStyle = 'rgba(8, 22, 12, 0.38)';
+    // 2. Sombra elíptica semitransparente em 2 camadas ancorando o Pokémon ao solo (profundidade 3/4)
+    const shadowScale = Math.max(0.66, 1 - fighter.z * 0.022);
+    const shadowAlphaMul = Math.max(0.55, 1 - fighter.z * 0.025);
+    const shadowRx = fighter.radius * 1.24 * shadowScale;
+    const shadowRy = fighter.radius * 0.5 * shadowScale;
+    ctx.save();
+    ctx.globalAlpha = shadowAlphaMul;
+    ctx.fillStyle = 'rgba(10, 26, 14, 0.24)';
     ctx.beginPath();
-    ctx.ellipse(
-      fighter.x,
-      fighter.y + 6,
-      fighter.radius * 1.14 * shadowScale,
-      fighter.radius * 0.48 * shadowScale,
-      0,
-      0,
-      Math.PI * 2
-    );
+    ctx.ellipse(fighter.x + 2, fighter.y + 6, shadowRx * 1.12, shadowRy * 1.12, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = 'rgba(8, 20, 11, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(fighter.x, fighter.y + 5.5, shadowRx * 0.84, shadowRy * 0.84, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
 
     // 3. Anel tático discreto + seta direcional apontando para o mouse
     if (a.state !== 'FAINT') {
-      ctx.strokeStyle = isPlayer ? 'rgba(52, 211, 153, 0.8)' : 'rgba(244, 63, 94, 0.78)';
+      ctx.strokeStyle = isPlayer ? 'rgba(52, 211, 153, 0.72)' : 'rgba(244, 63, 94, 0.72)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.ellipse(fighter.x, fighter.y + 5, fighter.radius * 1.24, fighter.radius * 0.54, 0, 0, Math.PI * 2);
+      ctx.ellipse(fighter.x, fighter.y + 5.5, fighter.radius * 1.26, fighter.radius * 0.54, 0, 0, Math.PI * 2);
       ctx.stroke();
 
       if (isPlayer) {
@@ -359,15 +480,16 @@ export class ArenaRenderer {
       ctx.lineWidth = 2.5;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
-      ctx.ellipse(fighter.x, fighter.y + 5, fighter.radius * 1.5, fighter.radius * 0.72, 0, 0, Math.PI * 2);
+      ctx.ellipse(fighter.x, fighter.y + 5.5, fighter.radius * 1.5, fighter.radius * 0.72, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // 4. Sprite ancorado nos pés com máquina de estados (IDLE/RUN/DASH/ATTACK/HURT/FAINT)
+    // 4. Sprite Top-Down 3/4 lateralizado ancorado nos pés
+    let visualHeight = TARGET_POKEMON_HEIGHT;
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-    ctx.translate(fighter.x + a.offsetX, fighter.y - fighter.z + 5 + a.offsetY);
+    ctx.translate(fighter.x + a.offsetX, fighter.y - fighter.z + 5.5 + a.offsetY);
     ctx.rotate(a.rotation);
 
     if (a.state === 'FAINT') {
@@ -376,27 +498,50 @@ export class ArenaRenderer {
       ctx.globalAlpha = 0.55;
     }
 
-    if (asset.status === 'ready' && asset.frames.length > 0) {
-      const fps = a.state === 'RUN' ? 11 : a.state === 'DASH' ? 14 : 5;
-      const frameIdx = Math.floor(fighter.animTime * fps) % asset.frames.length;
-      const frame = asset.frames[frameIdx];
-      const { drawW, drawH } = this.computeSpriteSize(frame.width, frame.height);
+    if (useDirectional) {
+      const clipSel = this.selectDirectionalClip(dirPack, a.state);
+      if (clipSel) {
+        const dir8 = angleToDir8(fighter.visualAngle);
+        const sampleTime = a.state === 'ATTACK' ? a.stateTime : fighter.animTime;
+        const { frame } = sampleDirectionalFrame(
+          clipSel.clip,
+          dir8,
+          sampleTime,
+          clipSel.speedMul,
+          clipSel.loop
+        );
+        const sc = dirPack.drawScale;
+        const drawW = frame.width * sc;
+        const drawH = frame.height * sc;
+        visualHeight = Math.max(40, dirPack.refContentHeight * sc);
 
-      const shouldFlip = isLocalSheet
+        ctx.scale(a.scaleX, a.scaleY);
+
+        const dx = -drawW * 0.5 + frame.anchorOffsetX * sc;
+        const dy = -drawH - frame.anchorLiftY * sc;
+        const imgCanvas = fighter.hitFlashTimer > 0 ? frame.flashCanvas : frame.canvas;
+        ctx.drawImage(imgCanvas, dx, dy, drawW, drawH);
+      }
+    } else if (fallback && fallback.asset.status === 'ready' && fallback.asset.frames.length > 0) {
+      const fps = a.state === 'RUN' ? 11 : a.state === 'DASH' ? 14 : 5;
+      const frameIdx = Math.floor(fighter.animTime * fps) % fallback.asset.frames.length;
+      const frame = fallback.asset.frames[frameIdx];
+      const { drawW, drawH } = this.computeSpriteSize(frame.width, frame.height);
+      visualHeight = drawH;
+
+      const shouldFlip = fallback.isLocalSheet
         ? fighter.facingDir === 'right' || (!fighter.flipX && fighter.facingDir !== 'left')
         : fighter.flipX && fighter.facingDir !== 'up';
 
       ctx.scale((shouldFlip ? -1 : 1) * a.scaleX, a.scaleY);
-
-      if (fighter.hitFlashTimer > 0) {
-        // Flash branco sólido limpo (~110ms) usando silhueta offscreen
-        ctx.drawImage(frame.flashCanvas, -drawW * 0.5, -drawH, drawW, drawH);
-      } else {
-        ctx.drawImage(frame.canvas, -drawW * 0.5, -drawH, drawW, drawH);
-      }
+      const imgCanvas = fighter.hitFlashTimer > 0 ? frame.flashCanvas : frame.canvas;
+      ctx.drawImage(imgCanvas, -drawW * 0.5, -drawH, drawW, drawH);
     } else {
+      // Placeholder discreto apenas enquanto a rede inicializa (<150ms)
       ctx.fillStyle = fighter.hitFlashTimer > 0 ? '#ffffff' : isPlayer ? '#34d399' : '#f43f5e';
-      ctx.fillRect(-14, -34, 28, 34);
+      ctx.beginPath();
+      ctx.ellipse(0, -14, 13, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     ctx.restore();
@@ -405,7 +550,7 @@ export class ArenaRenderer {
     if (a.state !== 'FAINT') {
       const barW = 44;
       const bx = fighter.x - barW * 0.5;
-      const by = fighter.y - fighter.z - TARGET_POKEMON_HEIGHT - 12;
+      const by = fighter.y - fighter.z - visualHeight - 10;
       const pct = Math.max(0, Math.min(1, fighter.hp / Math.max(1, fighter.maxHp)));
       const trailPct = Math.max(pct, Math.min(1, fighter.trailHp / Math.max(1, fighter.maxHp)));
 
@@ -522,7 +667,7 @@ export class ArenaRenderer {
     // Raios de sol suaves em diagonal na clareira (muito sutis para manter leitura limpa)
     if (state.theme !== 'CAVE') {
       ctx.save();
-      ctx.globalAlpha = 0.055;
+      ctx.globalAlpha = 0.05;
       ctx.fillStyle = '#fef9c3';
       for (let i = 0; i < 3; i++) {
         const bx = w * (0.18 + i * 0.3) + Math.sin(state.elapsed * 0.3 + i) * 18;

@@ -1,10 +1,12 @@
-import { ArenaTheme, ObstacleKind } from './types';
-
 export interface TrimmedFrame {
   canvas: HTMLCanvasElement;
   flashCanvas: HTMLCanvasElement;
   width: number;
   height: number;
+  /** Offset do centro horizontal do frame recortado em relação ao pivô do pé */
+  anchorOffsetX: number;
+  /** Offset do rodapé do frame recortado em relação ao pé (positivo = acima do chão) */
+  anchorLiftY: number;
 }
 
 export interface SpriteAsset {
@@ -13,33 +15,44 @@ export interface SpriteAsset {
   aspectRatio: number; // width / height
 }
 
+export interface DirectionalClip {
+  /** 8 direções PMD (0=S, 1=SE, 2=E, 3=NE, 4=N, 5=NW, 6=W, 7=SW), cada uma com N frames */
+  directions: TrimmedFrame[][];
+  /** Duração de cada frame em segundos (convertido de ticks 60fps do AnimData.xml) */
+  durations: number[];
+  totalDuration: number;
+  frameWidth: number;
+  frameHeight: number;
+}
+
+export type DirectionalClipKey = 'idle' | 'walk' | 'attack' | 'hurt';
+
+export interface DirectionalPokemonPack {
+  status: 'loading' | 'ready' | 'missing';
+  /** Altura de referência do conteúdo visível no Walk/Idle para manter escala 100% consistente */
+  refContentHeight: number;
+  /** Escala ideal de desenho em pixels na arena (coerente com o treinador 28x56) */
+  drawScale: number;
+  clips: Partial<Record<DirectionalClipKey, DirectionalClip>>;
+}
+
+interface ParsedAnimEntry {
+  name: string;
+  copyOf?: string;
+  frameWidth: number;
+  frameHeight: number;
+  durations: number[];
+}
+
+const PMD_SPRITE_BASE = 'https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/sprite';
+
 function makeOffscreen(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
-  c.width = Math.max(1, w);
-  c.height = Math.max(1, h);
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
   const ctx = c.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
   return [c, ctx];
-}
-
-function drawPixelMatrix(
-  ctx: CanvasRenderingContext2D,
-  rows: string[],
-  palette: Record<string, string>,
-  scale = 1,
-  ox = 0,
-  oy = 0
-): void {
-  for (let y = 0; y < rows.length; y++) {
-    const row = rows[y];
-    for (let x = 0; x < row.length; x++) {
-      const ch = row[x];
-      const color = palette[ch];
-      if (!color) continue;
-      ctx.fillStyle = color;
-      ctx.fillRect(ox + x * scale, oy + y * scale, scale, scale);
-    }
-  }
 }
 
 function createFlashSilhouette(src: HTMLCanvasElement, color = '#ffffff'): HTMLCanvasElement {
@@ -52,16 +65,25 @@ function createFlashSilhouette(src: HTMLCanvasElement, color = '#ffffff'): HTMLC
 }
 
 /**
- * Recorta bordas transparentes de um retângulo de imagem usando um canvas offscreen.
- * Retorna o frame recortado e uma silhueta branca para hit-flash limpo.
+ * Converte ângulo em radianos (atan2(dy, dx), 0=Leste, +PI/2=Sul) para o índice de linha
+ * das spritesheets 8-direções Top-Down 3/4 (0=S, 1=SE, 2=E, 3=NE, 4=N, 5=NW, 6=W, 7=SW).
+ */
+export function angleToDir8(angle: number): number {
+  const raw = (Math.PI * 0.5 - angle) / (Math.PI * 0.25);
+  return ((Math.round(raw) % 8) + 8) % 8;
+}
+
+/**
+ * Recorta bordas transparentes de um retângulo e preserva o pivô relativo ao pé.
  */
 function trimRegion(
   source: HTMLImageElement,
   sx: number,
   sy: number,
   sw: number,
-  sh: number
-): TrimmedFrame {
+  sh: number,
+  sharedFootY?: number
+): TrimmedFrame & { rawBottomY: number; rawContentH: number } {
   const [tmp, tmpCtx] = makeOffscreen(sw, sh);
   tmpCtx.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
 
@@ -89,11 +111,21 @@ function trimRegion(
       const ch = maxY - minY + 1;
       const [out, outCtx] = makeOffscreen(cw, ch);
       outCtx.drawImage(tmp, minX, minY, cw, ch, 0, 0, cw, ch);
+
+      const centerX = minX + cw * 0.5;
+      const anchorOffsetX = centerX - sw * 0.5;
+      const footRef = sharedFootY !== undefined ? sharedFootY : maxY + 1;
+      const anchorLiftY = footRef - (maxY + 1);
+
       return {
         canvas: out,
         flashCanvas: createFlashSilhouette(out, '#ffffff'),
         width: cw,
         height: ch,
+        anchorOffsetX,
+        anchorLiftY,
+        rawBottomY: maxY + 1,
+        rawContentH: ch,
       };
     }
   } catch {
@@ -105,15 +137,171 @@ function trimRegion(
     flashCanvas: createFlashSilhouette(tmp, '#ffffff'),
     width: sw,
     height: sh,
+    anchorOffsetX: 0,
+    anchorLiftY: 0,
+    rawBottomY: sh,
+    rawContentH: sh,
   };
 }
 
+function loadCorsImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`Falha ao carregar imagem: ${url}`));
+    img.src = url;
+  });
+}
+
+function parseAnimDataXml(xmlText: string): Map<string, ParsedAnimEntry> {
+  const map = new Map<string, ParsedAnimEntry>();
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(xmlText, 'application/xml');
+  const animNodes = doc.getElementsByTagName('Anim');
+
+  for (let i = 0; i < animNodes.length; i++) {
+    const node = animNodes[i];
+    const name = node.getElementsByTagName('Name')[0]?.textContent?.trim();
+    if (!name) continue;
+
+    const copyOf = node.getElementsByTagName('CopyOf')[0]?.textContent?.trim() || undefined;
+    const fw = Number(node.getElementsByTagName('FrameWidth')[0]?.textContent?.trim() || '0');
+    const fh = Number(node.getElementsByTagName('FrameHeight')[0]?.textContent?.trim() || '0');
+    const durNodes = node.getElementsByTagName('Duration');
+    const durations: number[] = [];
+    for (let j = 0; j < durNodes.length; j++) {
+      const ticks = Number(durNodes[j].textContent?.trim() || '8');
+      durations.push(Math.max(0.05, (Number.isFinite(ticks) ? ticks : 8) / 60));
+    }
+
+    map.set(name, {
+      name,
+      copyOf,
+      frameWidth: fw,
+      frameHeight: fh,
+      durations,
+    });
+  }
+
+  return map;
+}
+
+function resolveAnimEntry(
+  entries: Map<string, ParsedAnimEntry>,
+  preferredNames: string[]
+): ParsedAnimEntry | null {
+  for (const name of preferredNames) {
+    let cur = entries.get(name);
+    let hops = 0;
+    while (cur && cur.copyOf && hops < 6) {
+      cur = entries.get(cur.copyOf);
+      hops++;
+    }
+    if (cur && cur.frameWidth > 0 && cur.frameHeight > 0) {
+      return cur;
+    }
+  }
+  return null;
+}
+
+function sliceDirectionalSheet(
+  img: HTMLImageElement,
+  entry: ParsedAnimEntry
+): { clip: DirectionalClip; medianHeight: number } {
+  const fw = entry.frameWidth;
+  const fh = entry.frameHeight;
+  const cols = Math.max(1, Math.floor(img.naturalWidth / fw));
+  const rows = Math.max(1, Math.floor(img.naturalHeight / fh));
+
+  // Primeiro passe: encontra o footY consistente por linha e a altura real do Pokémon
+  const rawGrid: Array<Array<TrimmedFrame & { rawBottomY: number; rawContentH: number }>> = [];
+  const heights: number[] = [];
+
+  for (let r = 0; r < rows; r++) {
+    const rowFrames: Array<TrimmedFrame & { rawBottomY: number; rawContentH: number }> = [];
+    let maxBottomInRow = 0;
+    for (let c = 0; c < cols; c++) {
+      const fr = trimRegion(img, c * fw, r * fh, fw, fh);
+      rowFrames.push(fr);
+      if (fr.rawBottomY > maxBottomInRow) maxBottomInRow = fr.rawBottomY;
+      if (fr.rawContentH > 4) heights.push(fr.rawContentH);
+    }
+    // Reajusta anchorLiftY relativo ao pé mais baixo da linha (pés firmes no chão, pulos preservados!)
+    for (const fr of rowFrames) {
+      fr.anchorLiftY = maxBottomInRow - fr.rawBottomY;
+    }
+    rawGrid.push(rowFrames);
+  }
+
+  // Garante sempre 8 direções (se a sheet tiver apenas 1 linha, replica para as 8)
+  const directions: TrimmedFrame[][] = [];
+  for (let d = 0; d < 8; d++) {
+    const srcRow = rows >= 8 ? rawGrid[d] : rawGrid[d % rows];
+    directions.push(srcRow);
+  }
+
+  const durations: number[] = [];
+  for (let c = 0; c < cols; c++) {
+    durations.push(entry.durations[c] ?? entry.durations[0] ?? 0.14);
+  }
+  const totalDuration = durations.reduce((acc, v) => acc + v, 0) || 0.5;
+
+  heights.sort((a, b) => a - b);
+  const medianHeight = heights.length > 0 ? heights[Math.floor(heights.length * 0.65)] : fh * 0.7;
+
+  return {
+    clip: {
+      directions,
+      durations,
+      totalDuration,
+      frameWidth: fw,
+      frameHeight: fh,
+    },
+    medianHeight,
+  };
+}
+
+/**
+ * Seleciona o frame exato de um DirectionalClip respeitando as durações originais do AnimData.xml.
+ */
+export function sampleDirectionalFrame(
+  clip: DirectionalClip,
+  dirIndex: number,
+  timeSeconds: number,
+  speedMultiplier = 1,
+  loop = true
+): { frame: TrimmedFrame; frameIdx: number } {
+  const dirFrames = clip.directions[dirIndex & 7] ?? clip.directions[0];
+  if (!dirFrames || dirFrames.length === 0) {
+    throw new Error('DirectionalClip sem frames.');
+  }
+  if (dirFrames.length === 1) {
+    return { frame: dirFrames[0], frameIdx: 0 };
+  }
+
+  const total = Math.max(0.05, clip.totalDuration);
+  const scaled = Math.max(0, timeSeconds * speedMultiplier);
+  const t = loop ? scaled % total : Math.min(total - 0.001, scaled);
+
+  let acc = 0;
+  for (let i = 0; i < dirFrames.length; i++) {
+    acc += clip.durations[i] ?? 0.14;
+    if (t <= acc || i === dirFrames.length - 1) {
+      return { frame: dirFrames[i], frameIdx: i };
+    }
+  }
+
+  return { frame: dirFrames[0], frameIdx: 0 };
+}
+
 export class PixelArtAssets {
-  private obstacleSprites = new Map<string, HTMLCanvasElement>();
   private trainerSheet: HTMLImageElement | null = null;
   private rivalTrainerSheet: HTMLCanvasElement | null = null;
+  private directionalCache = new Map<number, DirectionalPokemonPack>();
   private animatedPokemonCache = new Map<number, SpriteAsset>();
   private staticSpriteCache = new Map<string, SpriteAsset>();
+  private tintedSilhouetteCache = new WeakMap<HTMLCanvasElement, Map<string, HTMLCanvasElement>>();
 
   constructor() {
     this.loadTrainerSheet();
@@ -157,8 +345,141 @@ export class PixelArtAssets {
   }
 
   /**
-   * Carrega e faz auto-trim do spritesheet animado local (/assets/pokemon/animated/{id}.png, 96x96).
-   * Todos os frames ficam com tamanho visual consistente e sem bordas transparentes gigantes!
+   * Retorna (e armazena em cache) uma silhueta colorida na cor do tipo para rastro de Dash.
+   */
+  public getTintedSilhouette(src: HTMLCanvasElement, color: string): HTMLCanvasElement {
+    let byColor = this.tintedSilhouetteCache.get(src);
+    if (!byColor) {
+      byColor = new Map<string, HTMLCanvasElement>();
+      this.tintedSilhouetteCache.set(src, byColor);
+    }
+    let tinted = byColor.get(color);
+    if (!tinted) {
+      tinted = createFlashSilhouette(src, color);
+      byColor.set(color, tinted);
+    }
+    return tinted;
+  }
+
+  /**
+   * Pré-carrega o pacote Top-Down 3/4 (8 direções + Idle/Walk/Attack/Hurt) para um Pokémon.
+   */
+  public preloadPokemon(pokedexNumber: number): void {
+    if (pokedexNumber > 0) {
+      this.getDirectionalPokemon(pokedexNumber);
+    }
+  }
+
+  /**
+   * Carrega spritesheets Top-Down 3/4 lateralizados em 8 direções (estilo GBA/DS 16-bit/32-bit
+   * compatível com FireRed/Emerald e com a câmera da arena e o sprite do treinador).
+   */
+  public getDirectionalPokemon(pokedexNumber: number): DirectionalPokemonPack {
+    let pack = this.directionalCache.get(pokedexNumber);
+    if (pack) return pack;
+
+    pack = {
+      status: 'loading',
+      refContentHeight: 24,
+      drawScale: 2.0,
+      clips: {},
+    };
+    this.directionalCache.set(pokedexNumber, pack);
+
+    if (pokedexNumber <= 0 || pokedexNumber > 1025) {
+      pack.status = 'missing';
+      return pack;
+    }
+
+    const padded = String(pokedexNumber).padStart(4, '0');
+    const baseUrl = `${PMD_SPRITE_BASE}/${padded}`;
+
+    void this.loadDirectionalPackAsync(pack, baseUrl);
+    return pack;
+  }
+
+  private async loadDirectionalPackAsync(
+    pack: DirectionalPokemonPack,
+    baseUrl: string
+  ): Promise<void> {
+    try {
+      const res = await fetch(`${baseUrl}/AnimData.xml`);
+      if (!res.ok) {
+        pack.status = 'missing';
+        return;
+      }
+      const xmlText = await res.text();
+      const entries = parseAnimDataXml(xmlText);
+
+      const walkEntry = resolveAnimEntry(entries, ['Walk', 'Idle', 'Hop']);
+      const idleEntry = resolveAnimEntry(entries, ['Idle', 'Walk']);
+      const attackEntry = resolveAnimEntry(entries, [
+        'Attack',
+        'Strike',
+        'Shoot',
+        'Swing',
+        'Charge',
+        'LeapForth',
+        'QuickStrike',
+        'Twirl',
+        'Walk',
+      ]);
+      const hurtEntry = resolveAnimEntry(entries, ['Hurt', 'Flinch', 'Idle', 'Walk']);
+
+      if (!walkEntry && !idleEntry) {
+        pack.status = 'missing';
+        return;
+      }
+
+      // Evita baixar a mesma sheet duas vezes quando Idle/Attack/Hurt compartilham CopyOf
+      const uniqueNames = new Map<string, ParsedAnimEntry>();
+      for (const e of [walkEntry, idleEntry, attackEntry, hurtEntry]) {
+        if (e && !uniqueNames.has(e.name)) {
+          uniqueNames.set(e.name, e);
+        }
+      }
+
+      const loadedClips = new Map<string, { clip: DirectionalClip; medianHeight: number }>();
+      await Promise.all(
+        Array.from(uniqueNames.entries()).map(async ([name, entry]) => {
+          try {
+            const img = await loadCorsImage(`${baseUrl}/${name}-Anim.png`);
+            loadedClips.set(name, sliceDirectionalSheet(img, entry));
+          } catch {
+            // Ignora animações secundárias ausentes
+          }
+        })
+      );
+
+      const walkLoaded = walkEntry ? loadedClips.get(walkEntry.name) : undefined;
+      const idleLoaded = idleEntry ? loadedClips.get(idleEntry.name) : undefined;
+      const attackLoaded = attackEntry ? loadedClips.get(attackEntry.name) : undefined;
+      const hurtLoaded = hurtEntry ? loadedClips.get(hurtEntry.name) : undefined;
+
+      const primary = walkLoaded ?? idleLoaded;
+      if (!primary) {
+        pack.status = 'missing';
+        return;
+      }
+
+      pack.clips.walk = walkLoaded?.clip ?? primary.clip;
+      pack.clips.idle = idleLoaded?.clip ?? walkLoaded?.clip ?? primary.clip;
+      pack.clips.attack = attackLoaded?.clip ?? walkLoaded?.clip ?? primary.clip;
+      pack.clips.hurt = hurtLoaded?.clip ?? idleLoaded?.clip ?? primary.clip;
+
+      // Calcula escala nítida e proporcional ao treinador (28x56) preservando leitura em 16-bit/32-bit
+      const refH = Math.max(14, primary.medianHeight);
+      pack.refContentHeight = refH;
+      const idealTargetH = refH >= 34 ? 58 : refH >= 26 ? 50 : 44;
+      pack.drawScale = Math.max(1.5, Math.min(2.45, idealTargetH / refH));
+      pack.status = 'ready';
+    } catch {
+      pack.status = 'missing';
+    }
+  }
+
+  /**
+   * Fallback 1: Carrega spritesheet animado local (/assets/pokemon/animated/{id}.png, 96x96).
    */
   public getAnimatedPokemon(pokedexNumber: number): SpriteAsset {
     let asset = this.animatedPokemonCache.get(pokedexNumber);
@@ -192,8 +513,7 @@ export class PixelArtAssets {
   }
 
   /**
-   * Carrega sprite pixel art estático (preferindo pixel art nítida da Gen V / PokéAPI)
-   * e aplica auto-trim de bordas transparentes para padronizar a altura visual.
+   * Fallback 2: Carrega sprite pixel art estático FireRed/Emerald com auto-trim.
    */
   public getTrimmedStaticSprite(url: string): SpriteAsset {
     let asset = this.staticSpriteCache.get(url);
@@ -211,12 +531,20 @@ export class PixelArtAssets {
       asset!.status = 'ready';
     };
     img.onerror = () => {
-      // Retry sem crossOrigin se o host não enviar header CORS
       const fallbackImg = new Image();
       fallbackImg.onload = () => {
         const [c, ctx] = makeOffscreen(fallbackImg.naturalWidth, fallbackImg.naturalHeight);
         ctx.drawImage(fallbackImg, 0, 0);
-        asset!.frames = [{ canvas: c, flashCanvas: createFlashSilhouette(c, '#ffffff'), width: c.width, height: c.height }];
+        asset!.frames = [
+          {
+            canvas: c,
+            flashCanvas: createFlashSilhouette(c, '#ffffff'),
+            width: c.width,
+            height: c.height,
+            anchorOffsetX: 0,
+            anchorLiftY: 0,
+          },
+        ];
         asset!.aspectRatio = c.width / Math.max(1, c.height);
         asset!.status = 'ready';
       };
@@ -231,155 +559,19 @@ export class PixelArtAssets {
   }
 
   /**
-   * Retorna a URL de pixel art mais limpa (Gen V Black/White pixel sprite) para um número da Pokédex.
+   * Fallback estático em estilo Pokémon Emerald/FireRed (Gen III) quando offline/sem PMD.
    */
   public getCleanPixelSpriteUrl(pokedexNumber: number, back: boolean, fallbackUrl: string): string {
-    if (pokedexNumber > 0 && pokedexNumber <= 649) {
+    if (pokedexNumber > 0 && pokedexNumber <= 386) {
+      return back
+        ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-iii/emerald/back/${pokedexNumber}.png`
+        : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-iii/emerald/${pokedexNumber}.png`;
+    }
+    if (pokedexNumber > 386 && pokedexNumber <= 649) {
       return back
         ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-v/black-white/back/${pokedexNumber}.png`
         : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-v/black-white/${pokedexNumber}.png`;
     }
     return fallbackUrl;
-  }
-
-  public getObstacleSprite(kind: ObstacleKind, theme: ArenaTheme): HTMLCanvasElement {
-    const key = `${kind}:${theme}`;
-    const cached = this.obstacleSprites.get(key);
-    if (cached) return cached;
-
-    let canvas: HTMLCanvasElement;
-
-    if (kind === 'TREE') {
-      const [c, ctx] = makeOffscreen(18, 22);
-      const rows = [
-        '......kkkkkk......',
-        '....kkllllllkk....',
-        '...kllhhlhhhhkk...',
-        '..klhhhlhhhlllkk..',
-        '.klhhlllllllmmllk.',
-        '.klllllllllmmmmmk.',
-        'kllhllllllmmmdmmmk',
-        'kllllllmmmmmmddmmk',
-        'klmmmmmmmmmmddddmk',
-        'kmmmmmmmmmmdddddmk',
-        '.kmmmmmddddddddmk.',
-        '.kkmmddddddddddkk.',
-        '...kkddddddddkk...',
-        '.....kttbbttk.....',
-        '.....ktbbddtk.....',
-        '.....ktbbddtk.....',
-        '.....ktbbddtk.....',
-        '....kttbbddttk....',
-        '....kkkkkkkkkk....',
-      ];
-      drawPixelMatrix(
-        ctx,
-        rows,
-        {
-          k: '#111c14',
-          h: '#86efac',
-          l: '#4ade80',
-          m: '#22c55e',
-          d: '#15803d',
-          t: '#92400e',
-          b: '#78350f',
-        },
-        1,
-        0,
-        2
-      );
-      canvas = c;
-    } else if (kind === 'LOG') {
-      const [c, ctx] = makeOffscreen(18, 10);
-      const rows = [
-        '..kkkkkkkkkkkkk...',
-        '.kbbbbbbbbbbllck..',
-        'kbbhbbbhbbbbllcck.',
-        'kbbbbbbbbbbbllcck.',
-        'kddddbbbbbddllcck.',
-        'kdddddddddddllcck.',
-        '.kddddddddddllck..',
-        '..kkkkkkkkkkkkk...',
-      ];
-      drawPixelMatrix(
-        ctx,
-        rows,
-        {
-          k: '#1c120c',
-          h: '#b45309',
-          b: '#92400e',
-          d: '#5c2d0c',
-          l: '#e5c185',
-          c: '#fef3c7',
-        },
-        1,
-        0,
-        1
-      );
-      canvas = c;
-    } else if (kind === 'PILLAR') {
-      const [c, ctx] = makeOffscreen(15, 20);
-      const isCave = theme === 'CAVE';
-      const rows = [
-        '..kkkkkkkkkkk..',
-        '.khhhhhhhhhhhk.',
-        'khhlllllllllhhk',
-        'kllmmmmmmmmmllk',
-        '.kkkkkkkkkkkkk.',
-        '..kllmmmmdddk..',
-        '..kllmmmmdddk..',
-        '..kllmmmmdddk..',
-        '..kllmmkkdddk..',
-        '..kllmmmmdddk..',
-        '..kllmmmmdddk..',
-        '..kllmmmmdddk..',
-        '..kllmmmmdddk..',
-        '..kllmmmmdddk..',
-        '.klllmmmmddddk.',
-        'kllllmmmmdddddk',
-        'kkkkkkkkkkkkkkk',
-      ];
-      drawPixelMatrix(
-        ctx,
-        rows,
-        isCave
-          ? { k: '#160d1c', h: '#c084fc', l: '#7e5a8f', m: '#583d66', d: '#372442' }
-          : { k: '#111827', h: '#f1f5f9', l: '#cbd5e1', m: '#94a3b8', d: '#64748b' },
-        1,
-        0,
-        2
-      );
-      canvas = c;
-    } else {
-      const [c, ctx] = makeOffscreen(17, 13);
-      const isCave = theme === 'CAVE';
-      const rows = [
-        '.....kkkkkkk.....',
-        '...kkhhllllkk....',
-        '..khhllllllmmk...',
-        '.khllllllmmmmmk..',
-        'khlllmmccmmmmddk.',
-        'kllmmmmccmmmdddk.',
-        'kmmmmmmcmdddddk..',
-        'kmmmddddddddddk..',
-        '.kddddddddddddk..',
-        '..kkddddddddkk...',
-        '....kkkkkkkk.....',
-      ];
-      drawPixelMatrix(
-        ctx,
-        rows,
-        isCave
-          ? { k: '#171219', h: '#786875', l: '#5c4e59', m: '#443842', d: '#2c222b', c: '#f97316' }
-          : { k: '#111827', h: '#e2e8f0', l: '#94a3b8', m: '#64748b', d: '#475569', c: '#475569' },
-        1,
-        0,
-        1
-      );
-      canvas = c;
-    }
-
-    this.obstacleSprites.set(key, canvas);
-    return canvas;
   }
 }
