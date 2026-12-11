@@ -21,6 +21,7 @@
       <section class="game-layout" aria-label="Jogo">
         <div class="game-frame">
           <div id="game">
+            <div id="game-viewport"></div>
 
             <section id="party-indicator" class="party-indicator" aria-label="Time atual">
               <div id="party-grid" class="party-grid" role="list" aria-label="Pokémon da equipe"></div>
@@ -67,13 +68,13 @@
                 <span><strong id="hud-trainer-name">Jogador</strong><small>Nível 1</small><i class="hud-xp"><b></b></i></span>
               </div>
               <nav class="game-quick-menu" aria-label="Atalhos">
-                <button type="button" data-hud-tab="team"><span>◉</span>Pokémon</button>
-                <button type="button" data-hud-tab="bag"><span>▤</span>Inventário</button>
-                <button type="button" data-hud-tab="dex"><span>✦</span>Pokédex</button>
-                <button type="button" data-hud-tab="map"><span>⌖</span>Mapa</button>
-                <button id="game-settings-button" type="button"><span>⚙</span>Configurações</button>
+                <button type="button" data-hud-tab="team" title="Pokémon"><span aria-hidden="true">◉</span>Pokémon</button>
+                <button type="button" data-hud-tab="bag" title="Inventário"><span aria-hidden="true">▤</span>Inventário</button>
+                <button type="button" data-hud-tab="dex" title="Pokédex"><span aria-hidden="true">✦</span>Pokédex</button>
+                <button type="button" data-hud-tab="map" title="Mapa"><span aria-hidden="true">⌖</span>Mapa</button>
+                <button id="game-settings-button" type="button" title="Configurações"><span aria-hidden="true">⚙</span>Configurações</button>
                 <button type="button" data-fullscreen-toggle aria-label="Entrar em tela cheia" aria-pressed="false"><span class="fullscreen-icon">⛶</span><span class="fullscreen-label">Tela cheia</span></button>
-                <button id="game-menu-button" type="button"><span>⚙</span>Menu</button>
+                <button id="game-menu-button" type="button" title="Menu"><span aria-hidden="true">☰</span>Menu</button>
               </nav>
             </section>
 
