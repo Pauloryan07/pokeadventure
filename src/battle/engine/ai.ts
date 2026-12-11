@@ -44,24 +44,20 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
   const angleToPlayer = Math.atan2(dy, dx);
   enemy.facingAngle = angleToPlayer;
   enemy.flipX = dx < 0;
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    enemy.facingDir = dx >= 0 ? 'right' : 'left';
-  } else {
-    enemy.facingDir = dy >= 0 ? 'down' : 'up';
-  }
 
   // Vetor desejado: aproxima se longe, orbita na média distância, recua um pouco se colado
   let moveX = 0;
   let moveY = 0;
-  const preferredDist = 240;
+  const preferredDist = 230;
 
-  if (dist > preferredDist + 50) {
+  if (dist > preferredDist + 45) {
     moveX = dx / dist;
     moveY = dy / dist;
   } else if (dist < 135) {
     moveX = -dx / dist;
     moveY = -dy / dist;
   } else {
+    // Strafe tático
     moveX = (-dy / dist) * state.enemyAi.strafeDir;
     moveY = (dx / dist) * state.enemyAi.strafeDir;
   }
@@ -84,12 +80,9 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
 
   const mLen = Math.hypot(moveX, moveY) || 1;
   const slowFactor = enemy.slowTimer > 0 ? 0.55 : 1;
-  const aiSpeed = enemy.moveSpeed * 0.82 * slowFactor;
-  const targetVx = (moveX / mLen) * aiSpeed;
-  const targetVy = (moveY / mLen) * aiSpeed;
-  const smooth = 1 - Math.exp(-10 * dt);
-  enemy.vx += (targetVx - enemy.vx) * smooth;
-  enemy.vy += (targetVy - enemy.vy) * smooth;
+  const aiSpeed = enemy.moveSpeed * 0.84 * slowFactor;
+  enemy.vx = (moveX / mLen) * aiSpeed;
+  enemy.vy = (moveY / mLen) * aiSpeed;
 
   const canSeePlayer = hasLineOfSight(enemy.x, enemy.y, player.x, player.y, state.obstacles);
   const atkSpeed = computeAttackSpeedFactor(enemy.pokemon.speed);
@@ -108,10 +101,10 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
       y: enemy.y + Math.sin(angleToPlayer) * (enemy.radius + 8),
       angle: angleToPlayer,
       speed: 440,
-      radius: 7,
+      radius: 10,
       damage,
       color: '#fb7185',
-      glowColor: '#f43f5e',
+      glowColor: 'rgba(244, 63, 94, 0.55)',
       knockback: 140,
       life: 1.5,
     });
@@ -137,7 +130,7 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
       x: useCone ? enemy.x : player.x,
       y: useCone ? enemy.y : player.y,
       angle: angleToPlayer,
-      radius: useCone ? 175 : 86,
+      radius: useCone ? 175 : 88,
       spread: Math.PI * 0.52,
       elapsed: 0,
       duration: 0.75,

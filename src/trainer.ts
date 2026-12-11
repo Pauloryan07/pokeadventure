@@ -14,10 +14,7 @@ export type CharacterDef = {
 };
 
 const BRENDAN_FRAMES = { down: [0, 3, 4], up: [1, 5, 6], side: [2, 7, 8] };
-// As folhas 3x3 de Hoenn seguem a ordem do Brendan: parados (frente,
-// costas, lado) e depois os dois passos de cada direção. Manter essa
-// ordem evita que a animação troque a orientação do personagem ao andar.
-const NPC_FRAMES = BRENDAN_FRAMES;
+const NPC_FRAMES = { down: [0, 1, 2], up: [3, 4, 5], side: [6, 7, 8] };
 
 export const CHARACTERS: CharacterDef[] = [
   { id: 'brendan', name: 'Brendan', tagline: 'Treinador de Hoenn', gender: 'M', walkFile: '/assets/brendan-walking-alpha.png', runFile: '/assets/brendan-running-alpha.png', frames: BRENDAN_FRAMES },

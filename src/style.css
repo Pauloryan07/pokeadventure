@@ -29,7 +29,7 @@ body {
 .header-wordmark { display: block; width: min(220px, 28vw); height: 28px; object-fit: contain; object-position: left center; image-rendering: pixelated; }
 .topbar-tag { margin-left: auto; border: 2px solid #07152f; padding: 8px 11px; color: var(--cream); background: var(--blue); box-shadow: 3px 3px 0 #07152f; font-size: 9px; }
 .status-dot { display: inline-block; width: 7px; height: 7px; margin: 0 6px 1px 0; background: var(--green); box-shadow: 1px 1px 0 #12293e; }
-.game-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 15px; align-items: stretch; }
+.game-layout { display: grid; grid-template-columns: minmax(0, 1fr) 286px; gap: 15px; align-items: stretch; }
 .game-frame { position: relative; overflow: hidden; min-width: 0; border: 4px solid var(--ink); background: #4bb7f1; box-shadow: 0 0 0 3px #2e80d1, 7px 7px 0 #07152f, 0 20px 60px #0006; }
 #game { position: relative; width: 100%; aspect-ratio: 5 / 3; overflow: hidden; background: #74a765; }
 #game > canvas { display: block; width: 100% !important; height: 100% !important; image-rendering: pixelated; }
@@ -241,6 +241,7 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
 @media (max-width: 850px) {
   .page-shell { width: min(720px, calc(100% - 28px)); padding-top: 18px; }
   .game-layout { grid-template-columns: 1fr; gap: 18px; }
+  .side-panel { min-height: 340px; }
   .title-screen { padding: 8px 12px; }
   .inventory-panel { width: 94%; height: 92%; min-height: 0; border-width: 3px; }
   .inventory-tabs { gap: 5px; padding: 8px 7px; }

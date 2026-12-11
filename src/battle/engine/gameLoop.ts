@@ -44,9 +44,12 @@ import {
 import { ArenaRenderer } from './renderer';
 import { ArenaHudSnapshot, ArenaState, Fighter, TeamSide } from './types';
 
+const WORLD_WIDTH = 1280;
+const WORLD_HEIGHT = 720;
+
 const DASH_COOLDOWN = 2.1;
 const DASH_DURATION = 0.2;
-const DASH_SPEED = 780;
+const DASH_SPEED = 760;
 const LMB_COOLDOWN = 0.42;
 const RMB_COOLDOWN = 1.85;
 const Q_COOLDOWN = 4.5;
@@ -131,9 +134,14 @@ export class ArenaGameLoop {
     this.ctx = context;
     this.callbacks = callbacks;
 
-    const worldWidth = Math.max(640, window.innerWidth);
-    const worldHeight = Math.max(420, window.innerHeight);
-    const bounds = computeArenaBounds(worldWidth, worldHeight);
+    const bounds = {
+      left: 120,
+      right: WORLD_WIDTH - 120,
+      top: 108,
+      bottom: WORLD_HEIGHT - 122,
+      width: WORLD_WIDTH - 240,
+      height: WORLD_HEIGHT - 230,
+    };
 
     const theme = resolveArenaTheme(location);
     const obstacles = generateObstacles(theme, bounds);
@@ -177,8 +185,8 @@ export class ArenaGameLoop {
       opponentType: initialData.battle.opponent_type,
       trainerName: trainerName || 'Treinador Rival',
       theme,
-      worldWidth,
-      worldHeight,
+      worldWidth: WORLD_WIDTH,
+      worldHeight: WORLD_HEIGHT,
       bounds,
       status: 'ONGOING',
       countdownTimer: 3.0,
@@ -200,13 +208,13 @@ export class ArenaGameLoop {
       telegraphs: [],
       decals: [],
       particles: [],
-      ambientParticles: createAmbientParticles(theme, worldWidth, worldHeight),
+      ambientParticles: createAmbientParticles(theme, WORLD_WIDTH, WORLD_HEIGHT),
       floatingTexts: [],
       mouseWorld: { x: oppFighter.x, y: oppFighter.y },
-      mouseScreen: { x: oppFighter.x, y: oppFighter.y },
+      mouseScreen: { x: 0, y: 0 },
       cooldowns: { dash: 0, lmb: 0, rmb: 0, q: 0 },
       ultimateCharge: 25,
-      enemyAi: { basicCd: 1.1, heavyCd: 3.2, strafeDir: 1, strafeTimer: 1.5 },
+      enemyAi: { basicCd: 1.2, heavyCd: 3.4, strafeDir: 1, strafeTimer: 1.5 },
       opponentMoveBanner: null,
       opponentMoveBannerTimer: 0,
       defeatedOpponents: [],
@@ -257,10 +265,11 @@ export class ArenaGameLoop {
 
     const savedHp = this.state.playerTeamHp.get(target.id) ?? target.current_hp;
     if (savedHp <= 0) {
-      this.callbacks.onNotice(`${target.nickname.toUpperCase()} ESTA DESMAIADO!`);
+      this.callbacks.onNotice(`${target.nickname} está desmaiado!`);
       return;
     }
 
+    // Salva HP do atual
     this.state.playerTeamHp.set(this.state.player.pokemon.id, Math.round(this.state.player.hp));
 
     const { x, y } = this.state.player;
@@ -276,7 +285,7 @@ export class ArenaGameLoop {
   public attemptFlee(): void {
     if (this.state.status !== 'ONGOING') return;
     if (this.state.opponentType === 'TRAINER') {
-      this.callbacks.onNotice('NAO E POSSIVEL FUGIR DE UM TREINADOR!');
+      this.callbacks.onNotice('Não é possível fugir de uma batalha contra treinador!');
       return;
     }
     this.finish('ESCAPED');
@@ -284,31 +293,32 @@ export class ArenaGameLoop {
 
   private handleResize = (): void => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(640, window.innerWidth);
-    const h = Math.max(420, window.innerHeight);
-
+    const w = window.innerWidth;
+    const h = window.innerHeight;
     this.canvas.width = Math.floor(w * dpr);
     this.canvas.height = Math.floor(h * dpr);
     this.canvas.style.width = `${w}px`;
     this.canvas.style.height = `${h}px`;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.ctx.imageSmoothingEnabled = false;
-
-    this.state.worldWidth = w;
-    this.state.worldHeight = h;
-    this.state.bounds = computeArenaBounds(w, h);
-    this.state.obstacles = generateObstacles(this.state.theme, this.state.bounds);
-
-    resolveFighterCollisions(this.state.player, this.state.obstacles, this.state.bounds);
-    resolveFighterCollisions(this.state.opponent, this.state.obstacles, this.state.bounds);
   };
 
-  private handleMouseMove = (e: MouseEvent): void => {
+  private screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
-    const x = clamp(e.clientX - rect.left, 0, this.state.worldWidth);
-    const y = clamp(e.clientY - rect.top, 0, this.state.worldHeight);
+    const viewW = rect.width || window.innerWidth;
+    const viewH = rect.height || window.innerHeight;
+    const scale = Math.min(viewW / WORLD_WIDTH, viewH / WORLD_HEIGHT);
+    const offsetX = (viewW - WORLD_WIDTH * scale) * 0.5;
+    const offsetY = (viewH - WORLD_HEIGHT * scale) * 0.5;
+
+    return {
+      x: clamp((clientX - rect.left - offsetX) / scale, 0, WORLD_WIDTH),
+      y: clamp((clientY - rect.top - offsetY) / scale, 0, WORLD_HEIGHT),
+    };
+  }
+
+  private handleMouseMove = (e: MouseEvent): void => {
     this.state.mouseScreen = { x: e.clientX, y: e.clientY };
-    this.state.mouseWorld = { x, y };
+    this.state.mouseWorld = this.screenToWorld(e.clientX, e.clientY);
   };
 
   private handleContextMenu = (e: MouseEvent): void => {
@@ -320,11 +330,7 @@ export class ArenaGameLoop {
       return;
     }
     e.preventDefault();
-    const rect = this.canvas.getBoundingClientRect();
-    this.state.mouseWorld = {
-      x: clamp(e.clientX - rect.left, 0, this.state.worldWidth),
-      y: clamp(e.clientY - rect.top, 0, this.state.worldHeight),
-    };
+    this.state.mouseWorld = this.screenToWorld(e.clientX, e.clientY);
 
     if (e.button === 0) {
       this.castLmb();
@@ -336,6 +342,7 @@ export class ArenaGameLoop {
   private handleKeyDown = (e: KeyboardEvent): void => {
     const key = e.key.toLowerCase();
 
+    // Impede vazamento de controles para o Phaser atrás do overlay
     if (
       ['w', 'a', 's', 'd', 'q', 'e', ' ', 'escape', 'shift', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', '1', '2', '3', '4', '5', '6'].includes(key)
     ) {
@@ -362,6 +369,8 @@ export class ArenaGameLoop {
       this.castQ();
     } else if (key === 'e') {
       this.castUltimate();
+    } else if (key === 'escape') {
+      this.attemptFlee();
     } else if (key >= '1' && key <= '6') {
       const idx = Number(key) - 1;
       const member = this.state.playerTeam[idx];
@@ -441,10 +450,10 @@ export class ArenaGameLoop {
       isCrit,
       color,
       glowColor: color,
-      knockback: 115,
+      knockback: 110,
       slowDuration: 0,
-      life: 1.2,
-      maxLife: 1.2,
+      life: 1.15,
+      maxLife: 1.15,
       ultGain: 10,
     });
 
@@ -745,7 +754,7 @@ export class ArenaGameLoop {
         const fresh = createFighter(
           'OPPONENT',
           { ...nextOpp, current_hp: hp },
-          this.state.bounds.right - 96,
+          this.state.bounds.right - 110,
           this.state.bounds.top + this.state.bounds.height * 0.48
         );
         fresh.invulnTimer = 0.85;
@@ -769,7 +778,7 @@ export class ArenaGameLoop {
         const fresh = createFighter(
           'PLAYER',
           { ...nextPlayer, current_hp: hp },
-          this.state.bounds.left + 96,
+          this.state.bounds.left + 110,
           this.state.bounds.top + this.state.bounds.height * 0.52
         );
         fresh.invulnTimer = 0.9;
@@ -890,7 +899,7 @@ export class ArenaGameLoop {
             owner: opts.owner,
             x: opts.x,
             y: opts.y,
-            z: 16,
+            z: 18,
             vx: Math.cos(opts.angle) * opts.speed,
             vy: Math.sin(opts.angle) * opts.speed,
             radius: opts.radius,
@@ -939,6 +948,8 @@ export class ArenaGameLoop {
   private updatePlayerMovement(dt: number): void {
     const p = this.state.player;
     const aimAngle = this.getAimAngle();
+    let targetVx = 0;
+    let targetVy = 0;
     p.facingAngle = aimAngle;
     p.flipX = this.state.mouseWorld.x < p.x;
 
@@ -973,9 +984,6 @@ export class ArenaGameLoop {
     if (this.keysDown.has('s')) iy += 1;
     if (this.keysDown.has('a')) ix -= 1;
     if (this.keysDown.has('d')) ix += 1;
-
-    let targetVx = 0;
-    let targetVy = 0;
 
     if (ix !== 0 || iy !== 0) {
       const len = Math.hypot(ix, iy);
@@ -1041,7 +1049,8 @@ export class ArenaGameLoop {
     f.x += (f.vx + f.knockVx) * dt;
     f.y += (f.vy + f.knockVy) * dt;
 
-    const damp = Math.pow(0.03, dt);
+    // Amortecimento do knockback
+    const damp = Math.pow(0.04, dt);
     f.knockVx *= damp;
     f.knockVy *= damp;
 
@@ -1060,6 +1069,7 @@ export class ArenaGameLoop {
       t.elapsed += dt;
       if (t.elapsed < t.duration) continue;
 
+      // Detona o golpe telegrafado
       const target = t.owner === 'OPPONENT' ? s.player : s.opponent;
       s.areaEffects.push({
         id: s.nextEntityId++,
@@ -1103,17 +1113,19 @@ export class ArenaGameLoop {
       proj.y += proj.vy * dt;
       proj.life -= dt;
 
+      // Saiu da quadra ou expirou
       if (
         proj.life <= 0 ||
-        proj.x < s.bounds.left - 8 ||
-        proj.x > s.bounds.right + 8 ||
-        proj.y < s.bounds.top - 8 ||
-        proj.y > s.bounds.bottom + 8
+        proj.x < s.bounds.left - 10 ||
+        proj.x > s.bounds.right + 10 ||
+        proj.y < s.bounds.top - 10 ||
+        proj.y > s.bounds.bottom + 10
       ) {
         s.projectiles.splice(i, 1);
         continue;
       }
 
+      // Colisão com obstáculos (cobertura real!)
       const hitObs = hitTestProjectileObstacles(proj, s.obstacles);
       if (hitObs) {
         spawnImpactBurst(s, proj.x, proj.y, proj.color, proj.heavy ? 14 : 8);
@@ -1124,6 +1136,7 @@ export class ArenaGameLoop {
         continue;
       }
 
+      // Colisão com alvo
       const target = proj.owner === 'PLAYER' ? s.opponent : s.player;
       if (hitTestProjectileFighter(proj, target)) {
         const hitAngle = Math.atan2(proj.vy, proj.vx);
@@ -1185,8 +1198,8 @@ export class ArenaGameLoop {
         {
           key: 'SPACE',
           keyLabel: 'SPACE',
-          name: 'DASH',
-          typeColor: '#d6c7a9',
+          name: 'Dash',
+          typeColor: '#38bdf8',
           cooldown: s.cooldowns.dash,
           maxCooldown: DASH_COOLDOWN,
         },
@@ -1209,8 +1222,8 @@ export class ArenaGameLoop {
         {
           key: 'Q',
           keyLabel: 'Q',
-          name: 'ONDA',
-          typeColor: '#38bdf8',
+          name: 'Onda Tática',
+          typeColor: '#06b6d4',
           cooldown: s.cooldowns.q,
           maxCooldown: Q_COOLDOWN / atkSpeed,
         },

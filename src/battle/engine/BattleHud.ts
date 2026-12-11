@@ -243,18 +243,18 @@ export class BattleHud {
               <div class="th-end-badge th-end-badge--${snap.status.toLowerCase()}">
                 ${
                   snap.status === 'PLAYER_WON'
-                    ? 'VITORIA!'
+                    ? 'VITÓRIA NA ARENA!'
                     : snap.status === 'OPPONENT_WON'
                     ? 'DERROTA'
-                    : 'FUGA CONCLUIDA'
+                    : 'FUGA CONCLUÍDA'
                 }
               </div>
               <h3>${
                 snap.status === 'PLAYER_WON'
-                  ? `${esc(o.pokemon.nickname.toUpperCase())} DERROTADO!`
+                  ? `Você derrotou ${esc(o.pokemon.nickname)}!`
                   : snap.status === 'OPPONENT_WON'
-                  ? 'EQUIPE SEM ENERGIA'
-                  : 'VOCE RECUOU EM SEGURANCA'
+                  ? 'Sua equipe ficou sem energia.'
+                  : 'Você recuou em segurança.'
               }</h3>
               <p>TEMPO: ${formatClock(snap.elapsedSeconds)} · RESULTADO SALVO</p>
               ${expRewardsHtml}

@@ -61,8 +61,8 @@ export function resolveArenaTheme(location?: string): ArenaTheme {
 export function generateObstacles(theme: ArenaTheme, bounds: ArenaBounds): Obstacle[] {
   const cx = bounds.left + bounds.width * 0.5;
   const cy = bounds.top + bounds.height * 0.5;
-  const dx = bounds.width * 0.22;
-  const dy = bounds.height * 0.25;
+  const dx = bounds.width * 0.21;
+  const dy = bounds.height * 0.24;
 
   if (theme === 'GRASS') {
     return [
