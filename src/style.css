@@ -2845,3 +2845,589 @@ body.fullscreen-layout #game { height: 100%; }
   .title-screen .menu-card { top: 37%; gap: 4px; }
   .title-screen .menu-btn, .title-screen .menu-btn.alt { min-height: 34px; }
 }
+
+/* Ajustes do inventário e do HUD solicitados para a tela do jogo. */
+.party-indicator {
+  top: 18px;
+  right: 18px;
+  left: calc(18px + min(250px, 34vw) + 12px);
+  width: auto;
+  height: 76px;
+  min-height: 76px;
+  padding: 5px 8px;
+}
+.party-grid { height: 100%; align-items: center; }
+.party-slot { min-height: 0; }
+.party-ball {
+  top: 50%;
+  bottom: auto;
+  width: clamp(34px, 4.2vw, 48px);
+  height: clamp(34px, 4.2vw, 48px);
+  transform: translate(-50%, -50%);
+}
+.party-ball-center { width: 16px; height: 16px; border-width: 3px; }
+.party-sprite {
+  top: 50%;
+  bottom: auto;
+  width: clamp(44px, 5vw, 60px);
+  height: clamp(44px, 5vw, 60px);
+  transform: translate(-50%, -50%);
+}
+.inventory-team-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+.inventory-pokemon-row.inventory-team-card {
+  min-height: 110px;
+  gap: 14px;
+  padding: 12px 14px;
+  border-color: #5b5140;
+  background: #141210;
+}
+.inventory-team-card > img { width: 66px; height: 66px; }
+.inventory-pokemon-info { gap: 7px; }
+.inventory-pokemon-title strong { font-size: 14px; }
+.inventory-pokemon-title > span { color: #e0c873; font-size: 12px; }
+.inventory-team-hp-row { color: #dbd4c7; font-size: 11px; }
+.inventory-team-hp-row strong { color: #fff; }
+.inventory-team-hp-track {
+  height: 14px;
+  border: 2px solid #65563c;
+  background: #050505;
+  box-shadow: inset 0 0 0 1px #000;
+}
+.inventory-team-hp-track > span { background: linear-gradient(90deg, #78db67, #33c66c); }
+.inventory-team-hp-track.is-mid > span { background: linear-gradient(90deg, #ffe05a, #f4a51b); }
+.inventory-team-hp-track.is-low > span { background: linear-gradient(90deg, #ff8a56, #ed3542); }
+.inventory-pokemon-state { border-color: #5a4c36; background: #211c13; color: #e2d7c0; }
+.inventory-pokemon-state.is-healthy { border-color: #507443; background: #12200f; color: #a9e68c; }
+.inventory-pokemon-state.is-fainted, .inventory-pokemon-state.is-negative { border-color: #a84a42; background: #321413; color: #ffaaa0; }
+
+#inventory-content[data-view="profile"] {
+  display: grid;
+  align-content: start;
+  gap: 0;
+  overflow: hidden;
+  padding: clamp(11px, 1.8vw, 18px);
+}
+#inventory-content[data-view="profile"] .inventory-section-title { margin: 0 0 8px; padding: 6px 9px; }
+#inventory-content[data-view="profile"] .inventory-trainer-card {
+  width: min(100%, 760px);
+  min-height: 82px;
+  gap: 13px;
+  margin: 0 0 11px;
+  padding: 8px 10px;
+  border-color: #4c4032;
+  border-radius: 4px;
+  background: #171513;
+}
+#inventory-content[data-view="profile"] .inventory-trainer-avatar { width: 62px; height: 62px; }
+#inventory-content[data-view="profile"] .inventory-trainer-info { gap: 5px; }
+#inventory-content[data-view="profile"] .badge-grid { gap: 6px; }
+#inventory-content[data-view="profile"] .badge-chip { min-height: 31px; padding: 7px 4px; border-radius: 3px; font-size: 9px; }
+
+.inventory-pocket-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; align-items: start; }
+.inventory-pocket {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid #45372d;
+  border-radius: 4px;
+  background: #11100f;
+}
+.inventory-pocket-title {
+  margin: 0 0 9px;
+  padding: 7px 9px;
+  border-left: 3px solid #c19f4e;
+  background: #1b1712;
+  color: #e7ce86;
+  font: 800 11px Arial, sans-serif;
+  letter-spacing: .08em;
+}
+.inventory-pocket-empty { margin: 0; padding: 9px; color: #a69d90; font: 12px/1.4 Arial, sans-serif; }
+.inventory-item-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  gap: 11px;
+  min-height: 72px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid #42372e;
+  border-radius: 4px;
+  background: #1b1916;
+}
+.inventory-item-row:last-child { margin-bottom: 0; }
+.inventory-item-sprite {
+  position: relative;
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border: 1px solid #51432f;
+  border-radius: 4px;
+  background: #0d0c0a;
+}
+.inventory-item-sprite-image { position: absolute; inset: 3px; width: calc(100% - 6px); height: calc(100% - 6px); object-fit: contain; image-rendering: pixelated; }
+.inventory-item-sprite-fallback { color: #d4b354; font-size: 21px; font-weight: 900; }
+.inventory-item-copy { display: grid; align-content: center; gap: 5px; min-width: 0; }
+.inventory-item-copy strong { overflow-wrap: anywhere; color: #f3eee3; font: 800 13px Arial, sans-serif; }
+.inventory-item-copy > span { color: #b9b0a2; font: 11px/1.35 Arial, sans-serif; }
+.inventory-item-quantity { align-self: center; margin-left: 0; padding: 6px 9px; border: 1px solid #604e2d; border-radius: 3px; background: #211b10; color: #f0d276; font: 900 12px Arial, sans-serif; white-space: nowrap; }
+.inventory-machine-pocket { margin-top: 14px; }
+.inventory-machine-pocket .inventory-item-row { max-width: 600px; }
+.inventory-pokemon-row { align-items: center; gap: 12px; min-height: 82px; }
+.inventory-dex-sprite {
+  position: relative;
+  display: grid;
+  flex: 0 0 72px;
+  width: 72px;
+  height: 72px;
+  place-items: center;
+  overflow: hidden;
+  background-position: 0 0;
+  background-repeat: no-repeat;
+  background-size: auto 100%;
+  image-rendering: pixelated;
+}
+.inventory-dex-sprite.is-animated { animation: none; }
+#inventory-screen .inventory-dex-sprite.is-animated { background-image: none !important; }
+.inventory-dex-sprite > img { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.inv-footer { gap: 12px; }
+.inv-close {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: auto;
+  min-width: 112px;
+  min-height: 36px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.inv-close kbd { min-width: 31px; height: 20px; padding: 0 5px; border: 1px solid #554633; border-radius: 2px; background: #252018; color: #e5ce85; box-shadow: none; font: 800 10px Arial, sans-serif; }
+@media (max-width: 600px) {
+  .game-player-card { top: 7px; left: 7px; width: min(148px, 39vw); min-height: 56px; }
+  .party-indicator { top: 7px; right: 7px; left: calc(7px + min(148px, 39vw) + 8px); height: 56px; min-height: 56px; padding: 2px 4px; }
+  .party-ball { width: clamp(24px, 7vw, 34px); height: clamp(24px, 7vw, 34px); border-width: 2px; }
+  .party-ball-center { width: 12px; height: 12px; border-width: 2px; }
+  .party-sprite { width: clamp(32px, 8vw, 43px); height: clamp(32px, 8vw, 43px); }
+  .inv-tabs { grid-auto-columns: minmax(82px, 1fr); }
+  .inv-close { min-width: 94px; min-height: 32px; padding: 0 8px; font-size: 9px; }
+  .inventory-item-row { grid-template-columns: 42px minmax(0, 1fr) auto; gap: 7px; min-height: 62px; padding: 6px; }
+  .inventory-item-sprite { width: 40px; height: 40px; }
+  .inventory-item-copy strong { font-size: 11px; }
+  .inventory-item-copy > span { font-size: 9px; }
+  .inventory-item-quantity { padding: 5px 6px; font-size: 10px; }
+  #inventory-content[data-view="profile"] .badge-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #inventory-content[data-view="profile"] .badge-chip { font-size: 7px; }
+}
+@media (max-height: 520px) {
+  #inventory-content[data-view="profile"] { overflow: auto; }
+}
+
+/* Interface sem molduras do protótipo e com o time em cartões compactos. */
+html, body { background: #f4f5f7; color: #242830; }
+.page-shell {
+  grid-template-rows: 58px minmax(0, 1fr);
+  background: #f4f5f7;
+}
+.topbar {
+  height: 58px;
+  min-height: 58px;
+  padding: 7px 16px;
+  border-bottom: 1px solid #d8dce2;
+  background: #fff;
+}
+.header-wordmark { height: 34px; }
+.game-layout { background: #f4f5f7; }
+.game-frame { background: #f4f5f7; }
+#game { height: 100%; background: #f4f5f7; }
+.frame-caption, .page-footer { display: none !important; }
+body.fullscreen-layout .page-shell { grid-template-rows: minmax(0, 1fr); }
+
+.title-screen { background: #0505059c; color: #f1eee8; }
+body:has(#title-screen:not(.is-hidden)) .topbar {
+  border-bottom-color: #633b32;
+  background: #080808;
+}
+.title-screen .title-logo { filter: drop-shadow(3px 4px 0 #050505); }
+.title-screen .menu-btn, .title-screen .menu-btn.alt {
+  border-color: #633b32;
+  background: #111111eF;
+  box-shadow: inset 3px 0 #35201c, 0 3px 0 #030303;
+  color: #f1eee8;
+}
+.title-screen .menu-btn.primary { border-color: #bf3338; background: #be2d34; color: #fff; }
+.title-screen .menu-settings-gear, .title-screen .menu-fullscreen-toggle {
+  border-color: #633b32; background: #111111eF; color: #f1eee8; box-shadow: 0 3px 0 #030303;
+}
+.title-screen .menu-profile-group .trainer-chip,
+.title-screen .menu-news { border-color: #633b32; background: #111111eF; color: #f1eee8; box-shadow: 0 3px 0 #030303; }
+.title-screen .menu-profile-group .trainer-chip strong,
+.title-screen .menu-profile-group .trainer-chip em,
+.title-screen .menu-profile-group .trainer-chip small,
+.title-screen .menu-news p, .title-screen .menu-news p strong { color: #f1eee8; }
+.title-screen .menu-news header { border-color: #633b32; background: #171717; color: #f1eee8; }
+
+#auth-screen, #account-screen, #inventory-screen, #starter-screen {
+  background: #f1f3f6ee;
+  color: #252a33;
+}
+#auth-screen .auth-panel, #account-screen .account-panel,
+#inventory-screen .inv-panel, #starter-screen .starter-panel {
+  border-color: #cfd4dc;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 12px 36px #2029361c;
+  color: #252a33;
+}
+#auth-screen .auth-showcase, #auth-screen .auth-form-panel,
+#account-screen .account-header, #account-screen .account-content,
+#account-screen .account-card, #account-screen .account-sidebar, #account-screen .account-footer,
+#inventory-screen .inv-header, #inventory-screen .inv-tabs, #inventory-screen .inv-content,
+#starter-screen .starter-header, #starter-screen .starter-body, #starter-screen .starter-footer {
+  background-color: #fff;
+  color: #252a33;
+}
+#auth-screen .auth-title, #auth-screen h1, #auth-screen .auth-label,
+#account-screen .account-header strong, #account-screen .account-section-heading strong,
+#account-screen .account-info-row > strong, #account-screen .account-id-row strong,
+#account-screen .account-location-row strong, #account-screen .account-character-caption strong,
+#inventory-screen .inv-header h2, #inventory-screen .inventory-section-title,
+#inventory-screen .inventory-pocket-title, #inventory-screen .inventory-item-copy strong,
+#inventory-screen .inventory-pokemon-title strong, #starter-screen .starter-header strong,
+#starter-screen .starter-region-bar strong { color: #252a33; }
+#account-screen .account-header span:not(.account-header-tag),
+#account-screen .account-header-subtitle, #account-screen .account-info-row > span,
+#account-screen .account-id-row span, #account-screen .account-stat > small,
+#account-screen .account-photo-hint, #account-screen .account-security-intro,
+#account-screen .account-security-note, #inventory-screen .inv-header span,
+#inventory-screen .inventory-line, #inventory-screen .inventory-pocket-empty,
+#inventory-screen .inventory-item-copy > span, #inventory-screen .inventory-team-hp-row,
+#starter-screen .starter-header span, #starter-screen .starter-region-bar span { color: #626b78; }
+#auth-screen input, #account-screen input {
+  border-color: #c8ced7;
+  border-radius: 5px;
+  background: #fff;
+  color: #242830;
+}
+#auth-screen .auth-tab, #account-screen .account-nav-button,
+#account-screen .gender-option, #account-screen .character-option,
+#inventory-screen .inv-tab, #inventory-screen .inv-close,
+#starter-screen .starter-gen-tab {
+  border-color: #d5dae1;
+  background: #f7f8fa;
+  box-shadow: none;
+  color: #303641;
+}
+#account-screen .account-nav-button.is-active, #account-screen .gender-option[aria-pressed="true"],
+#account-screen .character-option[aria-checked="true"],
+#inventory-screen .inv-tab.active, #inventory-screen .inv-tab[aria-selected="true"],
+#starter-screen .starter-gen-tab.is-active {
+  border-color: #b52a31;
+  background: #f7e9e9;
+  color: #792026;
+}
+#account-screen .account-character-preview-card, #account-screen .account-character-controls > .account-card,
+#account-screen .account-stat, #account-screen .account-location-row,
+#account-screen .account-character-scene { border-color: #d8dde4; background-color: #f7f8fa; }
+#account-screen .account-character-caption span, #account-screen .account-character-caption small,
+#account-screen .account-character-profile-card .account-field-label,
+#account-screen .account-character-options-card .account-section-heading { color: #606a77; }
+#account-screen .account-header-tag { border-color: #d8dde4; background: #f5f6f8; color: #626b78; }
+#account-screen .account-avatar-copy strong, #account-screen .account-stat > strong,
+#account-screen .account-character-caption strong, #account-screen .character-option strong { color: #252a33; }
+#account-screen .character-option span, #account-screen .account-field-label { color: #626b78; }
+#account-screen .account-avatar-copy small, #account-screen .account-security-note { color: #626b78; }
+#account-screen .account-info-row { border-color: #e0e4e9; }
+#account-screen .account-divider { background: #e0e4e9; }
+#account-screen .account-sidebar-mark { background: #f2f4f6; color: #d7dce3; }
+#account-screen .account-location-row { border-color: #e0e4e9; background: #f7f8fa; }
+#auth-screen h1, #auth-screen .auth-label, #auth-screen .auth-password-hint,
+#auth-screen .auth-showcase-copy, #auth-screen .auth-form-panel { color: #252a33; }
+#auth-screen .auth-tab.is-active { border-color: #b52a31; background: #f7e9e9; color: #792026; }
+#auth-screen input::placeholder, #account-screen input::placeholder { color: #929aa5; }
+#starter-screen .starter-header strong { color: #252a33; }
+#starter-screen .starter-summary, #starter-screen .starter-error { color: #525b67; }
+#starter-screen .starter-option { border-color: #d8dde4; background: #fff; color: #252a33; }
+#starter-screen .starter-option[aria-checked="true"] { border-color: #b52a31; background: #fff6f6; color: #252a33; }
+#account-screen .account-character-save, #account-screen .account-edit-button,
+#account-screen .account-save, #account-screen .profile-image-upload,
+#starter-screen .starter-confirm, #auth-screen .auth-submit {
+  border-color: #a9272f;
+  background: #b72e35;
+  color: #fff;
+}
+#account-screen .account-footer-button.account-back, #starter-screen .starter-cancel { border-color: #cbd1da; background: #fff; color: #343a44; }
+#account-screen .account-footer, #account-screen .account-sidebar { border-color: #dce0e6; }
+#account-screen .account-status { color: #792026; }
+#account-screen .account-avatar-frame { background: #f2f4f6; }
+
+#inventory-screen .inv-header { border-bottom-color: #d7dce3; }
+#inventory-screen .inv-tabs { border-bottom-color: #e1e4e9; }
+#inventory-screen .tab-icon { color: #a67e20; }
+#inventory-screen .inv-content { border-color: #e0e3e8; background: #fff; }
+#inventory-screen .inventory-section-title { border-left-color: #b52a31; background: #f8f5f2; }
+#inventory-screen .inventory-item-row, #inventory-screen .inventory-pokemon-row,
+#inventory-screen .inventory-trainer-card, #inventory-screen .inventory-team-card,
+#inventory-screen .inventory-pocket, #inventory-screen .inventory-pocket-title {
+  border-color: #dce0e6;
+  background-color: #fff;
+  color: #292e37;
+}
+#inventory-screen .inventory-pocket-title { border-left-color: #b18b36; background: #f7f7f5; }
+#inventory-screen .inventory-item-sprite { border-color: #e0e3e8; background: #f7f8fa; }
+#inventory-screen .inventory-item-quantity { border-color: #e1d8bd; background: #fbf7e9; color: #80631b; }
+#inventory-screen .inventory-pokemon-title > span { color: #85671d; }
+#inventory-screen .inventory-team-card { background: #fff; }
+#inventory-screen .inventory-team-hp-track { border-color: #bac2cc; background: #e8ebef; }
+#inventory-screen .inventory-team-hp-row strong { color: #242830; }
+#inventory-screen .inventory-pokemon-state { border-color: #d9dee5; background: #f4f6f8; color: #454d59; }
+#inventory-screen .inventory-pokemon-state.is-healthy { border-color: #b8d7c2; background: #eef8f0; color: #28643b; }
+#inventory-screen .inventory-pokemon-state.is-fainted, #inventory-screen .inventory-pokemon-state.is-negative { border-color: #e5c2c0; background: #fff1f0; color: #8c2e2a; }
+#inventory-screen .inventory-trainer-avatar { border-color: #d7b84c; }
+#inventory-screen .inv-footer { border-top-color: #e0e3e8; color: #69717d; }
+#inventory-screen .inv-close kbd { border-color: #d8dde4; background: #f2f4f6; color: #525b67; }
+
+.game-player-card, .party-indicator, .money-indicator, .game-quick-menu button {
+  border-color: #d4d9e1;
+  background-color: #fff;
+  color: #252a33;
+  box-shadow: 0 2px 8px #1b273018;
+}
+.game-player-card { border-radius: 8px; }
+.game-player-card small { color: #68717e; }
+.game-quick-menu button { border-left-color: #ad3439; background: #fff; }
+.game-quick-menu button > span { background: #f5eeee; color: #92262d; }
+.money-indicator { background: #fff; color: #252a33; }
+.money-coin { background: #f2d76e; }
+.party-indicator {
+  top: 18px;
+  right: auto;
+  left: calc(18px + min(250px, 34vw) + 12px);
+  width: max-content;
+  max-width: calc(100% - min(250px, 34vw) - 48px);
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.party-indicator.is-empty { display: none; }
+.party-grid { display: flex; width: max-content; max-width: 100%; align-items: center; gap: 5px; overflow-x: auto; }
+.party-slot {
+  display: grid;
+  flex: 0 0 52px;
+  grid-template-rows: minmax(0, 1fr) 4px;
+  gap: 2px;
+  width: 52px;
+  height: 56px;
+  min-height: 0;
+  place-items: center;
+  padding: 3px;
+  border: 1px solid #d8dde4;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 1px 4px #1b273014;
+}
+.party-slot.is-active { border-color: #bd9a32; box-shadow: 0 0 0 2px #bd9a3233; }
+.party-sprite { position: static; display: block; width: 100%; height: 42px; transform: none; object-fit: contain; filter: none; }
+.party-hp-track { display: block; width: 100%; height: 4px; overflow: hidden; border-radius: 999px; background: #dfe3e8; }
+.party-hp-track > span { display: block; height: 100%; border-radius: inherit; background: #55a96a; }
+.party-hp-track.is-mid > span { background: #d0a63a; }
+.party-hp-track.is-low > span { background: #cb4545; }
+
+#inventory-content[data-view="dex"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  align-content: start;
+  gap: 8px;
+}
+#inventory-content[data-view="dex"] > .inventory-section-title,
+#inventory-content[data-view="dex"] > .inventory-line { grid-column: 1 / -1; }
+#inventory-content[data-view="dex"] > .inventory-pokemon-row {
+  display: flex;
+  width: 100%;
+  min-height: 58px;
+  gap: 7px;
+  margin: 0;
+  padding: 5px 8px;
+}
+#inventory-content[data-view="dex"] .inventory-dex-sprite { flex-basis: 46px; width: 46px; height: 46px; }
+#inventory-content[data-view="dex"] > .inventory-pokemon-row > span { color: #303640; font: 700 12px Arial, sans-serif; }
+.inventory-team-grid { gap: 8px; }
+.inventory-pokemon-row.inventory-team-card { min-height: 86px; gap: 9px; padding: 8px 10px; }
+.inventory-team-card > img { width: 52px; height: 52px; }
+.inventory-pokemon-info { gap: 4px; }
+.inventory-team-hp-track { height: 10px; }
+
+@media (max-width: 700px) {
+  .page-shell { grid-template-rows: 48px minmax(0, 1fr); }
+  .topbar { height: 48px; min-height: 48px; padding: 5px 10px; }
+  .header-wordmark { height: 30px; }
+  #game { height: 100%; }
+}
+@media (max-width: 600px) {
+  .game-player-card { top: 7px; left: 7px; width: min(148px, 39vw); min-height: 56px; }
+  .party-indicator { top: 7px; left: calc(7px + min(148px, 39vw) + 8px); max-width: calc(100% - min(148px, 39vw) - 22px); }
+  .party-slot { flex-basis: 46px; width: 46px; height: 50px; }
+  .party-sprite { height: 36px; }
+}
+@media (max-height: 520px) {
+  .page-shell { grid-template-rows: 42px minmax(0, 1fr); }
+  .topbar { height: 42px; min-height: 42px; }
+}
+
+/* Tema escuro padrão para o jogo e todas as telas de conta. */
+html, body, .page-shell, .game-layout, .game-frame, #game {
+  background: #08090b;
+  color: #f1eee8;
+}
+html { color-scheme: dark; }
+.topbar { border-bottom-color: #49383a; background: #0c0d0f; }
+#auth-screen, #account-screen, #inventory-screen, #starter-screen {
+  background: #050607eF;
+  color: #f1eee8;
+}
+#auth-screen .auth-panel, #account-screen .account-panel,
+#inventory-screen .inv-panel, #starter-screen .starter-panel {
+  border-color: #483b3d;
+  background: #111214;
+  box-shadow: 0 12px 36px #0009;
+  color: #f1eee8;
+}
+#auth-screen .auth-showcase, #auth-screen .auth-form-panel,
+#account-screen .account-header, #account-screen .account-content,
+#account-screen .account-card, #account-screen .account-sidebar, #account-screen .account-footer,
+#inventory-screen .inv-header, #inventory-screen .inv-tabs, #inventory-screen .inv-content,
+#starter-screen .starter-header, #starter-screen .starter-body, #starter-screen .starter-footer {
+  background-color: #111214;
+  color: #f1eee8;
+}
+#auth-screen .auth-title, #auth-screen h1, #auth-screen .auth-label,
+#account-screen .account-header strong, #account-screen .account-section-heading strong,
+#account-screen .account-info-row > strong, #account-screen .account-id-row strong,
+#account-screen .account-location-row strong, #account-screen .account-character-caption strong,
+#inventory-screen .inv-header h2, #inventory-screen .inventory-section-title,
+#inventory-screen .inventory-pocket-title, #inventory-screen .inventory-item-copy strong,
+#inventory-screen .inventory-pokemon-title strong, #starter-screen .starter-header strong,
+#starter-screen .starter-region-bar strong { color: #f1eee8; }
+#account-screen .account-header span:not(.account-header-tag),
+#account-screen .account-header-subtitle, #account-screen .account-info-row > span,
+#account-screen .account-id-row span, #account-screen .account-stat > small,
+#account-screen .account-photo-hint, #account-screen .account-security-intro,
+#account-screen .account-security-note, #inventory-screen .inv-header span,
+#inventory-screen .inventory-line, #inventory-screen .inventory-pocket-empty,
+#inventory-screen .inventory-item-copy > span, #inventory-screen .inventory-team-hp-row,
+#starter-screen .starter-header span, #starter-screen .starter-region-bar span {
+  color: #b8b2aa;
+}
+#auth-screen input, #account-screen input {
+  border-color: #51464a;
+  background: #0a0b0d;
+  color: #f1eee8;
+}
+#auth-screen .auth-tab, #account-screen .account-nav-button,
+#account-screen .gender-option, #account-screen .character-option,
+#inventory-screen .inv-tab, #inventory-screen .inv-close,
+#starter-screen .starter-gen-tab {
+  border-color: #493d40;
+  background: #1b1c1f;
+  box-shadow: none;
+  color: #e9e4dc;
+}
+#account-screen .account-nav-button.is-active, #account-screen .gender-option[aria-pressed="true"],
+#account-screen .character-option[aria-checked="true"],
+#inventory-screen .inv-tab.active, #inventory-screen .inv-tab[aria-selected="true"],
+#starter-screen .starter-gen-tab.is-active {
+  border-color: #b52a31;
+  background: #541b20;
+  color: #fff1e7;
+}
+#account-screen .account-character-preview-card, #account-screen .account-character-controls > .account-card,
+#account-screen .account-stat, #account-screen .account-location-row,
+#account-screen .account-character-scene {
+  border-color: #41393b;
+  background-color: #191a1d;
+}
+#account-screen .account-character-caption span, #account-screen .account-character-caption small,
+#account-screen .account-character-profile-card .account-field-label,
+#account-screen .account-character-options-card .account-section-heading,
+#account-screen .character-option span, #account-screen .account-field-label,
+#account-screen .account-avatar-copy small { color: #b8b2aa; }
+#account-screen .account-header-tag { border-color: #493d40; background: #202124; color: #c4beb6; }
+#account-screen .account-avatar-copy strong, #account-screen .account-stat > strong,
+#account-screen .account-character-caption strong, #account-screen .character-option strong { color: #f1eee8; }
+#account-screen .account-info-row, #account-screen .account-location-row { border-color: #393538; }
+#account-screen .account-divider { background: #393538; }
+#account-screen .account-sidebar-mark { background: #202124; color: #4a4748; }
+#auth-screen h1, #auth-screen .auth-label, #auth-screen .auth-password-hint,
+#auth-screen .auth-showcase-copy, #auth-screen .auth-form-panel { color: #f1eee8; }
+#auth-screen .auth-tab.is-active { border-color: #b52a31; background: #541b20; color: #fff1e7; }
+#auth-screen input::placeholder, #account-screen input::placeholder { color: #88847f; }
+#starter-screen .starter-header strong { color: #f1eee8; }
+#starter-screen .starter-summary, #starter-screen .starter-error { color: #c4beb6; }
+#starter-screen .starter-option { border-color: #41393b; background: #191a1d; color: #f1eee8; }
+#starter-screen .starter-option[aria-checked="true"] { border-color: #b52a31; background: #35191c; color: #fff1e7; }
+#account-screen .account-footer-button.account-back, #starter-screen .starter-cancel {
+  border-color: #493d40; background: #1b1c1f; color: #f1eee8;
+}
+#account-screen .account-footer, #account-screen .account-sidebar { border-color: #393538; }
+#account-screen .account-status { color: #f08b87; }
+#account-screen .account-avatar-frame { background: #202124; }
+
+#inventory-screen .inv-header { border-bottom-color: #493d40; }
+#inventory-screen .inv-tabs { border-bottom-color: #393538; }
+#inventory-screen .tab-icon { color: #d2ad50; }
+#inventory-screen .inv-content { border-color: #393538; background: #111214; }
+#inventory-screen .inventory-section-title { border-left-color: #b52a31; background: #211719; color: #f1eee8; }
+#inventory-screen .inventory-item-row, #inventory-screen .inventory-pokemon-row,
+#inventory-screen .inventory-trainer-card, #inventory-screen .inventory-team-card,
+#inventory-screen .inventory-pocket, #inventory-screen .inventory-pocket-title {
+  border-color: #41393b;
+  background-color: #191a1d;
+  color: #f1eee8;
+}
+#inventory-screen .inventory-pocket-title { border-left-color: #b18b36; background: #211d17; color: #e7ce86; }
+#inventory-screen .inventory-item-sprite { border-color: #494144; background: #0d0e10; }
+#inventory-screen .inventory-item-quantity { border-color: #604e2d; background: #211b10; color: #f0d276; }
+#inventory-screen .inventory-pokemon-title > span { color: #e0c873; }
+#inventory-screen .inventory-team-card { background: #191a1d; }
+#inventory-screen .inventory-team-hp-track {
+  position: relative;
+  box-sizing: border-box;
+  height: 12px;
+  border-color: #514942;
+  background: #08090b;
+}
+#inventory-screen .inventory-team-hp-track > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+#inventory-screen .inventory-team-hp-track:not(.is-mid):not(.is-low) > span { background: linear-gradient(90deg, #78db67, #33c66c); }
+#inventory-screen .inventory-team-hp-track.is-mid > span { background: linear-gradient(90deg, #ffe05a, #f4a51b); }
+#inventory-screen .inventory-team-hp-track.is-low > span { background: linear-gradient(90deg, #ff8a56, #ed3542); }
+#inventory-screen .inventory-team-hp-row strong { color: #fff; }
+#inventory-screen .inventory-pokemon-state { border-color: #494144; background: #222326; color: #ded8ce; }
+#inventory-screen .inventory-pokemon-state.is-healthy { border-color: #45643c; background: #142014; color: #a9e68c; }
+#inventory-screen .inventory-pokemon-state.is-fainted, #inventory-screen .inventory-pokemon-state.is-negative { border-color: #8b3935; background: #321719; color: #ffaaa0; }
+#inventory-screen .inventory-trainer-avatar { border-color: #d7b84c; }
+#inventory-screen .inv-footer { border-top-color: #393538; color: #b8b2aa; }
+#inventory-screen .inv-close kbd { border-color: #554633; background: #252018; color: #e5ce85; }
+#inventory-content[data-view="dex"] > .inventory-pokemon-row > span { color: #f1eee8; }
+
+.game-player-card, .party-indicator, .money-indicator, .game-quick-menu button {
+  border-color: #493d40;
+  background-color: #111214ed;
+  color: #f1eee8;
+  box-shadow: 0 2px 8px #0008;
+}
+.game-player-card { border-radius: 8px; }
+.game-player-card small { color: #c2bbb2; }
+.game-quick-menu button { border-left-color: #ad3439; background: #111214ed; }
+.game-quick-menu button > span { background: #2a191b; color: #f08b87; }
+.money-indicator { background: #111214ed; color: #f1eee8; }
+.party-slot { border-color: #414144; background: #191a1d; box-shadow: 0 1px 4px #0008; }
+.party-hp-track { background: #34363b; }
