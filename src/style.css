@@ -279,6 +279,100 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
   .page-footer { font-size: 7px; }
 }
 
+/* Bigger type, roomier trainer picker and centered game overlays. */
+.topbar-tag { font-size: 16px; }
+.frame-caption { font-size: 16px; }
+.page-footer { font-size: 13px; }
+.menu-card { width: min(100%, 700px); gap: 12px; padding: 16px 18px; }
+.menu-overline { font-size: clamp(13px, 1.75vw, 18px); }
+.menu-btn { min-height: 50px; padding: 0 17px; font-size: clamp(12px, 1.6vw, 17px); }
+.menu-help { font-size: 16px; }
+.menu-footer { font-size: clamp(12px, 1.45vw, 16px); }
+.trainer-chip em { font-size: 12px; }
+.trainer-chip strong { font-size: 17px; }
+.control-hints { right: 14px; width: min(760px, 72%); min-height: 46px; font-size: 18px; white-space: normal; line-height: 1.3; }
+.money-indicator { font-size: 22px; }
+
+.cust-panel { width: min(96%, 1040px); height: min(94%, 720px); }
+.cust-header { min-height: 72px; }
+.cust-header img { width: 50px; height: 50px; }
+.cust-header strong { font-size: clamp(16px, 2vw, 22px); }
+.cust-header span { font-size: clamp(12px, 1.35vw, 16px); }
+.cust-body { grid-template-columns: minmax(220px, .72fr) 1.28fr; gap: 22px; padding: 22px; }
+.preview-card { min-height: 360px; padding: 18px; }
+.preview-stage { min-height: 245px; }
+.preview-canvas { width: 72px; height: 144px; transform: translateY(-4px); }
+.preview-shadow { bottom: 39px; width: 38px; height: 11px; }
+.preview-name { font-size: 18px; }
+.preview-class { font-size: 13px; }
+.field-label { margin-bottom: 9px; font-size: 13px; }
+.name-input { height: 52px; padding: 0 13px; font-size: 18px; }
+.mini-btn { width: 52px; font-size: 21px; }
+.field-hint { min-height: 17px; margin: 6px 0 15px; font-size: 11px; }
+.gender-picker { display: flex; flex-wrap: wrap; gap: 9px; margin: 0 0 16px; padding: 0; border: 0; }
+.gender-picker legend { flex: 0 0 100%; padding: 0; }
+.gender-option { min-height: 42px; padding: 0 13px; border: 2px solid #617e91; background: #d9edf2; color: var(--ink); font: 900 14px 'Courier New', monospace; cursor: pointer; }
+.gender-option[aria-pressed="true"] { border: 3px solid #174e91; background: var(--gold); box-shadow: 2px 2px 0 #a4591e; }
+.character-label { margin-top: 2px; font-size: 14px; }
+.character-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-height: 380px; overflow-y: auto; padding: 3px 5px 4px 2px; }
+.character-option { grid-template-columns: 52px 1fr; min-height: 88px; gap: 5px 12px; padding: 8px 11px; }
+.character-portrait { width: 42px; height: 72px; }
+.character-option strong { font-size: 13px; }
+.character-option span { font-size: 10px; }
+.cust-actions { padding: 13px 18px; }
+
+.inv-header strong { font-size: clamp(16px, 2.45vw, 23px); }
+.inv-header span { font-size: clamp(12px, 1.55vw, 16px); }
+.inv-tab { font-size: 16px; }
+.tab-icon { font-size: 20px; }
+.inv-footer { font-size: 14px; }
+.inventory-section-title { font-size: clamp(16px, 2.45vw, 25px); }
+.inventory-line { font-size: clamp(14px, 1.95vw, 20px); }
+.inventory-item-row, .inventory-pokemon-row { font-size: clamp(13px, 1.8vw, 18px); }
+
+@media (max-width: 650px) {
+  .cust-panel { width: 97%; height: 96%; }
+  .cust-body { grid-template-columns: 1fr; gap: 13px; padding: 12px; }
+  .preview-card { min-height: 170px; flex-direction: row; gap: 16px; }
+  .preview-stage { flex: 0 0 126px; min-height: 145px; }
+  .preview-canvas { width: 56px; height: 112px; }
+  .preview-shadow { bottom: 21px; }
+  .preview-name { font-size: 16px; }
+  .character-grid { max-height: 250px; }
+  .character-option { min-height: 76px; }
+  .gender-option { min-height: 38px; font-size: 12px; }
+  .control-hints { width: 68%; min-height: 40px; font-size: 12px; }
+}
+@media (max-width: 520px) {
+  .topbar-tag, .frame-caption, .page-footer { font-size: 11px; }
+  .menu-card { gap: 8px; padding: 10px; }
+  .menu-overline { font-size: 12px; }
+  .menu-btn { min-height: 39px; padding: 0 9px; font-size: 10px; }
+  .menu-help { font-size: 10px; }
+  .menu-footer { font-size: 10px; }
+  .trainer-chip em { font-size: 8px; }
+  .trainer-chip strong { font-size: 12px; }
+  .control-hints { min-height: 34px; font-size: 9px; }
+  .money-indicator { font-size: 13px; }
+  .cust-header { min-height: 54px; }
+  .cust-header img { width: 36px; height: 36px; }
+  .cust-header strong { font-size: 14px; }
+  .cust-header span { font-size: 10px; }
+  .field-label { font-size: 11px; }
+  .name-input { height: 43px; font-size: 15px; }
+  .field-hint { font-size: 9px; }
+  .character-option { grid-template-columns: 42px 1fr; min-height: 66px; padding: 5px 7px; }
+  .character-portrait { width: 34px; height: 58px; }
+  .character-option strong { font-size: 11px; }
+  .character-option span { font-size: 8px; }
+  .inv-tab { font-size: 11px; }
+  .inv-footer { font-size: 9px; }
+  .inventory-section-title { font-size: 16px; }
+  .inventory-line { font-size: 13px; }
+  .inventory-item-row, .inventory-pokemon-row { font-size: 12px; }
+}
+
+
 /* Text and party inventory are larger while the map keeps its current scale. */
 .topbar-tag { font-size: 12px; }
 .frame-caption { font-size: 12px; }
@@ -345,6 +439,228 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
   .party-slot { min-height: 102px; }
 }
 
+/* Final sizing overrides: larger labels and trainer choices, with unclipped modal centering. */
+.party-indicator.is-hidden { visibility: hidden; }
+.topbar-tag { font-size: 16px; }
+.frame-caption { font-size: 16px; }
+.page-footer { font-size: 13px; }
+.menu-card { width: min(100%, 700px); gap: 12px; padding: 16px 18px; }
+.menu-overline { font-size: clamp(13px, 1.75vw, 18px); }
+.menu-btn { min-height: 50px; padding: 0 17px; font-size: clamp(12px, 1.6vw, 17px); }
+.menu-help { font-size: 16px; }
+.menu-footer { font-size: clamp(12px, 1.45vw, 16px); }
+.trainer-chip em { font-size: 12px; }
+.trainer-chip strong { font-size: 17px; }
+.control-hints { right: 14px; width: min(760px, 72%); min-height: 46px; font-size: 18px; white-space: normal; line-height: 1.3; }
+.money-indicator { font-size: 22px; }
+.cust-panel { width: min(96%, 1040px); height: min(94%, 720px); }
+.cust-header { min-height: 72px; }
+.cust-header img { width: 50px; height: 50px; }
+.cust-header strong { font-size: clamp(16px, 2vw, 22px); }
+.cust-header span { font-size: clamp(12px, 1.35vw, 16px); }
+.cust-body { grid-template-columns: minmax(220px, .72fr) 1.28fr; gap: 22px; padding: 22px; }
+.preview-card { min-height: 360px; padding: 18px; }
+.preview-stage { min-height: 245px; }
+.preview-canvas { width: 72px; height: 144px; transform: translateY(-4px); }
+.preview-shadow { bottom: 39px; width: 38px; height: 11px; }
+.preview-name { font-size: 18px; }
+.preview-class { font-size: 13px; }
+.field-label { margin-bottom: 9px; font-size: 13px; }
+.name-input { height: 52px; padding: 0 13px; font-size: 18px; }
+.mini-btn { width: 52px; font-size: 21px; }
+.field-hint { min-height: 17px; margin: 6px 0 15px; font-size: 11px; }
+.gender-picker { display: flex; flex-wrap: wrap; gap: 9px; margin: 0 0 16px; padding: 0; border: 0; }
+.gender-picker legend { flex: 0 0 100%; padding: 0; }
+.gender-option { min-height: 42px; padding: 0 13px; border: 2px solid #617e91; background: #d9edf2; color: var(--ink); font: 900 14px 'Courier New', monospace; cursor: pointer; }
+.gender-option[aria-pressed="true"] { border: 3px solid #174e91; background: var(--gold); box-shadow: 2px 2px 0 #a4591e; }
+.character-label { margin-top: 2px; font-size: 14px; }
+.character-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-height: 380px; overflow-y: auto; padding: 3px 5px 4px 2px; }
+.character-option { grid-template-columns: 52px 1fr; min-height: 88px; gap: 5px 12px; padding: 8px 11px; }
+.character-portrait { width: 42px; height: 72px; }
+.character-option strong { font-size: 13px; }
+.character-option span { font-size: 10px; }
+.cust-actions { padding: 13px 18px; }
+.inv-header strong { font-size: clamp(16px, 2.45vw, 23px); }
+.inv-header span { font-size: clamp(12px, 1.55vw, 16px); }
+.inv-tab { font-size: 16px; }
+.tab-icon { font-size: 20px; }
+.inv-footer { font-size: 14px; }
+.inventory-section-title { font-size: clamp(16px, 2.45vw, 25px); }
+.inventory-line { font-size: clamp(14px, 1.95vw, 20px); }
+.inventory-item-row, .inventory-pokemon-row { font-size: clamp(13px, 1.8vw, 18px); }
+@media (max-width: 650px) {
+  .cust-panel { width: 97%; height: 96%; }
+  .cust-body { grid-template-columns: 1fr; gap: 13px; padding: 12px; }
+  .preview-card { min-height: 170px; flex-direction: row; gap: 16px; }
+  .preview-stage { flex: 0 0 126px; min-height: 145px; }
+  .preview-canvas { width: 56px; height: 112px; }
+  .preview-shadow { bottom: 21px; }
+  .preview-name { font-size: 16px; }
+  .character-grid { max-height: 250px; }
+  .character-option { min-height: 76px; }
+  .gender-option { min-height: 38px; font-size: 12px; }
+  .control-hints { width: 68%; min-height: 40px; font-size: 12px; }
+}
+@media (max-width: 520px) {
+  .topbar-tag, .frame-caption, .page-footer { font-size: 11px; }
+  .menu-card { gap: 8px; padding: 10px; }
+  .menu-overline { font-size: 12px; }
+  .menu-btn { min-height: 39px; padding: 0 9px; font-size: 10px; }
+  .menu-help, .menu-footer { font-size: 10px; }
+  .trainer-chip em { font-size: 8px; }
+  .trainer-chip strong { font-size: 12px; }
+  .control-hints { min-height: 34px; font-size: 9px; }
+  .money-indicator { font-size: 13px; }
+  .cust-header { min-height: 54px; }
+  .cust-header img { width: 36px; height: 36px; }
+  .cust-header strong { font-size: 14px; }
+  .cust-header span { font-size: 10px; }
+  .field-label { font-size: 11px; }
+  .name-input { height: 43px; font-size: 15px; }
+  .field-hint { font-size: 9px; }
+  .character-option { grid-template-columns: 42px 1fr; min-height: 66px; padding: 5px 7px; }
+  .character-portrait { width: 34px; height: 58px; }
+  .character-option strong { font-size: 11px; }
+  .character-option span { font-size: 8px; }
+  .inv-tab { font-size: 11px; }
+  .inv-footer { font-size: 9px; }
+  .inventory-section-title { font-size: 16px; }
+  .inventory-line { font-size: 13px; }
+  .inventory-item-row, .inventory-pokemon-row { font-size: 12px; }
+}
+
+/* Party sprites sit in the center of oversized Poké Balls. */
+.party-indicator {
+  top: 20px;
+  left: 50%;
+  right: auto;
+  width: min(960px, 98%);
+  transform: translateX(-50%);
+}
+.party-grid { gap: 0; }
+.party-slot {
+  --party-ball-size: clamp(90px, 10.2vw, 138px);
+  min-height: calc(var(--party-ball-size) + 26px);
+}
+.party-ball {
+  top: 16px;
+  bottom: auto;
+  width: var(--party-ball-size);
+  height: var(--party-ball-size);
+  border-width: 6px;
+  box-shadow: 3px 4px 0 #07152f;
+}
+.party-ball-center {
+  width: calc(var(--party-ball-size) * .31);
+  height: calc(var(--party-ball-size) * .31);
+  border-width: 5px;
+}
+.party-sprite {
+  top: calc(16px + var(--party-ball-size) / 2);
+  bottom: auto;
+  left: 50%;
+  width: calc(var(--party-ball-size) * .8);
+  height: calc(var(--party-ball-size) * .8);
+  transform: translate(-50%, -50%);
+  z-index: 2;
+}
+@media (max-width: 520px) {
+  .party-indicator { top: 12px; width: 98%; }
+  .party-slot {
+    --party-ball-size: clamp(62px, 16.7vw, 86px);
+    min-height: calc(var(--party-ball-size) + 20px);
+  }
+  .party-ball { top: 10px; border-width: 4px; }
+  .party-ball-center { border-width: 4px; }
+  .party-sprite { top: calc(10px + var(--party-ball-size) / 2); }
+}
+
+/* Keep the six-ball HUD under the running label and prevent the controls from wrapping. */
+.party-indicator {
+  top: 78px;
+  left: auto;
+  right: 12px;
+  width: min(690px, calc(100% - 24px));
+  transform: none;
+}
+.party-grid { gap: 0; }
+.party-slot {
+  --party-ball-size: clamp(62px, 8vw, 100px);
+  min-height: calc(var(--party-ball-size) + 18px);
+}
+.party-ball {
+  top: 5px;
+  width: var(--party-ball-size);
+  height: var(--party-ball-size);
+  border: 2px solid rgb(255 248 220 / 24%);
+  background: rgb(255 248 220 / 14%);
+  box-shadow: none;
+}
+.party-slot.is-filled .party-ball {
+  border-color: rgb(255 248 220 / 58%);
+  background: rgb(255 248 220 / 38%);
+}
+.party-ball-center { display: none; }
+.party-sprite {
+  top: calc(5px + var(--party-ball-size) / 2);
+  width: calc(var(--party-ball-size) * .92);
+  height: calc(var(--party-ball-size) * .92);
+}
+.control-hints {
+  right: 10px;
+  bottom: 8px;
+  width: min(580px, calc(100% - 160px));
+  min-height: 30px;
+  padding: 4px 7px;
+  overflow: hidden;
+  justify-content: flex-end;
+  font-size: clamp(6px, .8vw, 11px);
+  text-align: right;
+  white-space: nowrap;
+  line-height: 1;
+}
+@media (max-width: 520px) {
+  .party-indicator { top: 68px; right: 6px; width: calc(100% - 12px); }
+  .party-slot {
+    --party-ball-size: clamp(54px, 12vw, 70px);
+    min-height: calc(var(--party-ball-size) + 14px);
+  }
+  .party-ball { top: 4px; border-width: 4px; }
+  .party-ball-center { border-width: 3px; }
+  .party-sprite { top: calc(4px + var(--party-ball-size) / 2); }
+  .control-hints { right: 6px; bottom: 6px; width: calc(100% - 145px); min-height: 26px; padding: 3px 4px; }
+}
+@media (max-width: 430px) {
+  .control-hints { font-size: 0; }
+  .control-hints::after {
+    content: 'WASD / SETAS  ·  SHIFT  ·  ESPAÇO  ·  SAÍDAS';
+    font: 900 7px 'Courier New', monospace;
+    white-space: nowrap;
+  }
+}
+
+/* Music controls in the trainer inventory. */
+.inv-tab[data-inventory-tab="settings"] .tab-text { font-size: .78em; line-height: 1.1; }
+.music-setting-toggle {
+  min-height: 48px;
+  margin: 8px 0 14px;
+  padding: 0 18px;
+  border: 3px solid var(--ink);
+  background: var(--gold);
+  color: var(--ink);
+  box-shadow: 3px 3px 0 #a4591e;
+  cursor: pointer;
+  font: 900 14px 'Courier New', monospace;
+}
+.music-setting-toggle:hover, .music-setting-toggle:focus-visible {
+  transform: translate(-2px, -2px);
+  outline: 3px dashed var(--blue);
+  outline-offset: 2px;
+}
+@media (max-width: 520px) {
+  .inv-tab[data-inventory-tab="settings"] .tab-text { font-size: 9px; }
+  .music-setting-toggle { min-height: 40px; padding: 0 12px; font-size: 11px; }
+}
 /* ============================================================================
    MODAL DE ESCOLHA DO POKÉMON INICIAL (LABORATÓRIO DO CARLOS HENRIQUE)
    ============================================================================ */

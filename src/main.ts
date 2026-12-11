@@ -26,7 +26,7 @@ import {
 } from './starters';
 import './style.css';
 import {
-  BADGES, BAG_POCKETS, CHARACTERS, drawSprite, getCharacter, loadTrainer,
+  BADGES, BAG_POCKETS, CHARACTERS, drawCharacterPortrait, getCharacter, loadTrainer, normalizeCharacterSheet,
   randomId, randomName, resolveSprites, sanitizeName, saveTrainer,
   type Trainer,
 } from './trainer';
@@ -38,6 +38,12 @@ const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 576;
 const POKEMON_DISPLAY_SIZE = 86;
 const LOADING_SCREEN_URL = '/anims/Poke%20Adventure%20%E2%80%93%20Tela%20de%20carregamento.html';
+const BATTLE_INTRO_URL = '/anims/Tela%20de%20versus%20pixel%20art.html';
+const BACKGROUND_MUSIC_URL = new URL('../sounds/Chill & Relaxing Pokémon Music Mix.mp3', import.meta.url).href;
+const INTRO_MUSIC_URL = new URL('../sounds/intro.mp3', import.meta.url).href;
+const BATTLE_MUSIC_URL = new URL('../sounds/batlle.mp3', import.meta.url).href;
+const BUTTON_CLICK_URL = new URL('../sounds/menubuttomclick.mp3', import.meta.url).href;
+const BATTLE_START_URL = new URL('../sounds/battlestart.mp3', import.meta.url).href;
 const GRASS_INDEX = 95; // Phaser preserves Tiled's global tile ID (GID).
 const ROUTE103_DEAD_END_PATH_TILES = new Set([2490, 2714, 2715, 2716]);
 // Compact Hoenn-style station placed above Route 103's existing eastbound trail.
@@ -75,7 +81,7 @@ const LOCATIONS: Record<string, { file: string; title: string }> = {
 };
 
 type LocationId = keyof typeof LOCATIONS & string;
-type InventoryTab = 'profile' | 'team' | 'bag' | 'dex' | 'map';
+type InventoryTab = 'profile' | 'team' | 'bag' | 'dex' | 'map' | 'settings';
 type Side = 'north' | 'south' | 'east' | 'west';
 type Exit = { location: LocationId; entry: Side };
 const EXITS: Record<string, Partial<Record<Side, Exit>>> = {};
@@ -275,9 +281,20 @@ class RouteScene extends Phaser.Scene {
   private openingScreen?: HTMLElement;
   private loadingScreen?: HTMLElement;
   private loadingFrame?: HTMLIFrameElement;
+  private battleIntroScreen?: HTMLElement;
+  private battleIntroFrame?: HTMLIFrameElement;
   private trainer?: Trainer;
   private money = STARTING_MONEY;
+  private bgMusic?: HTMLAudioElement;
+  private battleMusic?: HTMLAudioElement;
+  private battleStartSound?: HTMLAudioElement;
+  private buttonClickSound?: HTMLAudioElement;
+  private activeMusic?: HTMLAudioElement;
+  private hoverAudioContext?: AudioContext;
+  private lastHoverSoundAt = 0;
+  private musicMuted = false;
   private selectedCharacter = 'brendan';
+  private selectedGender: 'M' | 'F' = 'M';
   private startAfterCustomize = false;
   private discoveredPokemon = new Set<number>();
   private savedOverworldPosition?: { x: number; y: number; width: number; height: number };
@@ -285,6 +302,8 @@ class RouteScene extends Phaser.Scene {
   private stationArt?: Phaser.GameObjects.Container;
   private battleOpen = false;
   private pendingEncounter: PendingEncounter | null = null;
+  private pendingBattleIntro: PendingEncounter | null = null;
+  private battleIntroTimeout?: number;
   private messageBox?: Phaser.GameObjects.Container;
   private lastEncounter = 0;
   private lastWildId?: number;
@@ -313,6 +332,10 @@ class RouteScene extends Phaser.Scene {
     this.load.spritesheet('player-brendan-running', '/assets/brendan-running-alpha.png', { frameWidth: 16, frameHeight: 32 });
     for (const character of CHARACTERS) {
       if (character.id === 'brendan') continue;
+      if (character.sheet) {
+        this.load.image(`character-art-${character.id}`, character.walkFile);
+        continue;
+      }
       this.load.spritesheet(`player-${character.id}`, character.walkFile, { frameWidth: 16, frameHeight: 32 });
       this.load.spritesheet(`player-${character.id}-running`, character.runFile, { frameWidth: 16, frameHeight: 32 });
     }
@@ -322,18 +345,20 @@ class RouteScene extends Phaser.Scene {
     this.battleOverlay = new BattleArena('battle-root');
     this.cameras.main.setBackgroundColor('#78a665');
     this.scale.on('resize', () => this.updateMapZoom());
+    this.prepareCharacterSheets();
     this.createPlayerAnimations();
     this.createPokemonAnimations();
     this.createLocationMap('littleroot');
     this.locationLabel = this.add.text(26, 22, '', {
-      fontFamily: 'monospace', fontSize: '15px', color: '#f3f3d8',
+      fontFamily: 'monospace', fontSize: '20px', color: '#f3f3d8',
       backgroundColor: '#203c32dd', padding: { x: 10, y: 7 },
     }).setDepth(20).setScrollFactor(0);
     this.updateLocationLabel();
     this.runStateLabel = this.add.text(VIEW_WIDTH - 168, 22, 'CORRIDA OFF', {
-      fontFamily: 'monospace', fontSize: '13px', color: '#f3f3d8',
+      fontFamily: 'monospace', fontSize: '17px', color: '#f3f3d8',
       backgroundColor: '#203c32dd', padding: { x: 9, y: 7 },
-    }).setDepth(20).setScrollFactor(0);
+    }).setOrigin(1, 0).setDepth(20).setScrollFactor(0);
+    this.positionHudLabels();
     // Start beside the house path, not on top of the fixed map-person marker.
     this.createPlayer(10 * TILE + TILE / 2, 13 * TILE + TILE / 2);
     this.setupTitleMenu();
@@ -367,7 +392,7 @@ class RouteScene extends Phaser.Scene {
       });
       for (const key of ['LEFT', 'RIGHT', 'Q', 'E']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
         if (!this.inventoryOpen || this.isTextEntry(event.target)) return;
-        const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'map'];
+        const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'map', 'settings'];
         const step = key === 'LEFT' || key === 'Q' ? -1 : 1;
         this.inventoryTab = tabs[(tabs.indexOf(this.inventoryTab) + step + tabs.length) % tabs.length];
         this.renderInventoryTab();
@@ -399,15 +424,22 @@ class RouteScene extends Phaser.Scene {
     this.loadingScreen = document.getElementById('loading-screen') ?? undefined;
     this.loadingFrame = document.getElementById('loading-frame') as HTMLIFrameElement | null ?? undefined;
     const openingFrame = document.getElementById('opening-frame') as HTMLIFrameElement | null;
+    this.battleIntroScreen = document.getElementById('battle-intro-screen') ?? undefined;
+    this.battleIntroFrame = document.getElementById('battle-intro-frame') as HTMLIFrameElement | null ?? undefined;
     window.addEventListener('message', (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
       if (event.source === openingFrame?.contentWindow && event.data?.type === 'pokeadventure:intro-finished') {
+        openingFrame.contentWindow?.postMessage({ type: 'pokeadventure:stop-intro-music' }, window.location.origin);
         if (this.openingScreen) this.openingScreen.hidden = true;
         this.titleScreen?.classList.remove('is-hidden');
         this.menuOpen = true;
+        this.startBackgroundMusic();
       }
       if (event.source === this.loadingFrame?.contentWindow && event.data?.type === 'pokeadventure:loaded') {
         this.finishLoading();
+      }
+      if (event.source === this.battleIntroFrame?.contentWindow && event.data?.type === 'pokeadventure:battle-intro-finished') {
+        this.finishBattleIntro();
       }
     });
     this.startButton = document.getElementById('start-button') as HTMLButtonElement | null ?? undefined;
@@ -417,6 +449,13 @@ class RouteScene extends Phaser.Scene {
     this.inventoryScreen = document.getElementById('inventory-screen') ?? undefined;
     this.inventoryContent = document.getElementById('inventory-content') ?? undefined;
     this.partyGrid = document.getElementById('party-grid') ?? undefined;
+    this.setupAudio();
+    if (openingFrame) {
+      const introUrl = new URL('/anims/Poke%20Adventure%20%E2%80%93%20Anima%C3%A7%C3%A3o%20de%20abertura.html', window.location.origin);
+      introUrl.searchParams.set('music', INTRO_MUSIC_URL);
+      introUrl.searchParams.set('muted', this.musicMuted ? '1' : '0');
+      openingFrame.src = introUrl.pathname + introUrl.search;
+    }
     this.starterScreen = document.getElementById('starter-screen') ?? undefined;
     document.getElementById('starter-close')?.addEventListener('click', () => this.closeStarterModal());
     document.getElementById('starter-cancel')?.addEventListener('click', () => this.closeStarterModal());
@@ -425,16 +464,32 @@ class RouteScene extends Phaser.Scene {
     this.loadMoney();
     this.trainer = loadTrainer();
     this.selectedCharacter = this.trainer?.character ?? 'brendan';
+    this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
     this.updateTrainerDisplays();
     this.applyTrainerCharacter();
+    this.renderGenderOptions();
     this.renderCharacterGrid();
     document.getElementById('customize-button')?.addEventListener('click', () => this.openCustomization(false));
     document.getElementById('trainer-chip')?.addEventListener('click', () => this.openCustomization(false));
     document.getElementById('random-name')?.addEventListener('click', () => {
       const input = document.getElementById('trainer-name') as HTMLInputElement | null;
       if (input) input.value = randomName();
+      this.updateNamePreview();
     });
     document.getElementById('trainer-name')?.addEventListener('input', () => this.updateNamePreview());
+    document.querySelectorAll<HTMLButtonElement>('[data-gender]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const gender = button.dataset.gender;
+        if (gender !== 'M' && gender !== 'F') return;
+        this.selectedGender = gender;
+        if (getCharacter(this.selectedCharacter).gender !== gender) {
+          this.selectedCharacter = CHARACTERS.find((character) => character.gender === gender)?.id ?? this.selectedCharacter;
+        }
+        this.renderGenderOptions();
+        this.renderCharacterGrid();
+        this.updateNamePreview();
+      });
+    });
     document.getElementById('customize-cancel')?.addEventListener('click', () => this.closeCustomization());
     document.getElementById('customize-confirm')?.addEventListener('click', () => this.confirmCustomization());
     document.querySelectorAll<HTMLButtonElement>('[data-inventory-tab]').forEach((button) => {
@@ -450,6 +505,7 @@ class RouteScene extends Phaser.Scene {
 
     this.startButton.addEventListener('click', () => {
       if (this.gameStarted) {
+        this.startBackgroundMusic();
         this.menuOpen = false;
         this.titleScreen!.classList.add('is-hidden');
         return;
@@ -462,6 +518,88 @@ class RouteScene extends Phaser.Scene {
       helpPanel.hidden = !helpPanel.hidden;
       helpButton.setAttribute('aria-expanded', String(!helpPanel.hidden));
     });
+  }
+
+  private setupAudio() {
+    this.bgMusic = new Audio(BACKGROUND_MUSIC_URL);
+    this.bgMusic.loop = true;
+    this.bgMusic.volume = 0.12;
+    this.battleMusic = new Audio(BATTLE_MUSIC_URL);
+    this.battleMusic.loop = true;
+    this.battleMusic.volume = 0.16;
+    this.battleStartSound = new Audio(BATTLE_START_URL);
+    this.battleStartSound.volume = 0.48;
+    try { this.musicMuted = localStorage.getItem('pokeadventure:music-muted') === 'true'; } catch { this.musicMuted = false; }
+    this.bgMusic.muted = this.musicMuted;
+    this.battleMusic.muted = this.musicMuted;
+    this.buttonClickSound = new Audio(BUTTON_CLICK_URL);
+    this.buttonClickSound.volume = 0.45;
+    document.addEventListener('click', (event) => {
+      if (event.target instanceof Element && event.target.closest('button')) this.playButtonClick();
+    }, true);
+    document.addEventListener('pointerover', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest('button');
+      if (!button || (event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) return;
+      this.playButtonHover();
+    }, true);
+  }
+
+  private startBackgroundMusic() {
+    this.playMusic(this.bgMusic);
+  }
+
+  private startBattleMusic() {
+    this.playMusic(this.battleMusic);
+  }
+
+  private playMusic(track?: HTMLAudioElement) {
+    if (!track) return;
+    if (this.activeMusic !== track) {
+      this.activeMusic?.pause();
+      this.activeMusic = track;
+    }
+    track.muted = this.musicMuted;
+    if (this.musicMuted || !track.paused) return;
+    void track.play().catch(() => { /* O navegador pode bloquear até haver interação. */ });
+  }
+
+  private playButtonClick() {
+    if (!this.buttonClickSound) return;
+    this.buttonClickSound.currentTime = 0;
+    void this.buttonClickSound.play().catch(() => { /* Mantém a interface utilizável se o áudio falhar. */ });
+  }
+
+  private playButtonHover() {
+    const AudioContextClass = window.AudioContext;
+    if (!AudioContextClass || performance.now() - this.lastHoverSoundAt < 70) return;
+    this.lastHoverSoundAt = performance.now();
+    this.hoverAudioContext ??= new AudioContextClass();
+    const context = this.hoverAudioContext;
+    if (context.state === 'suspended') void context.resume();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    const now = context.currentTime;
+    oscillator.type = 'square';
+    oscillator.frequency.setValueAtTime(880, now);
+    oscillator.frequency.exponentialRampToValueAtTime(660, now + 0.045);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.025, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start(now);
+    oscillator.stop(now + 0.06);
+  }
+
+  private toggleBackgroundMusic() {
+    this.musicMuted = !this.musicMuted;
+    if (this.bgMusic) this.bgMusic.muted = this.musicMuted;
+    if (this.battleMusic) this.battleMusic.muted = this.musicMuted;
+    (document.getElementById('opening-frame') as HTMLIFrameElement | null)?.contentWindow?.postMessage({ type: 'pokeadventure:set-intro-muted', muted: this.musicMuted }, window.location.origin);
+    try { localStorage.setItem('pokeadventure:music-muted', String(this.musicMuted)); } catch { /* preferência temporária */ }
+    if (this.musicMuted) this.activeMusic?.pause();
+    else if (this.gameStarted) this.playMusic(this.activeMusic ?? this.bgMusic);
+    this.renderInventoryTab();
   }
 
   private beginGame() {
@@ -489,6 +627,8 @@ class RouteScene extends Phaser.Scene {
     const input = document.getElementById('trainer-name') as HTMLInputElement | null;
     if (input) input.value = this.trainer?.name ?? randomName();
     this.selectedCharacter = this.trainer?.character ?? this.selectedCharacter;
+    this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
+    this.renderGenderOptions();
     this.renderCharacterGrid();
     this.customizeScreen.hidden = false;
     this.titleScreen?.classList.add('is-hidden');
@@ -506,7 +646,7 @@ class RouteScene extends Phaser.Scene {
     const grid = document.getElementById('character-grid');
     if (!grid) return;
     grid.replaceChildren();
-    for (const character of CHARACTERS) {
+    for (const character of CHARACTERS.filter((option) => option.gender === this.selectedGender)) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'character-option';
@@ -522,6 +662,8 @@ class RouteScene extends Phaser.Scene {
       button.append(canvas, label, tagline);
       button.addEventListener('click', () => {
         this.selectedCharacter = character.id;
+        this.selectedGender = character.gender;
+        this.renderGenderOptions();
         this.renderCharacterGrid();
         this.updateNamePreview();
       });
@@ -533,7 +675,7 @@ class RouteScene extends Phaser.Scene {
   private drawCharacter(canvas: HTMLCanvasElement, characterId: string) {
     const character = getCharacter(characterId);
     const image = new Image();
-    const draw = (source: HTMLImageElement, tint?: number) => drawSprite(canvas, source, tint);
+    const draw = (source: HTMLImageElement) => drawCharacterPortrait(canvas, source, character);
     image.onload = () => draw(image);
     image.onerror = () => {
       const fallback = new Image();
@@ -541,6 +683,38 @@ class RouteScene extends Phaser.Scene {
       fallback.src = '/assets/brendan-walking-alpha.png';
     };
     image.src = character.walkFile;
+  }
+
+  private renderGenderOptions() {
+    document.querySelectorAll<HTMLButtonElement>('[data-gender]').forEach((button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.gender === this.selectedGender));
+    });
+  }
+
+  /** Converts the supplied lime-backed sheets to clean, animated 16×32 game textures. */
+  private prepareCharacterSheets() {
+    for (const character of CHARACTERS) {
+      if (!character.sheet) continue;
+      const sourceTexture = this.textures.get(`character-art-${character.id}`);
+      const source = sourceTexture.getSourceImage() as HTMLImageElement;
+      const normalized = normalizeCharacterSheet(character, source);
+      if (!normalized) continue;
+      for (const suffix of ['', '-running']) {
+        const key = `player-${character.id}${suffix}`;
+        if (this.textures.exists(key)) this.textures.remove(key);
+        const texture = this.textures.addCanvas(key, normalized);
+        if (!texture) continue;
+        const context = texture.getContext();
+        context.imageSmoothingEnabled = false;
+        context.drawImage(normalized, 0, 0);
+        for (let frame = 0; frame < character.sheet.columns * character.sheet.rows; frame++) {
+          const column = frame % character.sheet.columns;
+          const row = Math.floor(frame / character.sheet.columns);
+          texture.add(frame, 0, column * 16, row * 32, 16, 32);
+        }
+        texture.refresh();
+      }
+    }
   }
 
   private updateNamePreview() {
@@ -565,13 +739,16 @@ class RouteScene extends Phaser.Scene {
       input?.focus();
       return;
     }
-    this.trainer = { name, character: getCharacter(this.selectedCharacter).id, id: this.trainer?.id ?? randomId() };
+    this.trainer = { name, character: getCharacter(this.selectedCharacter).id, gender: this.selectedGender, id: this.trainer?.id ?? randomId() };
     saveTrainer(this.trainer);
     this.applyTrainerCharacter();
     this.updateTrainerDisplays();
     const start = this.startAfterCustomize;
     this.closeCustomization();
-    if (start) this.beginGame();
+    if (start) {
+      this.startBackgroundMusic();
+      this.beginGame();
+    }
   }
 
   private applyTrainerCharacter() {
@@ -579,7 +756,9 @@ class RouteScene extends Phaser.Scene {
     this.selectedCharacter = character.id;
     if (!this.playerSprite) return;
     const sprites = resolveSprites(this.textures, character);
-    this.playerSprite.setTexture(sprites.walk, 0);
+    const idleFrame = this.facingFrame === 1 ? character.frames.up[0]
+      : this.facingFrame === 2 ? character.frames.side[0] : character.frames.down[0];
+    this.playerSprite.setTexture(sprites.walk, idleFrame);
     sprites.tint === undefined ? this.playerSprite.clearTint() : this.playerSprite.setTint(sprites.tint);
   }
 
@@ -638,7 +817,7 @@ class RouteScene extends Phaser.Scene {
       ball.append(center);
       slot.append(ball);
 
-      if (pokemon?.is_active) {
+      if (pokemon) {
         const sprite = document.createElement('img');
         sprite.className = 'party-sprite';
         sprite.src = pokemon.species.sprite_icon_url;
@@ -690,6 +869,7 @@ class RouteScene extends Phaser.Scene {
     const collision = tilemap.createLayer('collision', tileset, 0, 0);
     if (!collision) throw new Error(`Camada de colisão ausente em ${locationId}.`);
     this.collisionLayer = collision.setScale(MAP_SCALE).setVisible(false);
+    this.collisionLayer.setCollision(1, true, true);
     this.mapLayers.push(this.collisionLayer);
     this.mapWidth = tilemap.width;
     this.mapHeight = tilemap.height;
@@ -712,6 +892,25 @@ class RouteScene extends Phaser.Scene {
     if (this.inBuildingInterior || !this.mapWidth || !this.scale.width) return;
     const mapPixelWidth = this.mapWidth * TILE;
     this.cameras.main.setZoom(Math.max(1, this.scale.width / mapPixelWidth));
+    this.positionHudLabels();
+  }
+
+  /** Keep corner labels pinned to the visible canvas while the map camera zooms. */
+  private positionHudLabels() {
+    const zoom = Math.max(0.01, this.cameras.main.zoom);
+    const centerX = this.scale.width / 2, centerY = this.scale.height / 2;
+    const point = (screenX: number, screenY: number) => ({
+      x: centerX + (screenX - centerX) / zoom,
+      y: centerY + (screenY - centerY) / zoom,
+    });
+    if (this.locationLabel) {
+      const p = point(24, 24);
+      this.locationLabel.setPosition(p.x, p.y);
+    }
+    if (this.runStateLabel) {
+      const p = point(this.scale.width - 24, 24);
+      this.runStateLabel.setPosition(p.x, p.y);
+    }
   }
 
   private loadMoney() {
@@ -811,7 +1010,7 @@ class RouteScene extends Phaser.Scene {
     g.fillStyle(0x49392e).fillRect(signX + 5, platformY - 12, 38, 44);
     g.fillStyle(0xe7d9b5).fillRect(signX + 9, platformY - 8, 30, 26);
     station.add(this.add.text(signX + 24, platformY + 5, 'STATION', {
-      fontFamily: 'monospace', fontSize: '8px', color: '#293e3c', fontStyle: 'bold',
+      fontFamily: 'monospace', fontSize: '10px', color: '#293e3c', fontStyle: 'bold',
     }).setOrigin(0.5));
     g.fillStyle(0x49392e).fillRect(signX + 22, platformY + 18, 5, 17);
 
@@ -831,7 +1030,7 @@ class RouteScene extends Phaser.Scene {
     g.fillStyle(0xe7c45b).fillRect(doorLocalX - 2, 118, 4, 4);
     g.fillStyle(0xe5d0a1).fillRect(0, 141, buildingWidth, 7);
     station.add(this.add.text(buildingWidth / 2, 55, 'HOENN STATION', {
-      fontFamily: 'monospace', fontSize: '13px', color: '#fff0cf', stroke: '#263b3d', strokeThickness: 3,
+      fontFamily: 'monospace', fontSize: '17px', color: '#fff0cf', stroke: '#263b3d', strokeThickness: 3,
     }).setOrigin(0.5));
     this.stationArt = station;
   }
@@ -901,8 +1100,8 @@ class RouteScene extends Phaser.Scene {
       ];
       const textures = resolveSprites(this.textures, character);
       const styles = [
-        { name: 'walk', texture: textures.walk, frameRate: 8 },
-        { name: 'run', texture: textures.run, frameRate: 12 },
+        { name: 'walk', texture: textures.walk, frameRate: 15 },
+        { name: 'run', texture: textures.run, frameRate: 22 },
       ];
       for (const direction of directions) for (const style of styles) {
         this.anims.create({
@@ -1067,8 +1266,12 @@ class RouteScene extends Phaser.Scene {
     const exitSide = x === 0 ? 'west' : x === this.mapWidth - 1 ? 'east'
       : y === 0 ? 'north' : y === this.mapHeight - 1 ? 'south' : undefined;
     if (exitSide && EXITS[this.location]?.[exitSide]) return false;
-    const code = this.collisionLayer.getTileAt(x, y)?.index;
-    if (code === 1) return true; // solid tile from object, cliff, fence, or building
+    // Tiled collision layer uses GID 1 for solid objects and GID 2 for water.
+    // Read the tile at the candidate cell before moving so tree trunks and fences
+    // cannot be entered even when their artwork occupies several visual layers.
+    const collisionTile = this.collisionLayer.getTileAt(x, y);
+    const code = collisionTile && collisionTile.index >= 0 ? collisionTile.index : 0;
+    if (code === 1 || collisionTile?.collides) return true; // trees, cliffs, fences, and buildings
     if (code === 2 && !WATER_ROUTES.has(this.location)) return true; // water
     return false;
   }
@@ -1085,8 +1288,23 @@ class RouteScene extends Phaser.Scene {
   }
 
   private stopPlayer() {
+    if (!this.playerSprite) return;
+    if (this.player) {
+      this.tweens.killTweensOf(this.player);
+      this.moving = false;
+      const x = this.inBuildingInterior
+        ? this.interiorOrigin.x + this.gridX * TILE + TILE / 2
+        : this.gridX * TILE + TILE / 2;
+      const y = this.inBuildingInterior
+        ? this.interiorOrigin.y + (this.gridY + 1) * TILE
+        : (this.gridY + 1) * TILE;
+      this.player.setPosition(x, y);
+    }
     this.playerSprite.anims.stop();
-    this.playerSprite.setFrame(this.facingFrame);
+    const character = getCharacter(this.trainer?.character ?? this.selectedCharacter);
+    const idleFrame = this.facingFrame === 1 ? character.frames.up[0]
+      : this.facingFrame === 2 ? character.frames.side[0] : character.frames.down[0];
+    this.playerSprite.setFrame(idleFrame);
   }
 
   private isMovementKeyDown() {
@@ -1297,6 +1515,8 @@ class RouteScene extends Phaser.Scene {
       this.resolveHealConfirmChoice();
       return;
     }
+    // Space can arrive midway through a run tween; cancel it and show the idle frame.
+    this.stopPlayer();
     if (this.inventoryOpen) { this.closeInventory(); return; }
 
     // Confirma encontros selvagens e desafios de treinadores do fluxo novo de batalha.
@@ -1333,18 +1553,20 @@ class RouteScene extends Phaser.Scene {
         this.pendingEncounter = { type: 'TRAINER', trainerName: trainer.name };
         const { width: viewWidth, height: viewHeight } = this.getHudViewport();
         const panelWidth = Math.min(900, viewWidth - 40);
-        const panelLeft = (viewWidth - panelWidth) / 2;
-        const panelBottom = viewHeight - 24;
+        const centerX = this.scale.width / 2;
+        const centerY = this.scale.height / 2;
+        const panelLeft = centerX - panelWidth / 2;
+        const panelBottom = centerY + (this.scale.height - 24 - centerY) / Math.max(0.01, this.cameras.main.zoom);
         const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
-        box.add(this.add.rectangle(viewWidth / 2, panelBottom - 46, panelWidth, 92, 0x17252a, 0.96).setStrokeStyle(2, 0xfca5a5));
+        box.add(this.add.rectangle(centerX, panelBottom - 46, panelWidth, 92, 0x17252a, 0.96).setStrokeStyle(2, 0xfca5a5));
         box.add(this.add.text(panelLeft + 40, panelBottom - 76, `TREINADOR · ${trainer.name.toUpperCase()}`, {
-          fontFamily: 'monospace', fontSize: '14px', color: '#fca5a5',
+          fontFamily: 'monospace', fontSize: '18px', color: '#fca5a5',
         }));
         box.add(this.add.text(panelLeft + 40, panelBottom - 56, trainer.challengeText, {
-          fontFamily: 'sans-serif', fontSize: '19px', color: '#f2f0dc', wordWrap: { width: panelWidth - 120 },
+          fontFamily: 'sans-serif', fontSize: '25px', color: '#f2f0dc', wordWrap: { width: panelWidth - 120 },
         }));
         box.add(this.add.text(panelLeft + panelWidth - 145, panelBottom - 20, 'ESPAÇO · BATALHAR ›', {
-          fontFamily: 'monospace', fontSize: '12px', color: '#fca5a5',
+          fontFamily: 'monospace', fontSize: '16px', color: '#fca5a5',
         }));
         this.messageBox = box;
         return;
@@ -1476,18 +1698,20 @@ class RouteScene extends Phaser.Scene {
   private showMessage(title: string, message: string) {
     const { width: viewWidth, height: viewHeight } = this.getHudViewport();
     const panelWidth = Math.min(900, viewWidth - 40);
-    const panelLeft = (viewWidth - panelWidth) / 2;
-    const panelBottom = viewHeight - 24;
+    const centerX = this.scale.width / 2;
+    const centerY = this.scale.height / 2;
+    const panelLeft = centerX - panelWidth / 2;
+    const panelBottom = centerY + (this.scale.height - 24 - centerY) / Math.max(0.01, this.cameras.main.zoom);
     const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
-    box.add(this.add.rectangle(viewWidth / 2, panelBottom - 48, panelWidth, 96, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
-    box.add(this.add.text(panelLeft + 36, panelBottom - 84, title, { fontFamily: 'monospace', fontSize: '14px', color: '#b6e58c' }));
-    box.add(this.add.text(panelLeft + 36, panelBottom - 62, message, {
+    box.add(this.add.rectangle(centerX, panelBottom - 41, panelWidth, 82, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
+    box.add(this.add.text(panelLeft + 40, panelBottom - 68, title, { fontFamily: 'monospace', fontSize: '18px', color: '#b6e58c' }));
+    box.add(this.add.text(panelLeft + 40, panelBottom - 49, message, {
       fontFamily: 'sans-serif',
-      fontSize: '18px',
+      fontSize: '26px',
       color: '#f2f0dc',
       wordWrap: { width: panelWidth - 110 },
     }));
-    box.add(this.add.text(panelLeft + panelWidth - 108, panelBottom - 18, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '12px', color: '#a6c2a4' }));
+    box.add(this.add.text(panelLeft + panelWidth - 112, panelBottom - 20, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '16px', color: '#a6c2a4' }));
     this.messageBox = box;
   }
 
@@ -1628,6 +1852,7 @@ class RouteScene extends Phaser.Scene {
       this.interiorOrigin.y + (this.gridY + 1) * TILE,
     ).setDepth(8);
     this.cameras.main.stopFollow().setZoom(1).setScroll(0, 0).setBounds(0, 0, this.scale.width, this.scale.height);
+    this.positionHudLabels();
 
     if (isLab) {
       this.labHandles = buildLabInterior(
@@ -2155,6 +2380,17 @@ class RouteScene extends Phaser.Scene {
         row.append(sprite, name);
         content.append(row);
       });
+    } else if (this.inventoryTab === 'settings') {
+      heading('CONFIGURAÇÕES');
+      line('MÚSICA DE FUNDO · VOLUME BAIXO');
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'music-setting-toggle';
+      toggle.setAttribute('aria-pressed', String(!this.musicMuted));
+      toggle.textContent = this.musicMuted ? 'ATIVAR MÚSICA' : 'MUTAR MÚSICA';
+      toggle.addEventListener('click', () => this.toggleBackgroundMusic());
+      content.append(toggle);
+      line(`MÚSICA: ${this.musicMuted ? 'MUTADA' : 'ATIVADA'}`);
     } else {
       heading('MAPA DE HOENN');
       const exits = Object.values(EXITS[this.location] ?? {}).map((exit) => LOCATIONS[exit.location].title.toUpperCase());
@@ -2176,6 +2412,7 @@ class RouteScene extends Phaser.Scene {
     if (!species.length) return;
     this.lastEncounter = this.time.now;
     this.battleOpen = true;
+    document.getElementById('party-indicator')?.classList.add('is-hidden');
     this.stopPlayer();
 
     const available = species.filter((id) => id !== this.lastWildId && this.textures.exists(`pokemon-${id}`));
@@ -2194,19 +2431,21 @@ class RouteScene extends Phaser.Scene {
     };
 
     const { width: viewWidth, height: viewHeight } = this.getHudViewport();
-    const uiScale = Math.min(1, viewWidth / 760, viewHeight / 420);
+    const uiScale = 1.3 * Math.min(1, viewWidth / 900, viewHeight / 500);
     const panelWidth = 572 * uiScale;
     const panelHeight = 318 * uiScale;
-    const left = (viewWidth - panelWidth) / 2;
-    const top = (viewHeight - panelHeight) / 2;
+    const centerX = this.scale.width / 2;
+    const centerY = this.scale.height / 2;
+    const left = centerX - panelWidth / 2;
+    const top = centerY - panelHeight / 2;
     const overlay = this.add.container(0, 0).setDepth(30).setName('battle-overlay').setScrollFactor(0);
-    overlay.add(this.add.rectangle(viewWidth / 2, viewHeight / 2, viewWidth, viewHeight, 0x101a23, 0.88));
-    overlay.add(this.add.rectangle(viewWidth / 2, viewHeight / 2, panelWidth, panelHeight, 0x23343a).setStrokeStyle(2, 0xb6ce99));
-    overlay.add(this.add.text(left + 46 * uiScale, top + 35 * uiScale, 'UM DESAFIO SELVAGEM!', { fontFamily: 'monospace', fontSize: `${15 * uiScale}px`, color: '#c4e69b' }));
+    overlay.add(this.add.rectangle(centerX, centerY, viewWidth, viewHeight, 0x101a23, 0.88));
+    overlay.add(this.add.rectangle(centerX, centerY, panelWidth, panelHeight, 0x23343a).setStrokeStyle(2, 0xb6ce99));
+    overlay.add(this.add.text(left + 46 * uiScale, top + 35 * uiScale, 'UM DESAFIO SELVAGEM!', { fontFamily: 'monospace', fontSize: `${19 * uiScale / 1.3}px`, color: '#c4e69b' }));
     if (this.textures.exists(`pokemon-${encounterId}`)) overlay.add(this.add.image(left + panelWidth - 96 * uiScale, top + 130 * uiScale, `pokemon-${encounterId}`).setDisplaySize(112 * uiScale, 112 * uiScale));
-    overlay.add(this.add.text(left + panelWidth - 205 * uiScale, top + 190 * uiScale, `${name.toUpperCase()}  Nv. ${level}`, { fontFamily: 'monospace', fontSize: `${15 * uiScale}px`, color: '#eff1d9' }));
-    overlay.add(this.add.text(left + 56 * uiScale, top + panelHeight - 72 * uiScale, `Um ${name} selvagem apareceu!`, { fontFamily: 'sans-serif', fontSize: `${20 * uiScale}px`, color: '#f5f1db' }));
-    overlay.add(this.add.text(left + 56 * uiScale, top + panelHeight - 22 * uiScale, 'ESPAÇO  ·  CONTINUAR', { fontFamily: 'monospace', fontSize: `${13 * uiScale}px`, color: '#b6e58c' }));
+    overlay.add(this.add.text(left + panelWidth - 205 * uiScale, top + 190 * uiScale, `${name.toUpperCase()}  Nv. ${level}`, { fontFamily: 'monospace', fontSize: `${19 * uiScale / 1.3}px`, color: '#eff1d9' }));
+    overlay.add(this.add.text(left + 56 * uiScale, top + panelHeight - 72 * uiScale, `Um ${name} selvagem apareceu!`, { fontFamily: 'sans-serif', fontSize: `${26 * uiScale / 1.3}px`, color: '#f5f1db' }));
+    overlay.add(this.add.text(left + 56 * uiScale, top + panelHeight - 22 * uiScale, 'ESPAÇO  ·  CONTINUAR', { fontFamily: 'monospace', fontSize: `${17 * uiScale / 1.3}px`, color: '#b6e58c' }));
   }
 
   private launchRealBattle(encounter: PendingEncounter) {
@@ -2228,6 +2467,39 @@ class RouteScene extends Phaser.Scene {
       this.input.keyboard.enabled = false;
     }
 
+    this.activeMusic?.pause();
+    this.battleStartSound?.pause();
+    if (this.battleStartSound) {
+      this.battleStartSound.currentTime = 0;
+      void this.battleStartSound.play().catch(() => { /* O efeito não bloqueia a transição. */ });
+    }
+
+    this.pendingBattleIntro = encounter;
+    if (this.battleIntroScreen && this.battleIntroFrame) {
+      const introUrl = new URL(BATTLE_INTRO_URL, window.location.href);
+      introUrl.searchParams.set('embed', '1');
+      introUrl.searchParams.set('a', this.trainer?.name ?? 'Treinador');
+      introUrl.searchParams.set('b', encounter.type === 'WILD' ? encounter.speciesName : encounter.trainerName);
+      introUrl.searchParams.set('session', String(Date.now()));
+      this.battleIntroScreen.hidden = false;
+      this.battleIntroFrame.src = introUrl.pathname + introUrl.search;
+      window.clearTimeout(this.battleIntroTimeout);
+      this.battleIntroTimeout = window.setTimeout(() => this.finishBattleIntro(), 8200);
+      return;
+    }
+    this.finishBattleIntro();
+  }
+
+  private finishBattleIntro() {
+    if (!this.battleOpen || !this.pendingBattleIntro) return;
+    window.clearTimeout(this.battleIntroTimeout);
+    this.battleIntroTimeout = undefined;
+    if (this.battleIntroScreen) this.battleIntroScreen.hidden = true;
+    if (this.battleIntroFrame) this.battleIntroFrame.src = 'about:blank';
+    const encounter = this.pendingBattleIntro;
+    this.pendingBattleIntro = null;
+    this.startBattleMusic();
+
     const params =
       encounter.type === 'WILD'
         ? {
@@ -2245,10 +2517,12 @@ class RouteScene extends Phaser.Scene {
 
     void this.battleOverlay.open(params, () => {
       this.battleOpen = false;
+      document.getElementById('party-indicator')?.classList.remove('is-hidden');
       this.pendingEncounter = null;
       this.lastEncounter = this.time.now;
       void this.refreshPartyIndicator();
       this.tweens.resumeAll();
+      this.startBackgroundMusic();
 
       if (this.input.keyboard) {
         this.input.keyboard.enabled = true;

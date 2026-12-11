@@ -33,7 +33,7 @@
               <strong id="money-value">3.000</strong>
             </div>
             <div class="control-hints" aria-label="Controles do jogo">
-              SETAS / WASD&nbsp; · &nbsp;SHIFT ALTERNA CORRIDA&nbsp; · &nbsp;ESPAÇO INTERAGE&nbsp; · &nbsp;SAÍDAS NAS BORDAS
+              SETAS / WASD&nbsp; · &nbsp;SHIFT CORRIDA&nbsp; · &nbsp;ESPAÇO INTERAGE&nbsp; · &nbsp;SAÍDAS TROCAM ROTA
             </div>
 
             <!-- ============ MENU PRINCIPAL ============ -->
@@ -85,7 +85,12 @@
                       <button id="random-name" class="mini-btn" type="button" title="Nome aleatório" aria-label="Nome aleatório">🎲</button>
                     </div>
                     <p id="name-hint" class="field-hint">1 A 10 CARACTERES</p>
-                    <p class="field-label">PERSONAGEM</p>
+                    <fieldset class="gender-picker" aria-label="Gênero do treinador">
+                      <legend class="field-label">GÊNERO</legend>
+                      <button class="gender-option" type="button" data-gender="M" aria-pressed="true">♂ Masculino</button>
+                      <button class="gender-option" type="button" data-gender="F" aria-pressed="false">♀ Feminino</button>
+                    </fieldset>
+                    <p class="field-label character-label">PERSONAGEM</p>
                     <div id="character-grid" class="character-grid" role="radiogroup" aria-label="Personagem"></div>
                   </div>
                 </div>
@@ -111,6 +116,7 @@
                     <button class="inv-tab" data-inventory-tab="bag" type="button" role="tab" aria-selected="false"><span class="tab-icon">▤</span><span class="tab-text">MOCHILA</span></button>
                     <button class="inv-tab" data-inventory-tab="dex" type="button" role="tab" aria-selected="false"><span class="tab-icon">◉</span><span class="tab-text">POKÉDEX</span></button>
                     <button class="inv-tab" data-inventory-tab="map" type="button" role="tab" aria-selected="false"><span class="tab-icon">⌖</span><span class="tab-text">MAPA</span></button>
+                    <button class="inv-tab" data-inventory-tab="settings" type="button" role="tab" aria-selected="false"><span class="tab-icon">⚙</span><span class="tab-text">CONFIGURAÇÕES</span></button>
                   </nav>
                   <div id="inventory-content" class="inv-content" role="tabpanel" aria-live="polite"></div>
                 </div>
@@ -151,6 +157,9 @@
             <section id="loading-screen" class="frame-screen" aria-label="Carregando o jogo" hidden>
               <iframe id="loading-frame" title="Tela de carregamento PokeAdventure" src="about:blank"></iframe>
             </section>
+            <section id="battle-intro-screen" class="frame-screen" aria-label="Apresentação da batalha" hidden>
+              <iframe id="battle-intro-frame" title="Apresentação da batalha" src="about:blank"></iframe>
+            </section>
           </div>
           <div class="frame-caption"><span>HOENN · LITTLEROOT</span><span>● 49 MAPAS</span></div>
         </div>
@@ -160,7 +169,7 @@
     </main>
     <div id="battle-root" class="battle-overlay-root" aria-live="polite"></div>
     <section id="opening-screen" class="frame-screen opening-screen" aria-label="Abertura do jogo">
-      <iframe id="opening-frame" title="Animação de abertura PokeAdventure" src="/anims/Poke%20Adventure%20%E2%80%93%20Anima%C3%A7%C3%A3o%20de%20abertura.html"></iframe>
+      <iframe id="opening-frame" title="Animação de abertura PokeAdventure" allow="autoplay" src="about:blank"></iframe>
     </section>
     <script type="module" src="/src/main.ts"></script>
   </body>
