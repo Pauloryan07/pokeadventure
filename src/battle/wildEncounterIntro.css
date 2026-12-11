@@ -212,6 +212,74 @@
 }
 .wild-encounter__portrait[hidden], .wild-encounter__opponent-sprite[hidden] { display: none !important; }
 .wild-encounter.is-pokemon .wild-encounter__name--right { top: auto; right: 5%; bottom: 15%; max-width: 35%; text-align: right; }
+
+.wild-encounter {
+  --wi-red: #9c2522;
+  --wi-gold: #c4a251;
+  --wi-cream: #f3eee4;
+  background: #080707;
+}
+.wild-encounter__versus { display: block; background: #080707; }
+.wild-encounter__side--blue {
+  background: linear-gradient(145deg, #211513, #0d0a09);
+  clip-path: polygon(0 0, 58% 0, 50% 50%, 42% 100%, 0 100%);
+}
+.wild-encounter__side--red {
+  background: linear-gradient(145deg, #72201c, #21100e);
+  clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%, 50% 50%);
+}
+.wild-encounter__side--blue::before, .wild-encounter__side--red::before {
+  background-image: repeating-linear-gradient(135deg, #d0a34c08 0 1px, transparent 1px 14px);
+  background-size: auto;
+  background-position: 0;
+}
+.wild-encounter__portrait {
+  width: clamp(92px, 18cqw, 180px);
+  height: clamp(92px, 18cqw, 180px);
+  border: 2px solid #877143;
+  border-radius: 3px;
+  background: #100d0c;
+  box-shadow: 0 0 0 5px #0007, 0 8px 25px #0009;
+}
+.wild-encounter__portrait--left { bottom: 23%; left: 9%; }
+.wild-encounter__portrait--right { top: 21%; right: 9%; border-color: #a54337; }
+.wild-encounter__opponent-sprite {
+  top: 14%;
+  right: 8%;
+  width: clamp(132px, 28cqw, 285px);
+  height: clamp(132px, 28cqw, 285px);
+  image-rendering: pixelated;
+}
+.wild-encounter__tag, .wild-encounter__name { text-shadow: 0 2px 5px #000; }
+.wild-encounter__tag { color: #d0b66e; font-size: clamp(9px, 1.45cqw, 14px); letter-spacing: .08em; }
+.wild-encounter__tag--left { left: 9%; bottom: calc(23% + clamp(92px, 18cqw, 180px) + 14px); }
+.wild-encounter__tag--right { top: calc(21% - 22px); right: 9%; }
+.wild-encounter__name {
+  max-width: 32%;
+  overflow: hidden;
+  color: #f5f0e6;
+  font: 800 clamp(12px, 2.4cqw, 23px)/1.2 Arial, sans-serif;
+  letter-spacing: .03em;
+  text-overflow: ellipsis;
+}
+.wild-encounter__name--left { left: 9%; bottom: 12%; }
+.wild-encounter__name--right { top: 42%; right: 9%; }
+.wild-encounter.is-pokemon .wild-encounter__tag--right { top: 13%; right: 8%; }
+.wild-encounter.is-pokemon .wild-encounter__name--right { top: auto; right: 9%; bottom: 12%; max-width: 35%; }
+.wild-encounter__vs { color: #d3b765; font-size: clamp(40px, 9cqw, 100px); text-shadow: 0 0 24px #c12d2540, -2px 0 #000, 2px 0 #000, 0 -2px #000, 0 2px #000; }
+.wild-encounter__bars { background: #050505; }
+.wild-encounter__flash { background: #fff; }
+
+@media (max-width: 560px) {
+  .wild-encounter__portrait { width: clamp(72px, 20cqw, 112px); height: clamp(72px, 20cqw, 112px); }
+  .wild-encounter__portrait--left { left: 6%; }
+  .wild-encounter__portrait--right { right: 6%; }
+  .wild-encounter__tag--left { left: 6%; bottom: calc(23% + clamp(72px, 20cqw, 112px) + 10px); }
+  .wild-encounter__tag--right { right: 6%; }
+  .wild-encounter__name--left { left: 6%; }
+  .wild-encounter__name--right, .wild-encounter.is-pokemon .wild-encounter__name--right { right: 6%; }
+  .wild-encounter__opponent-sprite { right: 3%; }
+}
 .wild-encounter__name--left { left: 23%; }
 .wild-encounter__name--right { right: 23%; }
 .wild-encounter__tag--left { left: 6%; }

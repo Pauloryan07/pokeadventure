@@ -45,8 +45,8 @@ const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 576;
 const OVERWORLD_CAMERA_DISTANCE = 0.8;
 const POKEMON_DISPLAY_SIZE = 86;
+const MAP_FADE_MS = 180;
 const LOADING_SCREEN_URL = '/anims/Poke%20Adventure%20%E2%80%93%20Tela%20de%20carregamento.html';
-const BATTLE_INTRO_URL = '/anims/Tela%20de%20versus%20pixel%20art.html';
 const BACKGROUND_MUSIC_URL = new URL('../sounds/Chill & Relaxing Pokémon Music Mix.mp3', import.meta.url).href;
 const INTRO_MUSIC_URL = new URL('../sounds/intro.mp3', import.meta.url).href;
 const BATTLE_MUSIC_URL = new URL('../sounds/batlle.mp3', import.meta.url).href;
@@ -311,14 +311,12 @@ class RouteScene extends Phaser.Scene {
   private openingScreen?: HTMLElement;
   private loadingScreen?: HTMLElement;
   private loadingFrame?: HTMLIFrameElement;
-  private battleIntroScreen?: HTMLElement;
-  private battleIntroFrame?: HTMLIFrameElement;
   private trainer?: Trainer;
   private account?: AccountProfile;
   private accountReady = false;
   private introFinished = false;
   private authRegisterMode = false;
-  private accountReturnScreen: 'customize' | 'title' = 'title';
+  private accountReturnScreen: 'customize' | 'title' | 'game' = 'title';
   private customizationReturnToAccount = false;
   private pendingProfileImage: string | null | undefined;
   private accountSaveTimer?: number;
@@ -343,8 +341,6 @@ class RouteScene extends Phaser.Scene {
   private battleOpen = false;
   private pendingEncounter: PendingEncounter | null = null;
   private pendingBattleIntro: PendingEncounter | null = null;
-  private battlePrepared = false;
-  private battlePreparationPromise?: Promise<boolean>;
   private wildEncounterCancel?: { cancelar: () => void };
   private messageBox?: Phaser.GameObjects.Container;
   private lastEncounter = 0;
@@ -446,6 +442,7 @@ class RouteScene extends Phaser.Scene {
         if (this.healConfirmBox) { this.closeHealConfirmDialog(true); return; }
         if (this.starterModalOpen) { this.closeStarterModal(); return; }
         if (this.inventoryOpen) { this.closeInventory(); return; }
+        if (document.getElementById('account-screen')?.hidden === false) { this.closeAccountScreen(); return; }
         if (this.customizeScreen && !this.customizeScreen.hidden) { this.closeCustomization(); return; }
         if (!this.gameStarted) return;
         this.menuOpen = !this.menuOpen;
@@ -468,8 +465,6 @@ class RouteScene extends Phaser.Scene {
     this.loadingScreen = document.getElementById('loading-screen') ?? undefined;
     this.loadingFrame = document.getElementById('loading-frame') as HTMLIFrameElement | null ?? undefined;
     const openingFrame = document.getElementById('opening-frame') as HTMLIFrameElement | null;
-    this.battleIntroScreen = document.getElementById('battle-intro-screen') ?? undefined;
-    this.battleIntroFrame = document.getElementById('battle-intro-frame') as HTMLIFrameElement | null ?? undefined;
     window.addEventListener('message', (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
       if (event.source === openingFrame?.contentWindow && event.data?.type === 'pokeadventure:intro-finished') {
@@ -489,21 +484,6 @@ class RouteScene extends Phaser.Scene {
       }
       if (event.source === this.loadingFrame?.contentWindow && event.data?.type === 'pokeadventure:loaded') {
         this.finishLoading();
-      }
-      if (event.source === this.battleIntroFrame?.contentWindow) {
-        if (event.data?.type === 'pokeadventure:battle-intro-ready') {
-          void this.preparePendingBattle().then((ready) => {
-            if (ready) {
-              this.battleIntroFrame?.contentWindow?.postMessage(
-                { type: 'pokeadventure:continue-battle-intro' }, window.location.origin
-              );
-            } else {
-              this.dismissBattleIntroAfterError();
-            }
-          });
-        } else if (event.data?.type === 'pokeadventure:battle-intro-finished') {
-          this.finishBattleIntro();
-        }
       }
     });
     document.addEventListener('fullscreenchange', () => {
@@ -536,6 +516,12 @@ class RouteScene extends Phaser.Scene {
     this.renderCharacterGrid();
     document.getElementById('customize-button')?.addEventListener('click', () => this.openCustomization(false));
     document.getElementById('trainer-chip')?.addEventListener('click', () => this.openAccountScreen('title'));
+    document.getElementById('game-profile-button')?.addEventListener('click', () => {
+      if (this.changingMap || this.menuOpen || this.inventoryOpen || this.battleOpen || this.starterModalOpen) return;
+      this.resetMovementKeys();
+      this.stopPlayer();
+      this.openAccountScreen('game');
+    });
     document.getElementById('random-name')?.addEventListener('click', () => {
       const input = document.getElementById('trainer-name') as HTMLInputElement | null;
       if (input) input.value = randomName();
@@ -821,21 +807,15 @@ class RouteScene extends Phaser.Scene {
     const submit = document.getElementById('auth-submit');
     const password = document.getElementById('auth-password') as HTMLInputElement | null;
     const hint = document.getElementById('auth-password-hint');
-    const eyebrow = document.querySelector<HTMLElement>('.auth-eyebrow');
-    const subtitle = document.querySelector<HTMLElement>('.auth-subtitle');
     const status = document.getElementById('auth-status');
     if (title) title.textContent = register ? 'Crie sua conta' : 'Entre na sua conta';
     if (submit) submit.textContent = register ? 'CRIAR CONTA' : 'ENTRAR';
-    if (eyebrow) eyebrow.textContent = register ? 'SUA JORNADA COMEÇA AQUI' : 'BEM-VINDO DE VOLTA';
-    if (subtitle) subtitle.textContent = register
-      ? 'Cadastre seu e-mail e senha para salvar sua aventura.'
-      : 'Use seu e-mail e senha para acessar sua jornada.';
     if (password) password.autocomplete = register ? 'new-password' : 'current-password';
     if (hint) hint.hidden = !register;
     document.querySelectorAll<HTMLButtonElement>('[data-auth-mode]').forEach((button) => {
       const active = button.dataset.authMode === (register ? 'register' : 'login');
       button.classList.toggle('is-active', active);
-      button.setAttribute('aria-selected', String(active));
+      button.setAttribute('aria-pressed', String(active));
     });
     if (status) status.textContent = '';
   }
@@ -962,7 +942,7 @@ class RouteScene extends Phaser.Scene {
     }
   }
 
-  private openAccountScreen(returnTo: 'customize' | 'title') {
+  private openAccountScreen(returnTo: 'customize' | 'title' | 'game') {
     if (!this.account) return;
     this.accountReturnScreen = returnTo;
     this.customizeScreen && (this.customizeScreen.hidden = true);
@@ -978,7 +958,11 @@ class RouteScene extends Phaser.Scene {
   private closeAccountScreen() {
     const screen = document.getElementById('account-screen');
     if (screen) screen.hidden = true;
-    if (this.accountReturnScreen === 'customize') {
+    if (this.accountReturnScreen === 'game') {
+      this.resetMovementKeys();
+      this.menuOpen = false;
+      document.getElementById('game-profile-button')?.focus();
+    } else if (this.accountReturnScreen === 'customize') {
       if (this.customizeScreen) this.customizeScreen.hidden = false;
       this.titleScreen?.classList.add('is-hidden');
     } else {
@@ -2427,7 +2411,7 @@ class RouteScene extends Phaser.Scene {
       if (this.pendingEncounter?.type === 'TRAINER') {
         const encounter = this.pendingEncounter;
         this.pendingEncounter = null;
-        void this.startTrainerBattleIntro(encounter);
+        void this.startBattleIntro(encounter);
       }
       return;
     }
@@ -3196,8 +3180,9 @@ class RouteScene extends Phaser.Scene {
     this.inventoryOpen = true;
     this.inventoryScreen.hidden = false;
     const location = document.getElementById('inventory-location');
-    if (location) location.textContent = `${LOCATIONS[this.location].title.toUpperCase()} · TAB / ESC FECHA`;
+    if (location) location.textContent = LOCATIONS[this.location].title;
     this.renderInventoryTab();
+    document.querySelector<HTMLButtonElement>('[data-inventory-tab].active')?.focus();
   }
 
   private renderInventoryTab() {
@@ -3328,7 +3313,6 @@ class RouteScene extends Phaser.Scene {
         content.append(teamGrid);
       }
     } else if (this.inventoryTab === 'bag') {
-      heading('ITENS');
       const pockets = [
         { name: 'POKÉ BOLAS', icon: 'ball', items: this.inventoryItems.filter((item) => item.category === 'POKEBALL') },
         { name: 'ITENS', icon: 'potion', items: this.inventoryItems.filter((item) => item.category === 'POTION' || item.category === 'STATUS') },
@@ -3336,21 +3320,25 @@ class RouteScene extends Phaser.Scene {
         { name: 'TMs E HMs', icon: 'disc', items: [] as InventoryItem[] },
       ];
       pockets.forEach((pocket) => {
-        const row = document.createElement('div');
-        row.className = 'inventory-item-row';
-        const icon = document.createElement('span');
-        icon.className = `pocket-icon ${pocket.icon}`;
-        icon.setAttribute('aria-hidden', 'true');
-        const label = document.createElement('div');
-        const pocketName = document.createElement('strong');
-        pocketName.textContent = pocket.name;
-        const contents = document.createElement('span');
-        contents.textContent = pocket.items.length
-          ? pocket.items.map((item) => `${item.name} × ${item.quantity}`).join(' · ')
-          : 'Nenhum item';
-        label.append(pocketName, contents);
-        row.append(icon, label);
-        content.append(row);
+        heading(pocket.name);
+        if (!pocket.items.length) {
+          line('Nenhum item');
+          return;
+        }
+        pocket.items.forEach((item) => {
+          const row = document.createElement('div');
+          row.className = 'inventory-item-row';
+          const icon = document.createElement('span');
+          icon.className = `pocket-icon ${pocket.icon}`;
+          icon.setAttribute('aria-hidden', 'true');
+          const name = document.createElement('strong');
+          name.textContent = item.name;
+          const quantity = document.createElement('span');
+          quantity.className = 'inventory-item-quantity';
+          quantity.textContent = `× ${item.quantity}`;
+          row.append(icon, name, quantity);
+          content.append(row);
+        });
       });
     } else if (this.inventoryTab === 'dex') {
       heading(`POKÉDEX · ${this.discoveredPokemon.size} REGISTRADOS`);
@@ -3409,11 +3397,6 @@ class RouteScene extends Phaser.Scene {
     if (!this.hasStarter() || this.battleOpen) return;
     const species = WILD_BY_LOCATION[this.location] ?? [];
     if (!species.length) return;
-    this.lastEncounter = this.time.now;
-    this.battleOpen = true;
-    document.getElementById('party-indicator')?.classList.add('is-hidden');
-    this.stopPlayer();
-
     const available = species.filter((id) => id !== this.lastWildId && this.textures.exists(`pokemon-${id}`));
     const encounterId = speciesId && species.includes(speciesId) && this.textures.exists(`pokemon-${speciesId}`)
       ? speciesId
@@ -3424,53 +3407,14 @@ class RouteScene extends Phaser.Scene {
     // Encontros selvagens nos matinhos iniciais variam entre Level 5 e Level 15
     const level = Phaser.Math.Between(5, 15);
 
-    this.pendingEncounter = {
-      type: 'WILD',
-      speciesId: encounterId,
-      speciesName: name,
-      level,
-    };
-
-    if (this.input.keyboard) {
-      this.input.keyboard.resetKeys();
-      this.input.keyboard.enabled = false;
-    }
-    this.pauseActiveMusic();
-    this.wildEncounterCancel?.cancelar();
-    const encounter: PendingEncounter = this.pendingEncounter;
-    this.wildEncounterCancel = iniciarEncontro({
-      nome: name,
-      spriteUrl: `/assets/pokemon/${encounterId}.png`,
-      opponentSpriteUrl: animatedPokemonSpriteUrl(encounterId),
-      fallbackSpriteUrl: `/assets/pokemon/${encounterId}.png`,
-      playerAvatarUrl: this.account?.profileImage ?? PROFILE_AVATARS[0],
-      nomeDoJogador: this.trainer?.name ?? 'Treinador',
-      nomeDoRival: name,
-      onPrepararBatalha: () => this.launchRealBattle(encounter, true),
-      onBatalhar: () => {
-        this.wildEncounterCancel = undefined;
-        this.finishBattleIntro();
-      },
-      onCorrer: () => {
-        this.wildEncounterCancel = undefined;
-        this.battleOpen = false;
-        this.pendingEncounter = null;
-        this.lastEncounter = this.time.now;
-        document.getElementById('party-indicator')?.classList.remove('is-hidden');
-        void this.refreshPartyIndicator();
-        if (this.input.keyboard) {
-          this.input.keyboard.enabled = true;
-          this.input.keyboard.resetKeys();
-        }
-        this.startBackgroundMusic();
-      },
-    });
+    void this.startBattleIntro({ type: 'WILD', speciesId: encounterId, speciesName: name, level });
   }
 
-  private async startTrainerBattleIntro(encounter: Extract<PendingEncounter, { type: 'TRAINER' }>) {
+  private async startBattleIntro(encounter: PendingEncounter) {
     if (!this.hasStarter() || this.battleOpen) return;
     this.battleOpen = true;
     this.pendingEncounter = encounter;
+    this.pendingBattleIntro = encounter;
     this.lastEncounter = this.time.now;
     this.stopPlayer();
     document.getElementById('party-indicator')?.classList.add('is-hidden');
@@ -3479,40 +3423,34 @@ class RouteScene extends Phaser.Scene {
       this.input.keyboard.enabled = false;
     }
     this.pauseActiveMusic();
-    this.wildEncounterCancel?.cancelar();
-    this.battlePrepared = false;
-    this.battlePreparationPromise = undefined;
+    this.tweens.pauseAll();
 
-    const spriteUrl = await this.getTrainerPortraitUrl(encounter.trainerCharacter ?? 'youngster');
-    this.wildEncounterCancel = iniciarEncontro({
-      kind: 'TRAINER',
-      nome: encounter.trainerName,
-      spriteUrl,
-      playerAvatarUrl: this.account?.profileImage ?? PROFILE_AVATARS[0],
-      opponentAvatarUrl: spriteUrl,
-      message: `${encounter.trainerName} te desafiou para uma batalha!`,
-      nomeDoJogador: this.trainer?.name ?? 'Treinador',
-      nomeDoRival: encounter.trainerName,
-      onPrepararBatalha: () => this.launchRealBattle(encounter, true),
-      onBatalhar: () => {
-        this.wildEncounterCancel = undefined;
-        this.finishBattleIntro();
-      },
-      onCorrer: () => {
-        this.wildEncounterCancel = undefined;
-        this.battleOpen = false;
-        this.pendingEncounter = null;
-        this.pendingBattleIntro = null;
-        this.battlePrepared = false;
-        this.battlePreparationPromise = undefined;
-        this.lastEncounter = this.time.now;
-        document.getElementById('party-indicator')?.classList.remove('is-hidden');
-        void this.refreshPartyIndicator();
-        if (this.input.keyboard) {
-          this.input.keyboard.enabled = true;
-          this.input.keyboard.resetKeys();
+    const opponent = encounter.type === 'WILD'
+      ? {
+          kind: 'WILD' as const,
+          name: encounter.speciesName,
+          spriteUrl: animatedPokemonSpriteUrl(encounter.speciesId),
+          fallbackSpriteUrl: `/assets/pokemon/${encounter.speciesId}.png`,
         }
-        this.startBackgroundMusic();
+      : {
+          kind: 'TRAINER' as const,
+          name: encounter.trainerName,
+          avatarUrl: await this.getTrainerPortraitUrl(encounter.trainerCharacter ?? 'youngster'),
+        };
+    if (this.pendingBattleIntro !== encounter) return;
+
+    this.wildEncounterCancel = iniciarEncontro({
+      kind: encounter.type === 'WILD' ? 'WILD' : 'TRAINER',
+      opponent,
+      player: {
+        name: this.trainer?.name ?? 'Treinador',
+        avatarUrl: this.account?.profileImage || PROFILE_AVATARS[0],
+      },
+      prepareBattle: () => this.preparePendingBattle(),
+      finish: (ready) => {
+        this.wildEncounterCancel = undefined;
+        this.pendingBattleIntro = null;
+        if (ready) this.battleOverlay.reveal();
       },
     });
   }
@@ -3541,53 +3479,8 @@ class RouteScene extends Phaser.Scene {
     });
   }
 
-  private async launchRealBattle(encounter: PendingEncounter, skipIntro = false): Promise<boolean> {
-    if (!this.hasStarter()) {
-      this.battleOpen = false;
-      this.pendingEncounter = null;
-      this.showMessage(
-        'SEM POKÉMON NO TIME',
-        'Visite o Laboratório do cientista Carlos Henrique em Littleroot para escolher seu primeiro Pokémon!'
-      );
-      return false;
-    }
-    this.battleOpen = true;
-    this.stopPlayer();
-    this.tweens.pauseAll();
-
-    if (this.input.keyboard) {
-      this.input.keyboard.resetKeys();
-      this.input.keyboard.enabled = false;
-    }
-
-    this.pauseActiveMusic();
-    this.battlePrepared = false;
-    this.battlePreparationPromise = undefined;
-    document.getElementById('party-indicator')?.classList.add('is-hidden');
-
-    this.pendingBattleIntro = encounter;
-    if (!skipIntro && this.battleIntroScreen && this.battleIntroFrame) {
-      const introUrl = new URL(BATTLE_INTRO_URL, window.location.href);
-      introUrl.searchParams.set('embed', '1');
-      introUrl.searchParams.set('a', this.trainer?.name ?? 'Treinador');
-      introUrl.searchParams.set('b', encounter.type === 'WILD' ? encounter.speciesName : encounter.trainerName);
-      introUrl.searchParams.set('session', String(Date.now()));
-      this.battleIntroScreen.hidden = false;
-      this.battleIntroFrame.src = introUrl.pathname + introUrl.search;
-      return true;
-    }
-    if (!skipIntro) {
-      const ready = await this.preparePendingBattle();
-      if (ready) this.finishBattleIntro();
-      return ready;
-    }
-    return this.preparePendingBattle();
-  }
-
   private preparePendingBattle(): Promise<boolean> {
     if (!this.battleOpen || !this.pendingBattleIntro) return Promise.resolve(false);
-    if (this.battlePrepared) return Promise.resolve(true);
-    if (this.battlePreparationPromise) return this.battlePreparationPromise;
 
     const encounter = this.pendingBattleIntro;
     const params = encounter.type === 'WILD'
@@ -3604,13 +3497,9 @@ class RouteScene extends Phaser.Scene {
           location: this.location,
         };
 
-    const preparation = this.battleOverlay.open(params, (result) => {
-      this.battlePrepared = false;
-      this.battlePreparationPromise = undefined;
+    return this.battleOverlay.open(params, (result) => {
       this.battleOpen = false;
       this.pendingBattleIntro = null;
-      if (this.battleIntroScreen) this.battleIntroScreen.hidden = true;
-      if (this.battleIntroFrame) this.battleIntroFrame.src = 'about:blank';
       this.wildEncounterCancel?.cancelar();
       this.wildEncounterCancel = undefined;
       document.getElementById('party-indicator')?.classList.remove('is-hidden');
@@ -3635,33 +3524,7 @@ class RouteScene extends Phaser.Scene {
         this.startBattleMusic();
       },
       onBattleEnd: (status) => this.playBattleOutcomeMusic(status),
-    }).then((ready) => {
-      this.battlePrepared = ready;
-      return ready;
     });
-    this.battlePreparationPromise = preparation;
-    void preparation.then(() => {
-      if (this.battlePreparationPromise === preparation) this.battlePreparationPromise = undefined;
-    });
-    return preparation;
-  }
-
-  private finishBattleIntro() {
-    if (!this.battleOpen || !this.pendingBattleIntro || !this.battlePrepared) return;
-    if (this.battleIntroScreen) this.battleIntroScreen.hidden = true;
-    if (this.battleIntroFrame) this.battleIntroFrame.src = 'about:blank';
-    this.pendingBattleIntro = null;
-    this.battleOverlay.reveal();
-  }
-
-  private dismissBattleIntroAfterError() {
-    if (this.battleIntroScreen) this.battleIntroScreen.hidden = true;
-    if (this.battleIntroFrame) this.battleIntroFrame.src = 'about:blank';
-    this.pendingBattleIntro = null;
-    this.battlePrepared = false;
-    this.battlePreparationPromise = undefined;
-    this.wildEncounterCancel?.cancelar();
-    this.wildEncounterCancel = undefined;
   }
 }
 
