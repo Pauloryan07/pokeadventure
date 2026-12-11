@@ -1,4 +1,4 @@
-import { computeActionDamage, hasLineOfSight } from './physics';
+import { computeActionDamage, computeAttackSpeedFactor, hasLineOfSight } from './physics';
 import { ArenaState } from './types';
 
 export interface AiCallbacks {
@@ -62,13 +62,16 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
     moveY = (dx / dist) * state.enemyAi.strafeDir;
   }
 
-  // Repulsão suave de obstáculos para contornar pedras e árvores
-  for (const obs of state.obstacles) {
+  // Repulsão suave de obstáculos para contornar pedras e árvores (evita sqrt fora do raio)
+  const obstacles = state.obstacles;
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
     const odx = enemy.x - obs.x;
     const ody = enemy.y - obs.y;
-    const oDist = Math.hypot(odx, ody) || 1;
-    const avoidRange = obs.radius + enemy.radius + 48;
-    if (oDist < avoidRange) {
+    const avoidRange = obs.radius + enemy.radius + 46;
+    const oDistSq = odx * odx + ody * ody;
+    if (oDistSq < avoidRange * avoidRange) {
+      const oDist = Math.sqrt(oDistSq) || 1;
       const weight = ((avoidRange - oDist) / avoidRange) * 2.1;
       moveX += (odx / oDist) * weight;
       moveY += (ody / oDist) * weight;
@@ -82,10 +85,16 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
   enemy.vy = (moveY / mLen) * aiSpeed;
 
   const canSeePlayer = hasLineOfSight(enemy.x, enemy.y, player.x, player.y, state.obstacles);
+  const atkSpeed = computeAttackSpeedFactor(enemy.pokemon.speed);
 
-  // Ataque básico direcional quando há linha de visão
-  if (state.enemyAi.basicCd <= 0 && canSeePlayer && dist < 520) {
-    const damage = computeActionDamage({ attacker: enemy, defender: player, power: 26 });
+  // Ataque básico físico direcional quando há linha de visão
+  if (state.enemyAi.basicCd <= 0 && canSeePlayer && dist < 560) {
+    const damage = computeActionDamage({
+      attacker: enemy,
+      defender: player,
+      power: 26,
+      category: 'PHYSICAL',
+    });
     cb.spawnProjectile({
       owner: 'OPPONENT',
       x: enemy.x + Math.cos(angleToPlayer) * (enemy.radius + 8),
@@ -99,15 +108,20 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
       knockback: 140,
       life: 1.5,
     });
-    cb.announceMove('Disparo Selvagem');
-    state.enemyAi.basicCd = 1.45 + Math.random() * 0.65;
+    cb.announceMove('DISPARO SELVAGEM');
+    state.enemyAi.basicCd = (1.45 + Math.random() * 0.65) / atkSpeed;
   }
 
-  // Ataque forte com Telegraph (aviso visual no chão por 0.72s antes do impacto)
-  if (state.enemyAi.heavyCd <= 0 && dist < 430) {
+  // Ataque forte com Telegraph (Cone = Físico, Círculo = Especial)
+  if (state.enemyAi.heavyCd <= 0 && dist < 440) {
     const useCone = dist < 240;
-    const damage = computeActionDamage({ attacker: enemy, defender: player, power: 44 });
-    const moveName = useCone ? 'Investida Brutal' : 'Impacto Sísmico';
+    const damage = computeActionDamage({
+      attacker: enemy,
+      defender: player,
+      power: 44,
+      category: useCone ? 'PHYSICAL' : 'SPECIAL',
+    });
+    const moveName = useCone ? 'INVESTIDA BRUTAL' : 'IMPACTO SISMICO';
 
     state.telegraphs.push({
       id: state.nextEntityId++,
@@ -127,6 +141,6 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
     });
 
     cb.announceMove(moveName);
-    state.enemyAi.heavyCd = 4.2 + Math.random() * 1.4;
+    state.enemyAi.heavyCd = (4.2 + Math.random() * 1.4) / atkSpeed;
   }
 }

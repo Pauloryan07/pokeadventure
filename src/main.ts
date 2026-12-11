@@ -1,8 +1,32 @@
 import Phaser from 'phaser';
 import { BattleArena } from './battle/engine/BattleArena';
+import { battleApi } from './battle/battleApi';
+import type { PlayerPokemon } from './battle/types';
+import {
+  buildLabInterior,
+  getLabInteractionTarget,
+  isLabTileBlocked,
+  LAB_EXIT_TILES,
+  LAB_GRID,
+  type LabInteriorHandles,
+} from './labInterior';
+import {
+  buildPokecenterInterior,
+  getPokecenterInteractionTarget,
+  isPokecenterTileBlocked,
+  POKECENTER_EXIT_TILES,
+  POKECENTER_GRID,
+  type PokecenterInteriorHandles,
+} from './pokecenterInterior';
+import {
+  ALL_STARTER_OPTIONS,
+  STARTER_GENERATIONS,
+  TYPE_BADGE_COLORS,
+  TYPE_PT_LABEL,
+} from './starters';
 import './style.css';
 import {
-  BADGES, BAG_POCKETS, CHARACTERS, drawSprite, getCharacter, loadTrainer,
+  BADGES, BAG_POCKETS, CHARACTERS, drawCharacterPortrait, getCharacter, loadTrainer, normalizeCharacterSheet,
   randomId, randomName, resolveSprites, sanitizeName, saveTrainer,
   type Trainer,
 } from './trainer';
@@ -14,6 +38,12 @@ const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 576;
 const POKEMON_DISPLAY_SIZE = 86;
 const LOADING_SCREEN_URL = '/anims/Poke%20Adventure%20%E2%80%93%20Tela%20de%20carregamento.html';
+const BATTLE_INTRO_URL = '/anims/Tela%20de%20versus%20pixel%20art.html';
+const BACKGROUND_MUSIC_URL = new URL('../sounds/Chill & Relaxing Pokémon Music Mix.mp3', import.meta.url).href;
+const INTRO_MUSIC_URL = new URL('../sounds/intro.mp3', import.meta.url).href;
+const BATTLE_MUSIC_URL = new URL('../sounds/batlle.mp3', import.meta.url).href;
+const BUTTON_CLICK_URL = new URL('../sounds/menubuttomclick.mp3', import.meta.url).href;
+const BATTLE_START_URL = new URL('../sounds/battlestart.mp3', import.meta.url).href;
 const GRASS_INDEX = 95; // Phaser preserves Tiled's global tile ID (GID).
 const ROUTE103_DEAD_END_PATH_TILES = new Set([2490, 2714, 2715, 2716]);
 // Compact Hoenn-style station placed above Route 103's existing eastbound trail.
@@ -49,7 +79,7 @@ const LOCATIONS: Record<string, { file: string; title: string }> = {
 };
 
 type LocationId = keyof typeof LOCATIONS & string;
-type InventoryTab = 'profile' | 'team' | 'bag' | 'dex' | 'map';
+type InventoryTab = 'profile' | 'team' | 'bag' | 'dex' | 'map' | 'settings';
 type Side = 'north' | 'south' | 'east' | 'west';
 type Exit = { location: LocationId; entry: Side };
 const EXITS: Record<string, Partial<Record<Side, Exit>>> = {};
@@ -229,12 +259,40 @@ class RouteScene extends Phaser.Scene {
   private inventoryTab: InventoryTab = 'profile';
   private inventoryScreen?: HTMLElement;
   private inventoryContent?: HTMLElement;
+  private partyGrid?: HTMLElement;
+  private playerTeam: PlayerPokemon[] = [];
+  private hasChosenStarter = false;
+  private starterPokemonName: string | null = null;
+  private starterModalOpen = false;
+  private starterSelectedGen = 1;
+  private starterSelectedDex: number | null = null;
+  private starterChoosing = false;
+  private starterScreen?: HTMLElement;
+  private labHandles?: LabInteriorHandles;
+  private pokecenterHandles?: PokecenterInteriorHandles;
+  private healConfirmBox?: Phaser.GameObjects.Container;
+  private healConfirmChoice: 'YES' | 'NO' = 'YES';
+  private pokecenterHealing = false;
+  private labBeacon?: Phaser.GameObjects.Container;
+  private lastNoStarterNotice = 0;
   private customizeScreen?: HTMLElement;
   private openingScreen?: HTMLElement;
   private loadingScreen?: HTMLElement;
   private loadingFrame?: HTMLIFrameElement;
+  private battleIntroScreen?: HTMLElement;
+  private battleIntroFrame?: HTMLIFrameElement;
   private trainer?: Trainer;
+  private money = STARTING_MONEY;
+  private bgMusic?: HTMLAudioElement;
+  private battleMusic?: HTMLAudioElement;
+  private battleStartSound?: HTMLAudioElement;
+  private buttonClickSound?: HTMLAudioElement;
+  private activeMusic?: HTMLAudioElement;
+  private hoverAudioContext?: AudioContext;
+  private lastHoverSoundAt = 0;
+  private musicMuted = false;
   private selectedCharacter = 'brendan';
+  private selectedGender: 'M' | 'F' = 'M';
   private startAfterCustomize = false;
   private discoveredPokemon = new Set<number>();
   private savedOverworldPosition?: { x: number; y: number; width: number; height: number };
@@ -242,6 +300,8 @@ class RouteScene extends Phaser.Scene {
   private stationArt?: Phaser.GameObjects.Container;
   private battleOpen = false;
   private pendingEncounter: PendingEncounter | null = null;
+  private pendingBattleIntro: PendingEncounter | null = null;
+  private battleIntroTimeout?: number;
   private messageBox?: Phaser.GameObjects.Container;
   private lastEncounter = 0;
   private lastWildId?: number;
@@ -270,6 +330,10 @@ class RouteScene extends Phaser.Scene {
     this.load.spritesheet('player-brendan-running', '/assets/brendan-running-alpha.png', { frameWidth: 16, frameHeight: 32 });
     for (const character of CHARACTERS) {
       if (character.id === 'brendan') continue;
+      if (character.sheet) {
+        this.load.image(`character-art-${character.id}`, character.walkFile);
+        continue;
+      }
       this.load.spritesheet(`player-${character.id}`, character.walkFile, { frameWidth: 16, frameHeight: 32 });
       this.load.spritesheet(`player-${character.id}-running`, character.runFile, { frameWidth: 16, frameHeight: 32 });
     }
@@ -278,22 +342,21 @@ class RouteScene extends Phaser.Scene {
   create() {
     this.battleOverlay = new BattleArena('battle-root');
     this.cameras.main.setBackgroundColor('#78a665');
+    this.scale.on('resize', () => this.updateMapZoom());
+    this.prepareCharacterSheets();
     this.createPlayerAnimations();
     this.createPokemonAnimations();
     this.createLocationMap('littleroot');
     this.locationLabel = this.add.text(26, 22, '', {
-      fontFamily: 'monospace', fontSize: '12px', color: '#f3f3d8',
+      fontFamily: 'monospace', fontSize: '20px', color: '#f3f3d8',
       backgroundColor: '#203c32dd', padding: { x: 10, y: 7 },
     }).setDepth(20).setScrollFactor(0);
     this.updateLocationLabel();
     this.runStateLabel = this.add.text(VIEW_WIDTH - 168, 22, 'CORRIDA OFF', {
-      fontFamily: 'monospace', fontSize: '10px', color: '#f3f3d8',
+      fontFamily: 'monospace', fontSize: '17px', color: '#f3f3d8',
       backgroundColor: '#203c32dd', padding: { x: 9, y: 7 },
-    }).setDepth(20).setScrollFactor(0);
-    this.add.text(24, VIEW_HEIGHT - 36, 'SETAS / WASD  ·  SHIFT ALTERNA CORRIDA  ·  ESPAÇO INTERAGE  ·  SAÍDAS NAS BORDAS', {
-      fontFamily: 'monospace', fontSize: '9px', color: '#eef4d9',
-      backgroundColor: '#203c32cc', padding: { x: 9, y: 6 },
-    }).setDepth(20).setScrollFactor(0);
+    }).setOrigin(1, 0).setDepth(20).setScrollFactor(0);
+    this.positionHudLabels();
     // Start beside the house path, not on top of the fixed map-person marker.
     this.createPlayer(10 * TILE + TILE / 2, 13 * TILE + TILE / 2);
     this.setupTitleMenu();
@@ -313,17 +376,29 @@ class RouteScene extends Phaser.Scene {
       this.input.keyboard.on('keydown-TAB', (event: KeyboardEvent) => {
         if (this.isTextEntry(event.target)) return;
         event.preventDefault();
-        if (!this.gameStarted || this.menuOpen || this.battleOpen || this.messageBox) return;
+        if (!this.gameStarted || this.menuOpen || this.battleOpen || this.messageBox || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing) return;
         this.inventoryOpen ? this.closeInventory() : this.openInventory();
+      });
+      for (const key of ['LEFT', 'RIGHT', 'A', 'D']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
+        if (!this.healConfirmBox || this.isTextEntry(event.target)) return;
+        this.healConfirmChoice = key === 'LEFT' || key === 'A' ? 'YES' : 'NO';
+        this.updateHealConfirmVisual();
+      });
+      this.input.keyboard.on('keydown-ENTER', (event: KeyboardEvent) => {
+        if (!this.healConfirmBox || this.isTextEntry(event.target)) return;
+        this.resolveHealConfirmChoice();
       });
       for (const key of ['LEFT', 'RIGHT', 'Q', 'E']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
         if (!this.inventoryOpen || this.isTextEntry(event.target)) return;
-        const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'map'];
+        const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'map', 'settings'];
         const step = key === 'LEFT' || key === 'Q' ? -1 : 1;
         this.inventoryTab = tabs[(tabs.indexOf(this.inventoryTab) + step + tabs.length) % tabs.length];
         this.renderInventoryTab();
       });
       this.input.keyboard.on('keydown-ESC', () => {
+        if (this.pokecenterHealing) return;
+        if (this.healConfirmBox) { this.closeHealConfirmDialog(true); return; }
+        if (this.starterModalOpen) { this.closeStarterModal(); return; }
         if (this.inventoryOpen) { this.closeInventory(); return; }
         if (this.customizeScreen && !this.customizeScreen.hidden) { this.closeCustomization(); return; }
         if (!this.gameStarted) return;
@@ -347,15 +422,22 @@ class RouteScene extends Phaser.Scene {
     this.loadingScreen = document.getElementById('loading-screen') ?? undefined;
     this.loadingFrame = document.getElementById('loading-frame') as HTMLIFrameElement | null ?? undefined;
     const openingFrame = document.getElementById('opening-frame') as HTMLIFrameElement | null;
+    this.battleIntroScreen = document.getElementById('battle-intro-screen') ?? undefined;
+    this.battleIntroFrame = document.getElementById('battle-intro-frame') as HTMLIFrameElement | null ?? undefined;
     window.addEventListener('message', (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
       if (event.source === openingFrame?.contentWindow && event.data?.type === 'pokeadventure:intro-finished') {
+        openingFrame.contentWindow?.postMessage({ type: 'pokeadventure:stop-intro-music' }, window.location.origin);
         if (this.openingScreen) this.openingScreen.hidden = true;
         this.titleScreen?.classList.remove('is-hidden');
         this.menuOpen = true;
+        this.startBackgroundMusic();
       }
       if (event.source === this.loadingFrame?.contentWindow && event.data?.type === 'pokeadventure:loaded') {
         this.finishLoading();
+      }
+      if (event.source === this.battleIntroFrame?.contentWindow && event.data?.type === 'pokeadventure:battle-intro-finished') {
+        this.finishBattleIntro();
       }
     });
     this.startButton = document.getElementById('start-button') as HTMLButtonElement | null ?? undefined;
@@ -364,18 +446,48 @@ class RouteScene extends Phaser.Scene {
     this.customizeScreen = document.getElementById('customize-screen') ?? undefined;
     this.inventoryScreen = document.getElementById('inventory-screen') ?? undefined;
     this.inventoryContent = document.getElementById('inventory-content') ?? undefined;
+    this.partyGrid = document.getElementById('party-grid') ?? undefined;
+    this.setupAudio();
+    if (openingFrame) {
+      const introUrl = new URL('/anims/Poke%20Adventure%20%E2%80%93%20Anima%C3%A7%C3%A3o%20de%20abertura.html', window.location.origin);
+      introUrl.searchParams.set('music', INTRO_MUSIC_URL);
+      introUrl.searchParams.set('muted', this.musicMuted ? '1' : '0');
+      openingFrame.src = introUrl.pathname + introUrl.search;
+    }
+    this.starterScreen = document.getElementById('starter-screen') ?? undefined;
+    document.getElementById('starter-close')?.addEventListener('click', () => this.closeStarterModal());
+    document.getElementById('starter-cancel')?.addEventListener('click', () => this.closeStarterModal());
+    document.getElementById('starter-confirm')?.addEventListener('click', () => void this.confirmStarterSelection());
+    void this.refreshPartyIndicator();
+    this.loadMoney();
     this.trainer = loadTrainer();
     this.selectedCharacter = this.trainer?.character ?? 'brendan';
+    this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
     this.updateTrainerDisplays();
     this.applyTrainerCharacter();
+    this.renderGenderOptions();
     this.renderCharacterGrid();
     document.getElementById('customize-button')?.addEventListener('click', () => this.openCustomization(false));
     document.getElementById('trainer-chip')?.addEventListener('click', () => this.openCustomization(false));
     document.getElementById('random-name')?.addEventListener('click', () => {
       const input = document.getElementById('trainer-name') as HTMLInputElement | null;
       if (input) input.value = randomName();
+      this.updateNamePreview();
     });
     document.getElementById('trainer-name')?.addEventListener('input', () => this.updateNamePreview());
+    document.querySelectorAll<HTMLButtonElement>('[data-gender]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const gender = button.dataset.gender;
+        if (gender !== 'M' && gender !== 'F') return;
+        this.selectedGender = gender;
+        if (getCharacter(this.selectedCharacter).gender !== gender) {
+          this.selectedCharacter = CHARACTERS.find((character) => character.gender === gender)?.id ?? this.selectedCharacter;
+        }
+        this.renderGenderOptions();
+        this.renderCharacterGrid();
+        this.updateNamePreview();
+      });
+    });
     document.getElementById('customize-cancel')?.addEventListener('click', () => this.closeCustomization());
     document.getElementById('customize-confirm')?.addEventListener('click', () => this.confirmCustomization());
     document.querySelectorAll<HTMLButtonElement>('[data-inventory-tab]').forEach((button) => {
@@ -391,6 +503,7 @@ class RouteScene extends Phaser.Scene {
 
     this.startButton.addEventListener('click', () => {
       if (this.gameStarted) {
+        this.startBackgroundMusic();
         this.menuOpen = false;
         this.titleScreen!.classList.add('is-hidden');
         return;
@@ -403,6 +516,88 @@ class RouteScene extends Phaser.Scene {
       helpPanel.hidden = !helpPanel.hidden;
       helpButton.setAttribute('aria-expanded', String(!helpPanel.hidden));
     });
+  }
+
+  private setupAudio() {
+    this.bgMusic = new Audio(BACKGROUND_MUSIC_URL);
+    this.bgMusic.loop = true;
+    this.bgMusic.volume = 0.12;
+    this.battleMusic = new Audio(BATTLE_MUSIC_URL);
+    this.battleMusic.loop = true;
+    this.battleMusic.volume = 0.16;
+    this.battleStartSound = new Audio(BATTLE_START_URL);
+    this.battleStartSound.volume = 0.48;
+    try { this.musicMuted = localStorage.getItem('pokeadventure:music-muted') === 'true'; } catch { this.musicMuted = false; }
+    this.bgMusic.muted = this.musicMuted;
+    this.battleMusic.muted = this.musicMuted;
+    this.buttonClickSound = new Audio(BUTTON_CLICK_URL);
+    this.buttonClickSound.volume = 0.45;
+    document.addEventListener('click', (event) => {
+      if (event.target instanceof Element && event.target.closest('button')) this.playButtonClick();
+    }, true);
+    document.addEventListener('pointerover', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest('button');
+      if (!button || (event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) return;
+      this.playButtonHover();
+    }, true);
+  }
+
+  private startBackgroundMusic() {
+    this.playMusic(this.bgMusic);
+  }
+
+  private startBattleMusic() {
+    this.playMusic(this.battleMusic);
+  }
+
+  private playMusic(track?: HTMLAudioElement) {
+    if (!track) return;
+    if (this.activeMusic !== track) {
+      this.activeMusic?.pause();
+      this.activeMusic = track;
+    }
+    track.muted = this.musicMuted;
+    if (this.musicMuted || !track.paused) return;
+    void track.play().catch(() => { /* O navegador pode bloquear até haver interação. */ });
+  }
+
+  private playButtonClick() {
+    if (!this.buttonClickSound) return;
+    this.buttonClickSound.currentTime = 0;
+    void this.buttonClickSound.play().catch(() => { /* Mantém a interface utilizável se o áudio falhar. */ });
+  }
+
+  private playButtonHover() {
+    const AudioContextClass = window.AudioContext;
+    if (!AudioContextClass || performance.now() - this.lastHoverSoundAt < 70) return;
+    this.lastHoverSoundAt = performance.now();
+    this.hoverAudioContext ??= new AudioContextClass();
+    const context = this.hoverAudioContext;
+    if (context.state === 'suspended') void context.resume();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    const now = context.currentTime;
+    oscillator.type = 'square';
+    oscillator.frequency.setValueAtTime(880, now);
+    oscillator.frequency.exponentialRampToValueAtTime(660, now + 0.045);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.025, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start(now);
+    oscillator.stop(now + 0.06);
+  }
+
+  private toggleBackgroundMusic() {
+    this.musicMuted = !this.musicMuted;
+    if (this.bgMusic) this.bgMusic.muted = this.musicMuted;
+    if (this.battleMusic) this.battleMusic.muted = this.musicMuted;
+    (document.getElementById('opening-frame') as HTMLIFrameElement | null)?.contentWindow?.postMessage({ type: 'pokeadventure:set-intro-muted', muted: this.musicMuted }, window.location.origin);
+    try { localStorage.setItem('pokeadventure:music-muted', String(this.musicMuted)); } catch { /* preferência temporária */ }
+    if (this.musicMuted) this.activeMusic?.pause();
+    else if (this.gameStarted) this.playMusic(this.activeMusic ?? this.bgMusic);
+    this.renderInventoryTab();
   }
 
   private beginGame() {
@@ -430,6 +625,8 @@ class RouteScene extends Phaser.Scene {
     const input = document.getElementById('trainer-name') as HTMLInputElement | null;
     if (input) input.value = this.trainer?.name ?? randomName();
     this.selectedCharacter = this.trainer?.character ?? this.selectedCharacter;
+    this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
+    this.renderGenderOptions();
     this.renderCharacterGrid();
     this.customizeScreen.hidden = false;
     this.titleScreen?.classList.add('is-hidden');
@@ -447,7 +644,7 @@ class RouteScene extends Phaser.Scene {
     const grid = document.getElementById('character-grid');
     if (!grid) return;
     grid.replaceChildren();
-    for (const character of CHARACTERS) {
+    for (const character of CHARACTERS.filter((option) => option.gender === this.selectedGender)) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'character-option';
@@ -463,6 +660,8 @@ class RouteScene extends Phaser.Scene {
       button.append(canvas, label, tagline);
       button.addEventListener('click', () => {
         this.selectedCharacter = character.id;
+        this.selectedGender = character.gender;
+        this.renderGenderOptions();
         this.renderCharacterGrid();
         this.updateNamePreview();
       });
@@ -474,7 +673,7 @@ class RouteScene extends Phaser.Scene {
   private drawCharacter(canvas: HTMLCanvasElement, characterId: string) {
     const character = getCharacter(characterId);
     const image = new Image();
-    const draw = (source: HTMLImageElement, tint?: number) => drawSprite(canvas, source, tint);
+    const draw = (source: HTMLImageElement) => drawCharacterPortrait(canvas, source, character);
     image.onload = () => draw(image);
     image.onerror = () => {
       const fallback = new Image();
@@ -482,6 +681,38 @@ class RouteScene extends Phaser.Scene {
       fallback.src = '/assets/brendan-walking-alpha.png';
     };
     image.src = character.walkFile;
+  }
+
+  private renderGenderOptions() {
+    document.querySelectorAll<HTMLButtonElement>('[data-gender]').forEach((button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.gender === this.selectedGender));
+    });
+  }
+
+  /** Converts the supplied lime-backed sheets to clean, animated 16×32 game textures. */
+  private prepareCharacterSheets() {
+    for (const character of CHARACTERS) {
+      if (!character.sheet) continue;
+      const sourceTexture = this.textures.get(`character-art-${character.id}`);
+      const source = sourceTexture.getSourceImage() as HTMLImageElement;
+      const normalized = normalizeCharacterSheet(character, source);
+      if (!normalized) continue;
+      for (const suffix of ['', '-running']) {
+        const key = `player-${character.id}${suffix}`;
+        if (this.textures.exists(key)) this.textures.remove(key);
+        const texture = this.textures.addCanvas(key, normalized);
+        if (!texture) continue;
+        const context = texture.getContext();
+        context.imageSmoothingEnabled = false;
+        context.drawImage(normalized, 0, 0);
+        for (let frame = 0; frame < character.sheet.columns * character.sheet.rows; frame++) {
+          const column = frame % character.sheet.columns;
+          const row = Math.floor(frame / character.sheet.columns);
+          texture.add(frame, 0, column * 16, row * 32, 16, 32);
+        }
+        texture.refresh();
+      }
+    }
   }
 
   private updateNamePreview() {
@@ -506,13 +737,16 @@ class RouteScene extends Phaser.Scene {
       input?.focus();
       return;
     }
-    this.trainer = { name, character: getCharacter(this.selectedCharacter).id, id: this.trainer?.id ?? randomId() };
+    this.trainer = { name, character: getCharacter(this.selectedCharacter).id, gender: this.selectedGender, id: this.trainer?.id ?? randomId() };
     saveTrainer(this.trainer);
     this.applyTrainerCharacter();
     this.updateTrainerDisplays();
     const start = this.startAfterCustomize;
     this.closeCustomization();
-    if (start) this.beginGame();
+    if (start) {
+      this.startBackgroundMusic();
+      this.beginGame();
+    }
   }
 
   private applyTrainerCharacter() {
@@ -520,25 +754,86 @@ class RouteScene extends Phaser.Scene {
     this.selectedCharacter = character.id;
     if (!this.playerSprite) return;
     const sprites = resolveSprites(this.textures, character);
-    this.playerSprite.setTexture(sprites.walk, 0);
+    const idleFrame = this.facingFrame === 1 ? character.frames.up[0]
+      : this.facingFrame === 2 ? character.frames.side[0] : character.frames.down[0];
+    this.playerSprite.setTexture(sprites.walk, idleFrame);
     sprites.tint === undefined ? this.playerSprite.clearTint() : this.playerSprite.setTint(sprites.tint);
   }
 
   private updateTrainerDisplays() {
     const name = this.trainer?.name ?? '—';
-    for (const id of ['chip-name', 'side-trainer-name']) {
-      const label = document.getElementById(id);
-      if (label) label.textContent = name.toUpperCase();
+    const label = document.getElementById('chip-name');
+    if (label) label.textContent = name.toUpperCase();
+    const canvas = document.getElementById('chip-sprite') as HTMLCanvasElement | null;
+    if (canvas) this.drawCharacter(canvas, this.trainer?.character ?? this.selectedCharacter);
+  }
+
+  private hasStarter(): boolean {
+    return this.hasChosenStarter || this.playerTeam.length > 0;
+  }
+
+  private async refreshPartyIndicator() {
+    try {
+      const [team, starterStatus] = await Promise.all([
+        battleApi.getTeam(),
+        battleApi.getStarterStatus().catch(() => null),
+      ]);
+      this.playerTeam = team.sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
+      if (starterStatus) {
+        this.hasChosenStarter = starterStatus.hasChosenStarter || this.playerTeam.length > 0;
+        this.starterPokemonName =
+          starterStatus.starterPokemon?.nickname ?? this.playerTeam[0]?.nickname ?? null;
+      } else {
+        this.hasChosenStarter = this.playerTeam.length > 0;
+        this.starterPokemonName = this.playerTeam[0]?.nickname ?? null;
+      }
+    } catch {
+      // Mantém as seis bolas vazias enquanto o serviço de batalha estiver indisponível.
+      this.playerTeam = [];
     }
-    for (const id of ['chip-sprite', 'side-trainer-sprite']) {
-      const canvas = document.getElementById(id) as HTMLCanvasElement | null;
-      if (canvas) this.drawCharacter(canvas, this.trainer?.character ?? this.selectedCharacter);
+    this.updateLabBeaconVisual();
+    this.labHandles?.updateStarterTakenVisual(this.hasStarter());
+    if (!this.partyGrid) return;
+
+    this.partyGrid.replaceChildren();
+    for (let index = 0; index < 6; index++) {
+      const pokemon = this.playerTeam[index];
+      const slot = document.createElement('div');
+      slot.className = `party-slot${pokemon?.is_active ? ' is-active' : ''}${pokemon ? ' is-filled' : ''}`;
+      slot.setAttribute('role', 'listitem');
+      slot.setAttribute('aria-label', pokemon ? `${pokemon.nickname} (HP ${pokemon.current_hp}/${pokemon.max_hp})${pokemon.is_active ? ', Pokémon ativo' : ''}` : `Espaço vazio ${index + 1}`);
+      if (pokemon) {
+        slot.title = `${pokemon.nickname} · Lv.${pokemon.level} · HP ${pokemon.current_hp}/${pokemon.max_hp}`;
+      }
+
+      const ball = document.createElement('span');
+      ball.className = 'party-ball';
+      ball.setAttribute('aria-hidden', 'true');
+      if (pokemon && pokemon.current_hp <= 0) ball.style.opacity = '0.4';
+      const center = document.createElement('span');
+      center.className = 'party-ball-center';
+      ball.append(center);
+      slot.append(ball);
+
+      if (pokemon) {
+        const sprite = document.createElement('img');
+        sprite.className = 'party-sprite';
+        sprite.src = pokemon.species.sprite_icon_url;
+        sprite.alt = '';
+        sprite.onerror = () => sprite.remove();
+        slot.append(sprite);
+      }
+
+      this.partyGrid.append(slot);
     }
+    if (this.inventoryOpen && this.inventoryTab === 'team') this.renderInventoryTab();
   }
 
   private createLocationMap(locationId: LocationId) {
     this.stationArt?.destroy(true);
     this.stationArt = undefined;
+    this.labBeacon?.destroy(true);
+    this.labBeacon = undefined;
     for (const layer of this.mapLayers) layer.destroy();
     this.mapLayers = [];
     this.mapLayersByGroup = {};
@@ -572,6 +867,7 @@ class RouteScene extends Phaser.Scene {
     const collision = tilemap.createLayer('collision', tileset, 0, 0);
     if (!collision) throw new Error(`Camada de colisão ausente em ${locationId}.`);
     this.collisionLayer = collision.setScale(MAP_SCALE).setVisible(false);
+    this.collisionLayer.setCollision(1, true, true);
     this.mapLayers.push(this.collisionLayer);
     this.mapWidth = tilemap.width;
     this.mapHeight = tilemap.height;
@@ -584,8 +880,50 @@ class RouteScene extends Phaser.Scene {
       }
     }
     if (locationId === STATION.location) this.createStation();
+    if (locationId === 'littleroot') this.createLabBeacon();
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE);
     this.updateLocationLabel();
+  }
+
+  private updateMapZoom() {
+    if (this.inBuildingInterior || !this.mapWidth || !this.scale.width) return;
+    const mapPixelWidth = this.mapWidth * TILE;
+    this.cameras.main.setZoom(Math.max(1, this.scale.width / mapPixelWidth));
+    this.positionHudLabels();
+  }
+
+  /** Keep corner labels pinned to the visible canvas while the map camera zooms. */
+  private positionHudLabels() {
+    const zoom = Math.max(0.01, this.cameras.main.zoom);
+    const centerX = this.scale.width / 2, centerY = this.scale.height / 2;
+    const point = (screenX: number, screenY: number) => ({
+      x: centerX + (screenX - centerX) / zoom,
+      y: centerY + (screenY - centerY) / zoom,
+    });
+    if (this.locationLabel) {
+      const p = point(24, 24);
+      this.locationLabel.setPosition(p.x, p.y);
+    }
+    if (this.runStateLabel) {
+      const p = point(this.scale.width - 24, 24);
+      this.runStateLabel.setPosition(p.x, p.y);
+    }
+  }
+
+  private loadMoney() {
+    try {
+      const savedMoney = localStorage.getItem(MONEY_STORAGE_KEY);
+      if (savedMoney !== null) {
+        const value = Number.parseInt(savedMoney, 10);
+        this.money = Number.isFinite(value) && value >= 0 ? value : STARTING_MONEY;
+      } else {
+        localStorage.setItem(MONEY_STORAGE_KEY, String(this.money));
+      }
+    } catch {
+      this.money = STARTING_MONEY;
+    }
+    const label = document.getElementById('money-value');
+    if (label) label.textContent = new Intl.NumberFormat('pt-BR').format(this.money);
   }
 
   private replaceOldaleRightMartWithHouse() {
@@ -669,7 +1007,7 @@ class RouteScene extends Phaser.Scene {
     g.fillStyle(0x49392e).fillRect(signX + 5, platformY - 12, 38, 44);
     g.fillStyle(0xe7d9b5).fillRect(signX + 9, platformY - 8, 30, 26);
     station.add(this.add.text(signX + 24, platformY + 5, 'STATION', {
-      fontFamily: 'monospace', fontSize: '6px', color: '#293e3c', fontStyle: 'bold',
+      fontFamily: 'monospace', fontSize: '10px', color: '#293e3c', fontStyle: 'bold',
     }).setOrigin(0.5));
     g.fillStyle(0x49392e).fillRect(signX + 22, platformY + 18, 5, 17);
 
@@ -689,9 +1027,48 @@ class RouteScene extends Phaser.Scene {
     g.fillStyle(0xe7c45b).fillRect(doorLocalX - 2, 118, 4, 4);
     g.fillStyle(0xe5d0a1).fillRect(0, 141, buildingWidth, 7);
     station.add(this.add.text(buildingWidth / 2, 55, 'HOENN STATION', {
-      fontFamily: 'monospace', fontSize: '10px', color: '#fff0cf', stroke: '#263b3d', strokeThickness: 3,
+      fontFamily: 'monospace', fontSize: '17px', color: '#fff0cf', stroke: '#263b3d', strokeThickness: 3,
     }).setOrigin(0.5));
     this.stationArt = station;
+  }
+
+  private createLabBeacon() {
+    // Placa clara sobre o Laboratório de Littleroot (x=3..10, y=12..16)
+    const cx = 7 * TILE;
+    const cy = 11.75 * TILE;
+    const container = this.add.container(cx, cy).setDepth(12);
+    const plate = this.add.rectangle(0, 0, 210, 24, 0x10264a, 0.94).setStrokeStyle(2, 0xffc626);
+    const label = this.add.text(0, 0, 'LAB. CARLOS HENRIQUE', {
+      fontFamily: 'monospace',
+      fontSize: '12px',
+      fontStyle: 'bold',
+      color: '#fff8dc',
+    }).setOrigin(0.5);
+    const arrow = this.add.text(0, -20, '▼ ESCOLHA SEU INICIAL', {
+      fontFamily: 'monospace',
+      fontSize: '11px',
+      fontStyle: 'bold',
+      color: '#ffc626',
+      backgroundColor: '#091832dd',
+      padding: { x: 6, y: 2 },
+    }).setOrigin(0.5).setName('lab-arrow');
+    container.add([plate, label, arrow]);
+    this.tweens.add({
+      targets: arrow,
+      y: -27,
+      duration: 650,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.inOut',
+    });
+    this.labBeacon = container;
+    this.updateLabBeaconVisual();
+  }
+
+  private updateLabBeaconVisual() {
+    if (!this.labBeacon) return;
+    const arrow = this.labBeacon.getByName('lab-arrow') as Phaser.GameObjects.Text | null;
+    if (arrow) arrow.setVisible(!this.hasStarter());
   }
 
   private updateLocationLabel() {
@@ -720,8 +1097,8 @@ class RouteScene extends Phaser.Scene {
       ];
       const textures = resolveSprites(this.textures, character);
       const styles = [
-        { name: 'walk', texture: textures.walk, frameRate: 8 },
-        { name: 'run', texture: textures.run, frameRate: 12 },
+        { name: 'walk', texture: textures.walk, frameRate: 15 },
+        { name: 'run', texture: textures.run, frameRate: 22 },
       ];
       for (const direction of directions) for (const style of styles) {
         this.anims.create({
@@ -746,7 +1123,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   update() {
-    if (!this.gameStarted || this.menuOpen || this.inventoryOpen || !this.player || this.moving || this.battleOpen || this.messageBox) return;
+    if (!this.gameStarted || this.menuOpen || this.inventoryOpen || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
     let dx = 0, dy = 0;
     if (this.cursors.left.isDown || this.keys.A.isDown) dx = -1;
     else if (this.cursors.right.isDown || this.keys.D.isDown) dx = 1;
@@ -758,6 +1135,40 @@ class RouteScene extends Phaser.Scene {
     if (this.inBuildingInterior) {
       const nextGridX = this.gridX + dx;
       const nextGridY = this.gridY + dy;
+      if (this.currentInteriorTitle === 'LABORATÓRIO') {
+        const steppingOut =
+          dy === 1 &&
+          this.gridY === LAB_EXIT_TILES.y &&
+          this.gridX >= LAB_EXIT_TILES.xMin &&
+          this.gridX <= LAB_EXIT_TILES.xMax;
+        if (steppingOut) {
+          this.exitBuilding();
+          return;
+        }
+        if (isLabTileBlocked(nextGridX, nextGridY)) {
+          this.stopPlayer();
+          return;
+        }
+        this.movePlayerTo(nextGridX, nextGridY, direction);
+        return;
+      }
+      if (this.currentInteriorTitle === 'CENTRO POKÉMON') {
+        const steppingOut =
+          dy === 1 &&
+          this.gridY === POKECENTER_EXIT_TILES.y &&
+          this.gridX >= POKECENTER_EXIT_TILES.xMin &&
+          this.gridX <= POKECENTER_EXIT_TILES.xMax;
+        if (steppingOut) {
+          this.exitBuilding();
+          return;
+        }
+        if (isPokecenterTileBlocked(nextGridX, nextGridY)) {
+          this.stopPlayer();
+          return;
+        }
+        this.movePlayerTo(nextGridX, nextGridY, direction);
+        return;
+      }
       const insideRoom = nextGridX >= 1 && nextGridX <= 8 && nextGridY >= 1 && nextGridY <= 5;
       const atSouthDoor = nextGridY === 6 && nextGridX === Math.floor(INTERIOR.width / 2);
       if ((!insideRoom && !atSouthDoor) || (insideRoom && this.isInteriorBlocked(nextGridX, nextGridY))) { this.stopPlayer(); return; }
@@ -775,6 +1186,12 @@ class RouteScene extends Phaser.Scene {
         this.changeLocation(exit.location, exit.entry, along, edgeLength);
       }
       else this.stopPlayer();
+      return;
+    }
+    // Warp direto ao caminhar para cima na porta do Pokémon Center (prédio vermelho P.C)
+    if (dy === -1 && this.isPokecenterDoorTile(nextGridX, nextGridY)) {
+      this.stopPlayer();
+      this.enterBuilding('CENTRO POKÉMON');
       return;
     }
     if (this.isBlocked(nextGridX, nextGridY)) { this.stopPlayer(); return; }
@@ -800,8 +1217,19 @@ class RouteScene extends Phaser.Scene {
       this.player.setDepth(this.inBuildingInterior ? 8 : 4 + this.gridY / Math.max(1, this.mapHeight));
       if (!this.isMovementKeyDown()) this.stopPlayer();
       if (this.inBuildingInterior) return;
-      if (this.isInGrass(this.gridX, this.gridY) && WILD_BY_LOCATION[this.location]?.length
-        && this.time.now - this.lastEncounter > 1500 && Math.random() < 0.12) this.openBattle();
+      if (this.isInGrass(this.gridX, this.gridY) && WILD_BY_LOCATION[this.location]?.length) {
+        if (!this.hasStarter()) {
+          if (this.time.now - this.lastNoStarterNotice > 3200) {
+            this.lastNoStarterNotice = this.time.now;
+            this.showMessage(
+              'SEM POKÉMON NO TIME',
+              'Você ainda não escolheu seu Pokémon inicial! Visite o Laboratório do cientista Carlos Henrique em Littleroot antes de entrar nos matinhos.'
+            );
+          }
+          return;
+        }
+        if (this.time.now - this.lastEncounter > 1500 && Math.random() < 0.12) this.openBattle();
+      }
     }});
   }
 
@@ -835,8 +1263,12 @@ class RouteScene extends Phaser.Scene {
     const exitSide = x === 0 ? 'west' : x === this.mapWidth - 1 ? 'east'
       : y === 0 ? 'north' : y === this.mapHeight - 1 ? 'south' : undefined;
     if (exitSide && EXITS[this.location]?.[exitSide]) return false;
-    const code = this.collisionLayer.getTileAt(x, y)?.index;
-    if (code === 1) return true; // solid tile from object, cliff, fence, or building
+    // Tiled collision layer uses GID 1 for solid objects and GID 2 for water.
+    // Read the tile at the candidate cell before moving so tree trunks and fences
+    // cannot be entered even when their artwork occupies several visual layers.
+    const collisionTile = this.collisionLayer.getTileAt(x, y);
+    const code = collisionTile && collisionTile.index >= 0 ? collisionTile.index : 0;
+    if (code === 1 || collisionTile?.collides) return true; // trees, cliffs, fences, and buildings
     if (code === 2 && !WATER_ROUTES.has(this.location)) return true; // water
     return false;
   }
@@ -853,8 +1285,23 @@ class RouteScene extends Phaser.Scene {
   }
 
   private stopPlayer() {
+    if (!this.playerSprite) return;
+    if (this.player) {
+      this.tweens.killTweensOf(this.player);
+      this.moving = false;
+      const x = this.inBuildingInterior
+        ? this.interiorOrigin.x + this.gridX * TILE + TILE / 2
+        : this.gridX * TILE + TILE / 2;
+      const y = this.inBuildingInterior
+        ? this.interiorOrigin.y + (this.gridY + 1) * TILE
+        : (this.gridY + 1) * TILE;
+      this.player.setPosition(x, y);
+    }
     this.playerSprite.anims.stop();
-    this.playerSprite.setFrame(this.facingFrame);
+    const character = getCharacter(this.trainer?.character ?? this.selectedCharacter);
+    const idleFrame = this.facingFrame === 1 ? character.frames.up[0]
+      : this.facingFrame === 2 ? character.frames.side[0] : character.frames.down[0];
+    this.playerSprite.setFrame(idleFrame);
   }
 
   private isMovementKeyDown() {
@@ -1037,7 +1484,7 @@ class RouteScene extends Phaser.Scene {
       const badgeBg = this.add.circle(0, -TILE - 12, 10, 0xdc2626, 0.95).setStrokeStyle(1.5, 0xffffff);
       const badgeText = this.add.text(0, -TILE - 12, '!', {
         fontFamily: 'monospace',
-        fontSize: '12px',
+        fontSize: '15px',
         fontStyle: 'bold',
         color: '#ffffff',
       }).setOrigin(0.5);
@@ -1060,7 +1507,13 @@ class RouteScene extends Phaser.Scene {
   }
 
   private interact() {
-    if (!this.gameStarted || this.menuOpen || this.battleOverlay.isOpen()) return;
+    if (!this.gameStarted || this.menuOpen || this.starterModalOpen || this.pokecenterHealing || this.battleOverlay.isOpen()) return;
+    if (this.healConfirmBox) {
+      this.resolveHealConfirmChoice();
+      return;
+    }
+    // Space can arrive midway through a run tween; cancel it and show the idle frame.
+    this.stopPlayer();
     if (this.inventoryOpen) { this.closeInventory(); return; }
 
     // Confirma encontros selvagens e desafios de treinadores do fluxo novo de batalha.
@@ -1084,22 +1537,37 @@ class RouteScene extends Phaser.Scene {
       return;
     }
 
-    const trainer = this.findAdjacentTrainer();
-    if (trainer) {
-      this.pendingEncounter = { type: 'TRAINER', trainerName: trainer.name };
-      const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
-      box.add(this.add.rectangle(480, 504, 900, 92, 0x17252a, 0.96).setStrokeStyle(2, 0xfca5a5));
-      box.add(this.add.text(60, 474, `TREINADOR · ${trainer.name.toUpperCase()}`, {
-        fontFamily: 'monospace', fontSize: '11px', color: '#fca5a5',
-      }));
-      box.add(this.add.text(60, 494, trainer.challengeText, {
-        fontFamily: 'sans-serif', fontSize: '15px', color: '#f2f0dc', wordWrap: { width: 780 },
-      }));
-      box.add(this.add.text(792, 530, 'ESPAÇO · BATALHAR ›', {
-        fontFamily: 'monospace', fontSize: '9px', color: '#fca5a5',
-      }));
-      this.messageBox = box;
-      return;
+    if (!this.inBuildingInterior) {
+      const trainer = this.findAdjacentTrainer();
+      if (trainer) {
+        if (!this.hasStarter()) {
+          this.showMessage(
+            `TREINADOR · ${trainer.name.toUpperCase()}`,
+            'Você ainda não tem um Pokémon para batalhar! Visite o Laboratório do cientista Carlos Henrique em Littleroot para escolher seu inicial.'
+          );
+          return;
+        }
+        this.pendingEncounter = { type: 'TRAINER', trainerName: trainer.name };
+        const { width: viewWidth, height: viewHeight } = this.getHudViewport();
+        const panelWidth = Math.min(900, viewWidth - 40);
+        const centerX = this.scale.width / 2;
+        const centerY = this.scale.height / 2;
+        const panelLeft = centerX - panelWidth / 2;
+        const panelBottom = centerY + (this.scale.height - 24 - centerY) / Math.max(0.01, this.cameras.main.zoom);
+        const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
+        box.add(this.add.rectangle(centerX, panelBottom - 46, panelWidth, 92, 0x17252a, 0.96).setStrokeStyle(2, 0xfca5a5));
+        box.add(this.add.text(panelLeft + 40, panelBottom - 76, `TREINADOR · ${trainer.name.toUpperCase()}`, {
+          fontFamily: 'monospace', fontSize: '18px', color: '#fca5a5',
+        }));
+        box.add(this.add.text(panelLeft + 40, panelBottom - 56, trainer.challengeText, {
+          fontFamily: 'sans-serif', fontSize: '25px', color: '#f2f0dc', wordWrap: { width: panelWidth - 120 },
+        }));
+        box.add(this.add.text(panelLeft + panelWidth - 145, panelBottom - 20, 'ESPAÇO · BATALHAR ›', {
+          fontFamily: 'monospace', fontSize: '16px', color: '#fca5a5',
+        }));
+        this.messageBox = box;
+        return;
+      }
     }
 
     if (!this.inBuildingInterior && this.location === STATION.location
@@ -1108,10 +1576,104 @@ class RouteScene extends Phaser.Scene {
       return;
     }
     if (this.inBuildingInterior) {
-      if (this.gridY >= 6 && this.gridX === Math.floor(INTERIOR.width / 2)) this.exitBuilding();
-      else if (this.currentInteriorTitle === 'CENTRO POKÉMON' && this.gridY <= 6 && this.gridX >= 7 && this.gridX <= 13) {
-        this.showMessage('CENTRO POKÉMON', 'Bem-vindo! Este é o Centro Pokémon de Hoenn.');
+      if (this.currentInteriorTitle === 'LABORATÓRIO') {
+        const target = getLabInteractionTarget(
+          this.gridX,
+          this.gridY,
+          this.facingFrame,
+          this.playerSprite.flipX
+        );
+        if (target === 'EXIT') {
+          this.exitBuilding();
+        } else if (target === 'CARLOS') {
+          if (!this.hasStarter()) {
+            this.showMessage(
+              'CARLOS HENRIQUE · CIENTISTA',
+              'Olá! Sou Carlos Henrique, Mestre em Física e criador das Pokébolas! Vá até a mesa à direita e escolha o seu primeiro Pokémon parceiro.'
+            );
+          } else {
+            const partner = this.starterPokemonName ?? this.playerTeam[0]?.nickname ?? 'seu parceiro';
+            this.showMessage(
+              'CARLOS HENRIQUE · CIENTISTA',
+              `Parabéns por escolher ${partner}! Com física, estratégia e dedicação vocês irão longe. Desejo uma excelente jornada por Hoenn!`
+            );
+          }
+        } else if (target === 'TABLE') {
+          if (this.hasStarter()) {
+            const partner = this.starterPokemonName ?? this.playerTeam[0]?.nickname ?? 'seu inicial';
+            this.showMessage(
+              'MESA DAS POKÉBOLAS',
+              `Você já escolheu ${partner} como seu Pokémon inicial! Apenas um parceiro pode ser escolhido no laboratório.`
+            );
+          } else {
+            this.openStarterModal();
+          }
+        } else if (target === 'MACHINE') {
+          this.showMessage(
+            'MÁQUINA DE LABORATÓRIO',
+            'Um protótipo de câmara de contenção desenvolvido por Carlos Henrique para calibrar Pokébolas.'
+          );
+        } else if (target === 'PC') {
+          this.showMessage(
+            'EQUIPAMENTOS DO LAB.',
+            'Dados de pesquisa dos 27 Pokémon iniciais (Gen 1 a Gen 9) e equações de física das Pokébolas.'
+          );
+        } else if (target === 'BOOKSHELF') {
+          this.showMessage(
+            'ESTANTES DO LABORATÓRIO',
+            'Livros de Física Teórica, Mecânica das Pokébolas e enciclopédias Pokémon de todas as gerações.'
+          );
+        } else {
+          this.showMessage(
+            'LABORATÓRIO DO CARLOS HENRIQUE',
+            this.hasStarter()
+              ? 'Use o tapete vermelho ao sul para sair do laboratório e começar sua aventura.'
+              : 'Converse com o cientista Carlos Henrique ou interaja com a mesa das Pokébolas à direita.'
+          );
+        }
+        return;
       }
+      if (this.currentInteriorTitle === 'CENTRO POKÉMON') {
+        const target = getPokecenterInteractionTarget(
+          this.gridX,
+          this.gridY,
+          this.facingFrame,
+          this.playerSprite.flipX
+        );
+        if (target === 'EXIT') {
+          this.exitBuilding();
+        } else if (target === 'JOY') {
+          if (!this.hasStarter()) {
+            this.showMessage(
+              'ENFERMEIRA JOY · CENTRO POKÉMON',
+              'Bem-vindo ao Centro Pokémon! Você ainda não tem nenhum Pokémon no time. Visite o Laboratório do cientista Carlos Henrique em Littleroot para escolher seu inicial!'
+            );
+          } else {
+            this.showHealConfirmDialog();
+          }
+        } else if (target === 'PC') {
+          const teamCount = this.playerTeam.length;
+          const healthyCount = this.playerTeam.filter((p) => p.current_hp > 0).length;
+          this.showMessage(
+            'PC DO CENTRO POKÉMON',
+            teamCount > 0
+              ? `Sistema de Armazenamento Pokémon conectado! Equipe atual: ${teamCount} Pokémon (${healthyCount} prontos para batalha).`
+              : 'Sistema de Armazenamento Pokémon conectado! Nenhum Pokémon registrado na equipe ainda.'
+          );
+        } else if (target === 'PLANT') {
+          this.showMessage(
+            'CENTRO POKÉMON',
+            'Uma planta bem cuidada que deixa o ambiente do Centro Pokémon ainda mais acolhedor.'
+          );
+        } else {
+          this.showMessage(
+            'CENTRO POKÉMON',
+            'Vá até o balcão vermelho para falar com a Enfermeira Joy e curar seu time, ou pise no tapete vermelho para sair.'
+          );
+        }
+        return;
+      }
+      if (this.gridY >= 6 && this.gridX === Math.floor(INTERIOR.width / 2)) this.exitBuilding();
       else if (this.currentInteriorTitle === 'POKÉ LOJA' && this.gridY <= 7) {
         this.showMessage('POKÉ LOJA', 'Bem-vindo! Consulte a Mochila com Tab. As compras estarão disponíveis em breve.');
       }
@@ -1120,7 +1682,7 @@ class RouteScene extends Phaser.Scene {
     }
     const entrance = this.findBuildingEntrance();
     if (entrance) {
-      if (entrance.title === 'CENTRO POKÉMON' || entrance.title === 'POKÉ LOJA') {
+      if (entrance.title === 'POKÉ LOJA') {
         this.showMessage(entrance.title, 'Interior temporariamente desativado.');
         return;
       }
@@ -1131,12 +1693,57 @@ class RouteScene extends Phaser.Scene {
   }
 
   private showMessage(title: string, message: string) {
+    const { width: viewWidth, height: viewHeight } = this.getHudViewport();
+    const panelWidth = Math.min(900, viewWidth - 40);
+    const centerX = this.scale.width / 2;
+    const centerY = this.scale.height / 2;
+    const panelLeft = centerX - panelWidth / 2;
+    const panelBottom = centerY + (this.scale.height - 24 - centerY) / Math.max(0.01, this.cameras.main.zoom);
     const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
-    box.add(this.add.rectangle(480, 508, 900, 82, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
-    box.add(this.add.text(60, 481, title, { fontFamily: 'monospace', fontSize: '11px', color: '#b6e58c' }));
-    box.add(this.add.text(60, 500, message, { fontFamily: 'sans-serif', fontSize: '16px', color: '#f2f0dc' }));
-    box.add(this.add.text(858, 530, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '9px', color: '#a6c2a4' }));
+    box.add(this.add.rectangle(centerX, panelBottom - 41, panelWidth, 82, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
+    box.add(this.add.text(panelLeft + 40, panelBottom - 68, title, { fontFamily: 'monospace', fontSize: '18px', color: '#b6e58c' }));
+    box.add(this.add.text(panelLeft + 40, panelBottom - 49, message, {
+      fontFamily: 'sans-serif',
+      fontSize: '26px',
+      color: '#f2f0dc',
+      wordWrap: { width: panelWidth - 110 },
+    }));
+    box.add(this.add.text(panelLeft + panelWidth - 112, panelBottom - 20, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '16px', color: '#a6c2a4' }));
     this.messageBox = box;
+  }
+
+  private getHudViewport() {
+    const zoom = Math.max(0.01, this.cameras.main.zoom);
+    return { width: this.scale.width / zoom, height: this.scale.height / zoom };
+  }
+
+  private isPokecenterDoorTile(x: number, y: number): boolean {
+    if (x < 0 || y <= 0 || x >= this.mapWidth || y >= this.mapHeight) return false;
+    if (this.location === 'oldale' && x === 6 && y === 16) return true;
+    for (const layer of this.mapLayersByGroup['3'] ?? []) {
+      const doorIdx = layer.getTileAt(x, y)?.index ?? 0;
+      const aboveIdx = layer.getTileAt(x, y - 1)?.index ?? 0;
+      // Porta exata do prédio vermelho P.C no tileset de Hoenn (363 abaixo de 250)
+      if (doorIdx === 363 && aboveIdx === 250) return true;
+    }
+    return false;
+  }
+
+  private findNearestPokecenterDoorFront(aroundX: number, aroundY: number): { x: number; y: number } | undefined {
+    let best: { x: number; y: number; dist: number } | undefined;
+    for (let dy = -4; dy <= 2; dy++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const doorX = aroundX + dx;
+        const doorY = aroundY + dy;
+        if (!this.isPokecenterDoorTile(doorX, doorY)) continue;
+        const frontX = doorX;
+        const frontY = doorY + 1;
+        if (frontY >= this.mapHeight || this.isBlocked(frontX, frontY)) continue;
+        const dist = Math.abs(frontX - aroundX) + Math.abs(frontY - aroundY);
+        if (!best || dist < best.dist) best = { x: frontX, y: frontY, dist };
+      }
+    }
+    return best ? { x: best.x, y: best.y } : undefined;
   }
 
   private findBuildingEntrance(): { title: string } | undefined {
@@ -1155,6 +1762,12 @@ class RouteScene extends Phaser.Scene {
       }
     }
     if (solidTiles < 5) return undefined;
+
+    // Primeira casa / Laboratório do cientista Carlos Henrique em Littleroot (x=3..10, y=12..16)
+    if (this.location === 'littleroot') {
+      const isLab = frontX >= 3 && frontX <= 10 && frontY >= 12 && frontY <= 16;
+      if (isLab) return { title: 'LABORATÓRIO' };
+    }
 
     // Oldale's red Center is on the lower left; its blue right building is a regular house.
     if (this.location === 'oldale') {
@@ -1180,9 +1793,9 @@ class RouteScene extends Phaser.Scene {
       const px = object.x / SOURCE_TILE, py = object.y / SOURCE_TILE;
       return isService && Math.abs(px - frontX) + Math.abs(py - frontY) <= 7;
     });
-    // In the Hoenn tileset, blue facades are Poké Marts and red facades are Centers.
+    // No tileset de Hoenn, fachadas azuis são Poké Marts e fachadas vermelhas P.C (23..26, 136..139, 249..252, 362..365) são PokéCenters.
     const martFacadeTiles = new Set([140, 141, 142, 143, 253, 254, 255, 256, 362, 363, 368, 369]);
-    const centerFacadeTiles = new Set([3650, 3651, 3653, 3763, 3764, 3766, 3876, 3877, 3878, 3879, 3989, 3990, 3991, 3992]);
+    const centerFacadeTiles = new Set([23, 24, 25, 26, 136, 137, 138, 139, 249, 250, 251, 252, 362, 363, 364, 365]);
     let martFacadeCount = 0, centerFacadeCount = 0;
     for (const layer of this.mapLayersByGroup['3'] ?? []) {
       for (let y = frontY - 4; y <= frontY + 1; y++) for (let x = frontX - 4; x <= frontX + 4; x++) {
@@ -1191,8 +1804,8 @@ class RouteScene extends Phaser.Scene {
         if (centerFacadeTiles.has(index)) centerFacadeCount++;
       }
     }
+    if (centerFacadeCount >= 6 && centerFacadeCount >= martFacadeCount) return { title: 'CENTRO POKÉMON' };
     if (martFacadeCount >= 6) return { title: 'POKÉ LOJA' };
-    if (centerFacadeCount >= 6) return { title: 'CENTRO POKÉMON' };
     // Use NPC names only as a fallback, so a nearby shopkeeper cannot override the facade.
     const serviceName = (service?.name ?? '').toLowerCase();
     if (serviceName.includes('shopkeeper') || serviceName.includes('mart')) return { title: 'POKÉ LOJA' };
@@ -1206,24 +1819,64 @@ class RouteScene extends Phaser.Scene {
     this.savedOverworldPosition = { x: this.gridX, y: this.gridY, width: this.mapWidth, height: this.mapHeight };
     for (const layer of this.mapLayers) layer.setVisible(false);
     for (const wild of this.wildPokemon) wild.sprite.setVisible(false);
-    this.mapWidth = INTERIOR.width;
-    this.mapHeight = INTERIOR.height;
+    for (const trainer of this.trainers) trainer.container.setVisible(false);
+    this.labBeacon?.setVisible(false);
+
+    const isLab = title === 'LABORATÓRIO';
+    const isPokecenter = title === 'CENTRO POKÉMON';
+    const roomW = isLab ? LAB_GRID.width : isPokecenter ? POKECENTER_GRID.width : INTERIOR.width;
+    const roomH = isLab ? LAB_GRID.height : isPokecenter ? POKECENTER_GRID.height : INTERIOR.height;
+    this.mapWidth = roomW;
+    this.mapHeight = roomH;
     this.interiorOrigin = {
-      x: Math.floor((VIEW_WIDTH - this.mapWidth * TILE) / 2),
-      y: Math.floor((VIEW_HEIGHT - this.mapHeight * TILE) / 2),
+      x: Math.floor((this.scale.width - roomW * TILE) / 2),
+      y: Math.floor((this.scale.height - roomH * TILE) / 2),
     };
-    this.gridX = Math.floor(INTERIOR.width / 2);
-    this.gridY = INTERIOR.height - 3;
+    this.gridX = isLab
+      ? LAB_EXIT_TILES.xMin
+      : isPokecenter
+      ? POKECENTER_EXIT_TILES.xMin
+      : Math.floor(INTERIOR.width / 2);
+    this.gridY = isLab
+      ? LAB_EXIT_TILES.y - 1
+      : isPokecenter
+      ? POKECENTER_EXIT_TILES.y - 1
+      : INTERIOR.height - 3;
+    this.facingFrame = 1;
+    this.playerSprite.setFlipX(false).setFrame(1);
     this.player.setScrollFactor(0).setPosition(
       this.interiorOrigin.x + this.gridX * TILE + TILE / 2,
       this.interiorOrigin.y + (this.gridY + 1) * TILE,
     ).setDepth(8);
-    this.cameras.main.stopFollow().setScroll(0, 0).setBounds(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
-    const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
-    const g = this.add.graphics();
-    this.drawEmptyInterior(room, g);
-    this.frontierInterior = room;
-    this.locationLabel.setText(`${title}  ·  INTERIOR`);
+    this.cameras.main.stopFollow().setZoom(1).setScroll(0, 0).setBounds(0, 0, this.scale.width, this.scale.height);
+    this.positionHudLabels();
+
+    if (isLab) {
+      this.labHandles = buildLabInterior(
+        this,
+        this.interiorOrigin.x,
+        this.interiorOrigin.y,
+        TILE,
+        this.hasStarter()
+      );
+      this.frontierInterior = this.labHandles.room;
+      this.locationLabel.setText('LABORATÓRIO  ·  CARLOS HENRIQUE');
+    } else if (isPokecenter) {
+      this.pokecenterHandles = buildPokecenterInterior(
+        this,
+        this.interiorOrigin.x,
+        this.interiorOrigin.y,
+        TILE
+      );
+      this.frontierInterior = this.pokecenterHandles.room;
+      this.locationLabel.setText('CENTRO POKÉMON  ·  ENFERMEIRA JOY');
+    } else {
+      const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
+      const g = this.add.graphics();
+      this.drawEmptyInterior(room, g);
+      this.frontierInterior = room;
+      this.locationLabel.setText(`${title}  ·  INTERIOR`);
+    }
   }
 
   private drawEmptyInterior(room: Phaser.GameObjects.Container, g: Phaser.GameObjects.Graphics) {
@@ -1252,21 +1905,377 @@ class RouteScene extends Phaser.Scene {
 
   private exitBuilding() {
     if (!this.savedOverworldPosition) return;
+    const wasPokecenter = this.currentInteriorTitle === 'CENTRO POKÉMON';
     this.inBuildingInterior = false;
     this.currentInteriorTitle = '';
     this.frontierInterior?.destroy(true);
     this.frontierInterior = undefined;
+    this.labHandles = undefined;
+    this.pokecenterHandles = undefined;
+    this.healConfirmBox?.destroy(true);
+    this.healConfirmBox = undefined;
+    this.pokecenterHealing = false;
     this.mapWidth = this.savedOverworldPosition.width;
     this.mapHeight = this.savedOverworldPosition.height;
-    this.gridX = this.savedOverworldPosition.x;
-    this.gridY = this.savedOverworldPosition.y + 1;
+    const savedX = this.savedOverworldPosition.x;
+    const savedY = this.savedOverworldPosition.y;
+    if (wasPokecenter) {
+      // Retorna exatamente em frente à porta do PokéCenter virado para baixo
+      const doorFront = this.findNearestPokecenterDoorFront(savedX, savedY);
+      this.gridX = doorFront?.x ?? savedX;
+      this.gridY = doorFront?.y ?? savedY;
+      this.facingFrame = 0;
+      this.playerSprite.setFlipX(false).setFrame(0);
+    } else {
+      const candY = savedY + 1;
+      this.gridX = savedX;
+      this.gridY = candY < this.mapHeight && !this.isBlocked(savedX, candY) ? candY : savedY;
+    }
     this.interiorOrigin = { x: 0, y: 0 };
     this.player.setScrollFactor(1).setPosition(this.gridX * TILE + TILE / 2, (this.gridY + 1) * TILE).setDepth(4 + this.gridY / this.mapHeight);
     this.savedOverworldPosition = undefined;
     for (const layer of this.mapLayers) layer.setVisible(true);
     for (const wild of this.wildPokemon) wild.sprite.setVisible(true);
+    for (const trainer of this.trainers) trainer.container.setVisible(true);
+    this.labBeacon?.setVisible(true);
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE).startFollow(this.player, true, 0.12, 0.12);
     this.updateLocationLabel();
+  }
+
+  private showHealConfirmDialog() {
+    if (this.healConfirmBox || this.pokecenterHealing) return;
+    this.stopPlayer();
+    this.healConfirmChoice = 'YES';
+
+    const { width: viewWidth, height: viewHeight } = this.getHudViewport();
+    const panelWidth = Math.min(900, viewWidth - 40);
+    const panelLeft = (viewWidth - panelWidth) / 2;
+    const panelBottom = viewHeight - 24;
+    const box = this.add.container(0, 0).setDepth(42).setScrollFactor(0);
+
+    box.add(
+      this.add
+        .rectangle(viewWidth / 2, panelBottom - 58, panelWidth, 116, 0x101b19, 0.96)
+        .setStrokeStyle(2, 0xf26f68)
+    );
+    box.add(
+      this.add.text(panelLeft + 34, panelBottom - 102, 'ENFERMEIRA JOY · CENTRO POKÉMON', {
+        fontFamily: 'monospace',
+        fontSize: '14px',
+        fontStyle: 'bold',
+        color: '#fda4af',
+      })
+    );
+    box.add(
+      this.add.text(
+        panelLeft + 34,
+        panelBottom - 80,
+        'Bem-vindo ao Centro Pokémon! Deseja restaurar 100% do HP de todos os Pokémon do seu time?',
+        {
+          fontFamily: 'sans-serif',
+          fontSize: '17px',
+          color: '#f5f2e1',
+          wordWrap: { width: panelWidth - 76 },
+        }
+      )
+    );
+
+    const btnY = panelBottom - 26;
+    const yesBtn = this.add
+      .rectangle(panelLeft + panelWidth - 224, btnY, 152, 30, 0x15803d, 1)
+      .setStrokeStyle(2, 0xfde047)
+      .setName('heal-yes-bg')
+      .setInteractive({ useHandCursor: true });
+    const yesTxt = this.add
+      .text(panelLeft + panelWidth - 224, btnY, '▶ SIM, CURAR', {
+        fontFamily: 'monospace',
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+      })
+      .setOrigin(0.5)
+      .setName('heal-yes-txt');
+
+    const noBtn = this.add
+      .rectangle(panelLeft + panelWidth - 82, btnY, 108, 30, 0x1e2c2a, 1)
+      .setStrokeStyle(2, 0x64748b)
+      .setName('heal-no-bg')
+      .setInteractive({ useHandCursor: true });
+    const noTxt = this.add
+      .text(panelLeft + panelWidth - 82, btnY, 'NÃO', {
+        fontFamily: 'monospace',
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#cbd5e1',
+      })
+      .setOrigin(0.5)
+      .setName('heal-no-txt');
+
+    box.add(
+      this.add.text(panelLeft + 34, btnY - 7, '← → ESCOLHER · ESPAÇO CONFIRMAR', {
+        fontFamily: 'monospace',
+        fontSize: '11px',
+        color: '#94a3b8',
+      })
+    );
+
+    yesBtn.on('pointerover', () => {
+      this.healConfirmChoice = 'YES';
+      this.updateHealConfirmVisual();
+    });
+    yesBtn.on('pointerdown', () => {
+      this.healConfirmChoice = 'YES';
+      this.resolveHealConfirmChoice();
+    });
+    noBtn.on('pointerover', () => {
+      this.healConfirmChoice = 'NO';
+      this.updateHealConfirmVisual();
+    });
+    noBtn.on('pointerdown', () => {
+      this.healConfirmChoice = 'NO';
+      this.resolveHealConfirmChoice();
+    });
+
+    box.add([yesBtn, yesTxt, noBtn, noTxt]);
+    this.healConfirmBox = box;
+    this.updateHealConfirmVisual();
+  }
+
+  private updateHealConfirmVisual() {
+    if (!this.healConfirmBox) return;
+    const yesBg = this.healConfirmBox.getByName('heal-yes-bg') as Phaser.GameObjects.Rectangle | null;
+    const yesTxt = this.healConfirmBox.getByName('heal-yes-txt') as Phaser.GameObjects.Text | null;
+    const noBg = this.healConfirmBox.getByName('heal-no-bg') as Phaser.GameObjects.Rectangle | null;
+    const noTxt = this.healConfirmBox.getByName('heal-no-txt') as Phaser.GameObjects.Text | null;
+    const yes = this.healConfirmChoice === 'YES';
+
+    yesBg?.setFillStyle(yes ? 0x15803d : 0x1e2c2a, 1).setStrokeStyle(2, yes ? 0xfde047 : 0x475569);
+    yesTxt?.setText(yes ? '▶ SIM, CURAR' : 'SIM, CURAR').setColor(yes ? '#ffffff' : '#94a3b8');
+    noBg?.setFillStyle(!yes ? 0x991b1b : 0x1e2c2a, 1).setStrokeStyle(2, !yes ? 0xfde047 : 0x475569);
+    noTxt?.setText(!yes ? '▶ NÃO' : 'NÃO').setColor(!yes ? '#ffffff' : '#94a3b8');
+  }
+
+  private closeHealConfirmDialog(showFarewell = false) {
+    this.healConfirmBox?.destroy(true);
+    this.healConfirmBox = undefined;
+    if (showFarewell) {
+      this.showMessage(
+        'ENFERMEIRA JOY · CENTRO POKÉMON',
+        'Tudo bem! Volte sempre que seus Pokémon precisarem descansar.'
+      );
+    }
+  }
+
+  private resolveHealConfirmChoice() {
+    const choice = this.healConfirmChoice;
+    this.closeHealConfirmDialog(false);
+    if (choice === 'NO') {
+      this.showMessage(
+        'ENFERMEIRA JOY · CENTRO POKÉMON',
+        'Tudo bem! Volte sempre que seus Pokémon precisarem descansar.'
+      );
+      return;
+    }
+    void this.executePokecenterHeal();
+  }
+
+  private async executePokecenterHeal() {
+    if (this.pokecenterHealing) return;
+    this.pokecenterHealing = true;
+
+    // Aviso discreto durante a animação da máquina de cura
+    const { width: viewWidth, height: viewHeight } = this.getHudViewport();
+    const panelWidth = Math.min(900, viewWidth - 40);
+    const panelLeft = (viewWidth - panelWidth) / 2;
+    const panelBottom = viewHeight - 24;
+    const healingBanner = this.add.container(0, 0).setDepth(42).setScrollFactor(0);
+    healingBanner.add(
+      this.add
+        .rectangle(viewWidth / 2, panelBottom - 44, panelWidth, 88, 0x101b19, 0.96)
+        .setStrokeStyle(2, 0x4ade80)
+    );
+    healingBanner.add(
+      this.add.text(panelLeft + 34, panelBottom - 76, 'ENFERMEIRA JOY · CURANDO TIME...', {
+        fontFamily: 'monospace',
+        fontSize: '14px',
+        fontStyle: 'bold',
+        color: '#86efac',
+      })
+    );
+    healingBanner.add(
+      this.add.text(panelLeft + 34, panelBottom - 54, 'Certo! Vou cuidar dos seus Pokémon por um instante...', {
+        fontFamily: 'sans-serif',
+        fontSize: '18px',
+        color: '#f5f2e1',
+      })
+    );
+
+    try {
+      const [healRes] = await Promise.all([
+        battleApi.healTeam(),
+        this.pokecenterHandles
+          ? this.pokecenterHandles.playHealAnimation(Math.max(1, this.playerTeam.length))
+          : Promise.resolve(),
+      ]);
+      this.playerTeam = healRes.team.sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
+      await this.refreshPartyIndicator();
+      healingBanner.destroy(true);
+      this.pokecenterHealing = false;
+      this.showMessage(
+        'ENFERMEIRA JOY · CENTRO POKÉMON',
+        'Obrigado por esperar! Todos os seus Pokémon estão 100% recuperados e prontos para a batalha. Esperamos vê-lo novamente!'
+      );
+    } catch (err) {
+      healingBanner.destroy(true);
+      this.pokecenterHealing = false;
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível conectar ao servidor para salvar a cura do time.';
+      this.showMessage('CENTRO POKÉMON · ERRO', msg);
+    }
+  }
+
+  private openStarterModal() {
+    if (!this.starterScreen || this.hasStarter()) return;
+    this.stopPlayer();
+    this.starterModalOpen = true;
+    this.starterChoosing = false;
+    this.starterSelectedDex = null;
+    this.starterScreen.hidden = false;
+    const errEl = document.getElementById('starter-error');
+    if (errEl) { errEl.hidden = true; errEl.textContent = ''; }
+    this.renderStarterModal();
+  }
+
+  private closeStarterModal() {
+    if (this.starterChoosing) return;
+    this.starterModalOpen = false;
+    if (this.starterScreen) this.starterScreen.hidden = true;
+  }
+
+  private renderStarterModal() {
+    const tabsEl = document.getElementById('starter-gen-tabs');
+    const gridEl = document.getElementById('starter-grid');
+    const regionLabel = document.getElementById('starter-region-label');
+    const summaryEl = document.getElementById('starter-selection-summary');
+    const confirmBtn = document.getElementById('starter-confirm') as HTMLButtonElement | null;
+    if (!tabsEl || !gridEl) return;
+
+    tabsEl.replaceChildren();
+    for (const group of STARTER_GENERATIONS) {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = `starter-gen-tab${group.generation === this.starterSelectedGen ? ' active' : ''}`;
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', String(group.generation === this.starterSelectedGen));
+      tab.textContent = group.label;
+      tab.addEventListener('click', () => {
+        if (this.starterChoosing) return;
+        this.starterSelectedGen = group.generation;
+        this.renderStarterModal();
+      });
+      tabsEl.append(tab);
+    }
+
+    const activeGroup =
+      STARTER_GENERATIONS.find((g) => g.generation === this.starterSelectedGen) ?? STARTER_GENERATIONS[0];
+    if (regionLabel) {
+      regionLabel.textContent = `${activeGroup.label} · ${activeGroup.region}`;
+    }
+
+    gridEl.replaceChildren();
+    for (const option of activeGroup.starters) {
+      const selected = option.pokedexNumber === this.starterSelectedDex;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `starter-card${selected ? ' is-selected' : ''}`;
+      card.setAttribute('role', 'radio');
+      card.setAttribute('aria-checked', String(selected));
+
+      const dex = document.createElement('span');
+      dex.className = 'starter-dex';
+      dex.textContent = `#${String(option.pokedexNumber).padStart(3, '0')}`;
+
+      const lv = document.createElement('span');
+      lv.className = 'starter-lv-pill';
+      lv.textContent = 'NV. 5';
+
+      const spriteWrap = document.createElement('div');
+      spriteWrap.className = 'starter-sprite-wrap';
+      const img = document.createElement('img');
+      img.src = option.spriteUrl;
+      img.alt = option.name;
+      img.onerror = () => {
+        if (img.src !== option.fallbackSpriteUrl) img.src = option.fallbackSpriteUrl;
+      };
+      spriteWrap.append(img);
+
+      const nameEl = document.createElement('strong');
+      nameEl.className = 'starter-name';
+      nameEl.textContent = option.name.toUpperCase();
+
+      const typesEl = document.createElement('div');
+      typesEl.className = 'starter-types';
+      for (const t of option.types) {
+        const badge = document.createElement('span');
+        badge.className = 'starter-type-badge';
+        badge.style.backgroundColor = TYPE_BADGE_COLORS[t] ?? '#3b4d63';
+        badge.textContent = TYPE_PT_LABEL[t] ?? t.toUpperCase();
+        typesEl.append(badge);
+      }
+
+      card.append(dex, lv, spriteWrap, nameEl, typesEl);
+      card.addEventListener('click', () => {
+        if (this.starterChoosing) return;
+        this.starterSelectedDex = option.pokedexNumber;
+        this.renderStarterModal();
+      });
+      gridEl.append(card);
+    }
+
+    const picked = ALL_STARTER_OPTIONS.find((s) => s.pokedexNumber === this.starterSelectedDex);
+    if (summaryEl) {
+      summaryEl.textContent = picked
+        ? `SELECIONADO: ${picked.name.toUpperCase()} (GEN ${picked.generation} · NV. 5)`
+        : 'SELECIONE UM PARCEIRO ACIMA';
+    }
+    if (confirmBtn) {
+      confirmBtn.disabled = !picked || this.starterChoosing;
+      confirmBtn.textContent = this.starterChoosing ? 'SALVANDO...' : 'ESCOLHER PARCEIRO';
+    }
+  }
+
+  private async confirmStarterSelection() {
+    if (this.starterChoosing || !this.starterSelectedDex || this.hasStarter()) return;
+    const errEl = document.getElementById('starter-error');
+    if (errEl) { errEl.hidden = true; errEl.textContent = ''; }
+
+    this.starterChoosing = true;
+    this.renderStarterModal();
+
+    try {
+      const res = await battleApi.chooseStarter(this.starterSelectedDex);
+      this.hasChosenStarter = true;
+      this.starterPokemonName = res.pokemon.nickname;
+      this.playerTeam = res.team.sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
+      this.discoveredPokemon.add(res.pokemon.species.pokedex_number);
+      this.starterChoosing = false;
+      this.closeStarterModal();
+      await this.refreshPartyIndicator();
+      this.showMessage(
+        'CARLOS HENRIQUE · CIENTISTA',
+        `Parabéns! Você escolheu ${res.pokemon.nickname} (Nv. ${res.pokemon.level}) como seu primeiro parceiro! Agora você já pode explorar os matinhos e batalhar!`
+      );
+    } catch (err) {
+      this.starterChoosing = false;
+      if (errEl) {
+        errEl.textContent =
+          err instanceof Error ? err.message : 'Não foi possível salvar seu Pokémon inicial.';
+        errEl.hidden = false;
+      }
+      this.renderStarterModal();
+    }
   }
 
   private openInventory() {
@@ -1314,9 +2323,23 @@ class RouteScene extends Phaser.Scene {
       });
       content.append(badges);
     } else if (this.inventoryTab === 'team') {
-      heading('SEU TIME · 0 / 6');
-      line('Seu time ainda está vazio.');
-      line('Encontre Pokémon nas áreas de grama alta para iniciar sua equipe.');
+      heading(`SEU TIME · ${this.playerTeam.length} / 6`);
+      if (!this.playerTeam.length) {
+        line('Seu time ainda está vazio.');
+        line('Encontre Pokémon nas áreas de grama alta para iniciar sua equipe.');
+      } else {
+        this.playerTeam.forEach((pokemon) => {
+          const row = document.createElement('div');
+          row.className = 'inventory-pokemon-row';
+          const sprite = document.createElement('img');
+          sprite.src = pokemon.species.sprite_icon_url;
+          sprite.alt = '';
+          const details = document.createElement('span');
+          details.textContent = `${pokemon.nickname} · Nv. ${pokemon.level} · HP ${pokemon.current_hp}/${pokemon.max_hp}${pokemon.is_active ? ' · EM USO' : ''}`;
+          row.append(sprite, details);
+          content.append(row);
+        });
+      }
     } else if (this.inventoryTab === 'bag') {
       heading('ITENS');
       BAG_POCKETS.forEach((pocket) => {
@@ -1353,6 +2376,17 @@ class RouteScene extends Phaser.Scene {
         row.append(sprite, name);
         content.append(row);
       });
+    } else if (this.inventoryTab === 'settings') {
+      heading('CONFIGURAÇÕES');
+      line('MÚSICA DE FUNDO · VOLUME BAIXO');
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'music-setting-toggle';
+      toggle.setAttribute('aria-pressed', String(!this.musicMuted));
+      toggle.textContent = this.musicMuted ? 'ATIVAR MÚSICA' : 'MUTAR MÚSICA';
+      toggle.addEventListener('click', () => this.toggleBackgroundMusic());
+      content.append(toggle);
+      line(`MÚSICA: ${this.musicMuted ? 'MUTADA' : 'ATIVADA'}`);
     } else {
       heading('MAPA DE HOENN');
       const exits = Object.values(EXITS[this.location] ?? {}).map((exit) => LOCATIONS[exit.location].title.toUpperCase());
@@ -1369,10 +2403,12 @@ class RouteScene extends Phaser.Scene {
   }
 
   private openBattle() {
+    if (!this.hasStarter()) return;
     const species = WILD_BY_LOCATION[this.location] ?? [];
     if (!species.length) return;
     this.lastEncounter = this.time.now;
     this.battleOpen = true;
+    document.getElementById('party-indicator')?.classList.add('is-hidden');
     this.stopPlayer();
 
     const available = species.filter((id) => id !== this.lastWildId && this.textures.exists(`pokemon-${id}`));
@@ -1380,7 +2416,8 @@ class RouteScene extends Phaser.Scene {
     this.lastWildId = encounterId;
     this.discoveredPokemon.add(encounterId);
     const name = SPECIES[encounterId] ?? `Pokémon #${encounterId}`;
-    const level = 3;
+    // Encontros selvagens nos matinhos iniciais variam entre Level 5 e Level 15
+    const level = Phaser.Math.Between(5, 15);
 
     this.pendingEncounter = {
       type: 'WILD',
@@ -1389,17 +2426,34 @@ class RouteScene extends Phaser.Scene {
       level,
     };
 
+    const { width: viewWidth, height: viewHeight } = this.getHudViewport();
+    const uiScale = 1.3 * Math.min(1, viewWidth / 900, viewHeight / 500);
+    const panelWidth = 572 * uiScale;
+    const panelHeight = 318 * uiScale;
+    const centerX = this.scale.width / 2;
+    const centerY = this.scale.height / 2;
+    const left = centerX - panelWidth / 2;
+    const top = centerY - panelHeight / 2;
     const overlay = this.add.container(0, 0).setDepth(30).setName('battle-overlay').setScrollFactor(0);
-    overlay.add(this.add.rectangle(VIEW_WIDTH / 2, VIEW_HEIGHT / 2, VIEW_WIDTH, VIEW_HEIGHT, 0x101a23, 0.88));
-    overlay.add(this.add.rectangle(480, 289, 572, 318, 0x23343a).setStrokeStyle(2, 0xb6ce99));
-    overlay.add(this.add.text(240, 165, 'UM DESAFIO SELVAGEM!', { fontFamily: 'monospace', fontSize: '12px', color: '#c4e69b' }));
-    if (this.textures.exists(`pokemon-${encounterId}`)) overlay.add(this.add.image(670, 260, `pokemon-${encounterId}`).setDisplaySize(112, 112));
-    overlay.add(this.add.text(592, 320, `${name.toUpperCase()}  Nv. ${level}`, { fontFamily: 'monospace', fontSize: '12px', color: '#eff1d9' }));
-    overlay.add(this.add.text(250, 376, `Um ${name} selvagem apareceu!`, { fontFamily: 'sans-serif', fontSize: '17px', color: '#f5f1db' }));
-    overlay.add(this.add.text(250, 430, 'ESPAÇO  ·  CONTINUAR', { fontFamily: 'monospace', fontSize: '10px', color: '#b6e58c' }));
+    overlay.add(this.add.rectangle(centerX, centerY, viewWidth, viewHeight, 0x101a23, 0.88));
+    overlay.add(this.add.rectangle(centerX, centerY, panelWidth, panelHeight, 0x23343a).setStrokeStyle(2, 0xb6ce99));
+    overlay.add(this.add.text(left + 46 * uiScale, top + 35 * uiScale, 'UM DESAFIO SELVAGEM!', { fontFamily: 'monospace', fontSize: `${19 * uiScale / 1.3}px`, color: '#c4e69b' }));
+    if (this.textures.exists(`pokemon-${encounterId}`)) overlay.add(this.add.image(left + panelWidth - 96 * uiScale, top + 130 * uiScale, `pokemon-${encounterId}`).setDisplaySize(112 * uiScale, 112 * uiScale));
+    overlay.add(this.add.text(left + panelWidth - 205 * uiScale, top + 190 * uiScale, `${name.toUpperCase()}  Nv. ${level}`, { fontFamily: 'monospace', fontSize: `${19 * uiScale / 1.3}px`, color: '#eff1d9' }));
+    overlay.add(this.add.text(left + 56 * uiScale, top + panelHeight - 72 * uiScale, `Um ${name} selvagem apareceu!`, { fontFamily: 'sans-serif', fontSize: `${26 * uiScale / 1.3}px`, color: '#f5f1db' }));
+    overlay.add(this.add.text(left + 56 * uiScale, top + panelHeight - 22 * uiScale, 'ESPAÇO  ·  CONTINUAR', { fontFamily: 'monospace', fontSize: `${17 * uiScale / 1.3}px`, color: '#b6e58c' }));
   }
 
   private launchRealBattle(encounter: PendingEncounter) {
+    if (!this.hasStarter()) {
+      this.battleOpen = false;
+      this.pendingEncounter = null;
+      this.showMessage(
+        'SEM POKÉMON NO TIME',
+        'Visite o Laboratório do cientista Carlos Henrique em Littleroot para escolher seu primeiro Pokémon!'
+      );
+      return;
+    }
     this.battleOpen = true;
     this.stopPlayer();
     this.tweens.pauseAll();
@@ -1408,6 +2462,39 @@ class RouteScene extends Phaser.Scene {
       this.input.keyboard.resetKeys();
       this.input.keyboard.enabled = false;
     }
+
+    this.activeMusic?.pause();
+    this.battleStartSound?.pause();
+    if (this.battleStartSound) {
+      this.battleStartSound.currentTime = 0;
+      void this.battleStartSound.play().catch(() => { /* O efeito não bloqueia a transição. */ });
+    }
+
+    this.pendingBattleIntro = encounter;
+    if (this.battleIntroScreen && this.battleIntroFrame) {
+      const introUrl = new URL(BATTLE_INTRO_URL, window.location.href);
+      introUrl.searchParams.set('embed', '1');
+      introUrl.searchParams.set('a', this.trainer?.name ?? 'Treinador');
+      introUrl.searchParams.set('b', encounter.type === 'WILD' ? encounter.speciesName : encounter.trainerName);
+      introUrl.searchParams.set('session', String(Date.now()));
+      this.battleIntroScreen.hidden = false;
+      this.battleIntroFrame.src = introUrl.pathname + introUrl.search;
+      window.clearTimeout(this.battleIntroTimeout);
+      this.battleIntroTimeout = window.setTimeout(() => this.finishBattleIntro(), 8200);
+      return;
+    }
+    this.finishBattleIntro();
+  }
+
+  private finishBattleIntro() {
+    if (!this.battleOpen || !this.pendingBattleIntro) return;
+    window.clearTimeout(this.battleIntroTimeout);
+    this.battleIntroTimeout = undefined;
+    if (this.battleIntroScreen) this.battleIntroScreen.hidden = true;
+    if (this.battleIntroFrame) this.battleIntroFrame.src = 'about:blank';
+    const encounter = this.pendingBattleIntro;
+    this.pendingBattleIntro = null;
+    this.startBattleMusic();
 
     const params =
       encounter.type === 'WILD'
@@ -1426,9 +2513,11 @@ class RouteScene extends Phaser.Scene {
 
     void this.battleOverlay.open(params, () => {
       this.battleOpen = false;
+      document.getElementById('party-indicator')?.classList.remove('is-hidden');
       this.pendingEncounter = null;
       this.lastEncounter = this.time.now;
       this.tweens.resumeAll();
+      this.startBackgroundMusic();
 
       if (this.input.keyboard) {
         this.input.keyboard.enabled = true;

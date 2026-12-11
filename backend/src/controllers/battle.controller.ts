@@ -54,6 +54,14 @@ const finishBattleSchema = z.object({
       })
     )
     .optional(),
+  defeatedOpponents: z
+    .array(
+      z.object({
+        opponentPokemonId: z.number().int().positive(),
+        victorPlayerPokemonId: z.number().int().positive(),
+      })
+    )
+    .optional(),
   durationSeconds: z.number().min(0).optional(),
   summary: z.string().max(400).optional(),
 });

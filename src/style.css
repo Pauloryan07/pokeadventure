@@ -21,6 +21,7 @@ body {
   image-rendering: pixelated;
 }
 .page-shell { width: min(1360px, calc(100% - 56px)); margin: 0 auto; padding: 26px 0 20px; }
+@media (min-width: 851px) { .page-shell { zoom: .8; } }
 .topbar { display: flex; align-items: center; gap: 13px; margin: 0 0 18px 4px; }
 .brand-mark { display: block; width: 50px; height: 50px; object-fit: contain; image-rendering: pixelated; filter: drop-shadow(3px 4px 0 #06132d); }
 .eyebrow, .panel-heading, .section-label, .card-label, .frame-caption, .topbar-tag, .page-footer, .panel-footer, .menu-overline, .menu-footer, .menu-help, .pixel-button { font-family: 'Courier New', monospace; font-weight: 900; letter-spacing: .09em; }
@@ -32,6 +33,16 @@ body {
 .game-frame { position: relative; overflow: hidden; min-width: 0; border: 4px solid var(--ink); background: #4bb7f1; box-shadow: 0 0 0 3px #2e80d1, 7px 7px 0 #07152f, 0 20px 60px #0006; }
 #game { position: relative; width: 100%; aspect-ratio: 5 / 3; overflow: hidden; background: #74a765; }
 #game > canvas { display: block; width: 100% !important; height: 100% !important; image-rendering: pixelated; }
+.party-indicator { position: absolute; z-index: 24; top: 51px; right: 13px; width: min(510px, 84vw); padding: 0; background: transparent; pointer-events: none; }
+.party-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
+.party-slot { position: relative; min-width: 0; min-height: 104px; }
+.party-slot:not(.is-filled) .party-ball { opacity: 0.34; filter: grayscale(0.85); }
+.party-ball { position: absolute; bottom: 2px; left: 50%; width: 64px; height: 64px; transform: translateX(-50%); border: 4px solid #091832; border-radius: 50%; background: linear-gradient(to bottom, #e94c48 0 43%, #101b2b 43% 56%, #fff8dc 56% 100%); box-shadow: 2px 3px 0 #07152f; }
+.party-ball-center { position: absolute; top: 50%; left: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); border: 4px solid #091832; border-radius: 50%; background: #fff8dc; }
+.party-sprite { position: absolute; z-index: 1; bottom: 25px; left: 50%; width: 78px; height: 78px; transform: translateX(-50%); object-fit: contain; image-rendering: pixelated; filter: drop-shadow(1px 2px 0 #07152f); }
+.money-indicator { position: absolute; z-index: 24; bottom: 12px; left: 13px; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 10px; border: 2px solid var(--ink); background: #153052eF; box-shadow: 2px 2px 0 #07152f; color: #fff8dc; font: 900 12px 'Courier New', monospace; }
+.money-coin { display: grid; place-items: center; width: 22px; height: 22px; border: 2px solid #8c5717; border-radius: 50%; background: var(--gold); color: #5d3510; font-size: 13px; }
+.control-hints { position: absolute; z-index: 24; right: 14px; bottom: 12px; display: flex; align-items: center; justify-content: center; width: min(580px, 60%); min-height: 30px; padding: 6px 9px; overflow: hidden; border: 2px solid #173c31; background: #203c32dd; color: #eef4d9; font: 900 9px 'Courier New', monospace; letter-spacing: .02em; text-align: center; white-space: nowrap; pointer-events: none; }
 .frame-screen { position: absolute; z-index: 50; inset: 0; overflow: hidden; background: #050a24; }
 .frame-screen[hidden] { display: none !important; }
 .frame-screen iframe { display: block; width: 100%; height: 100%; border: 0; }
@@ -245,6 +256,14 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
   .brand-mark { width: 40px; height: 40px; }
   .header-wordmark { width: 165px; height: 21px; }
   .topbar-tag { padding: 6px 7px; font-size: 8px; }
+  .party-indicator { top: 43px; right: 6px; width: min(470px, 92vw); }
+  .party-grid { gap: 0; }
+  .party-slot { min-height: 82px; }
+  .party-ball { bottom: 2px; width: clamp(40px, 11vw, 54px); height: clamp(40px, 11vw, 54px); border-width: 3px; }
+  .party-ball-center { width: 18px; height: 18px; border-width: 3px; }
+  .party-sprite { bottom: 20px; width: clamp(52px, 14vw, 66px); height: clamp(52px, 14vw, 66px); }
+  .money-indicator { bottom: 6px; left: 6px; min-height: 30px; padding: 3px 7px; font-size: 10px; }
+  .control-hints { right: 6px; bottom: 6px; width: min(580px, 65%); min-height: 26px; padding: 4px 5px; font-size: 7px; }
   .game-frame { border-width: 3px; box-shadow: 0 0 0 2px #2e80d1, 4px 4px 0 #07152f; }
   .title-logo { width: min(96%, 560px); max-height: 58%; }
   .inventory-header { gap: 7px; min-height: 48px; padding: 5px 8px; }
@@ -259,4 +278,608 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
   .menu-help { font-size: 7px; }
   .menu-footer { font-size: 6px; }
   .page-footer { font-size: 7px; }
+}
+
+/* Bigger type, roomier trainer picker and centered game overlays. */
+.topbar-tag { font-size: 16px; }
+.frame-caption { font-size: 16px; }
+.page-footer { font-size: 13px; }
+.menu-card { width: min(100%, 700px); gap: 12px; padding: 16px 18px; }
+.menu-overline { font-size: clamp(13px, 1.75vw, 18px); }
+.menu-btn { min-height: 50px; padding: 0 17px; font-size: clamp(12px, 1.6vw, 17px); }
+.menu-help { font-size: 16px; }
+.menu-footer { font-size: clamp(12px, 1.45vw, 16px); }
+.trainer-chip em { font-size: 12px; }
+.trainer-chip strong { font-size: 17px; }
+.control-hints { right: 14px; width: min(760px, 72%); min-height: 46px; font-size: 18px; white-space: normal; line-height: 1.3; }
+.money-indicator { font-size: 22px; }
+
+.cust-panel { width: min(96%, 1040px); height: min(94%, 720px); }
+.cust-header { min-height: 72px; }
+.cust-header img { width: 50px; height: 50px; }
+.cust-header strong { font-size: clamp(16px, 2vw, 22px); }
+.cust-header span { font-size: clamp(12px, 1.35vw, 16px); }
+.cust-body { grid-template-columns: minmax(220px, .72fr) 1.28fr; gap: 22px; padding: 22px; }
+.preview-card { min-height: 360px; padding: 18px; }
+.preview-stage { min-height: 245px; }
+.preview-canvas { width: 72px; height: 144px; transform: translateY(-4px); }
+.preview-shadow { bottom: 39px; width: 38px; height: 11px; }
+.preview-name { font-size: 18px; }
+.preview-class { font-size: 13px; }
+.field-label { margin-bottom: 9px; font-size: 13px; }
+.name-input { height: 52px; padding: 0 13px; font-size: 18px; }
+.mini-btn { width: 52px; font-size: 21px; }
+.field-hint { min-height: 17px; margin: 6px 0 15px; font-size: 11px; }
+.gender-picker { display: flex; flex-wrap: wrap; gap: 9px; margin: 0 0 16px; padding: 0; border: 0; }
+.gender-picker legend { flex: 0 0 100%; padding: 0; }
+.gender-option { min-height: 42px; padding: 0 13px; border: 2px solid #617e91; background: #d9edf2; color: var(--ink); font: 900 14px 'Courier New', monospace; cursor: pointer; }
+.gender-option[aria-pressed="true"] { border: 3px solid #174e91; background: var(--gold); box-shadow: 2px 2px 0 #a4591e; }
+.character-label { margin-top: 2px; font-size: 14px; }
+.character-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-height: 380px; overflow-y: auto; padding: 3px 5px 4px 2px; }
+.character-option { grid-template-columns: 52px 1fr; min-height: 88px; gap: 5px 12px; padding: 8px 11px; }
+.character-portrait { width: 42px; height: 72px; }
+.character-option strong { font-size: 13px; }
+.character-option span { font-size: 10px; }
+.cust-actions { padding: 13px 18px; }
+
+.inv-header strong { font-size: clamp(16px, 2.45vw, 23px); }
+.inv-header span { font-size: clamp(12px, 1.55vw, 16px); }
+.inv-tab { font-size: 16px; }
+.tab-icon { font-size: 20px; }
+.inv-footer { font-size: 14px; }
+.inventory-section-title { font-size: clamp(16px, 2.45vw, 25px); }
+.inventory-line { font-size: clamp(14px, 1.95vw, 20px); }
+.inventory-item-row, .inventory-pokemon-row { font-size: clamp(13px, 1.8vw, 18px); }
+
+@media (max-width: 650px) {
+  .cust-panel { width: 97%; height: 96%; }
+  .cust-body { grid-template-columns: 1fr; gap: 13px; padding: 12px; }
+  .preview-card { min-height: 170px; flex-direction: row; gap: 16px; }
+  .preview-stage { flex: 0 0 126px; min-height: 145px; }
+  .preview-canvas { width: 56px; height: 112px; }
+  .preview-shadow { bottom: 21px; }
+  .preview-name { font-size: 16px; }
+  .character-grid { max-height: 250px; }
+  .character-option { min-height: 76px; }
+  .gender-option { min-height: 38px; font-size: 12px; }
+  .control-hints { width: 68%; min-height: 40px; font-size: 12px; }
+}
+@media (max-width: 520px) {
+  .topbar-tag, .frame-caption, .page-footer { font-size: 11px; }
+  .menu-card { gap: 8px; padding: 10px; }
+  .menu-overline { font-size: 12px; }
+  .menu-btn { min-height: 39px; padding: 0 9px; font-size: 10px; }
+  .menu-help { font-size: 10px; }
+  .menu-footer { font-size: 10px; }
+  .trainer-chip em { font-size: 8px; }
+  .trainer-chip strong { font-size: 12px; }
+  .control-hints { min-height: 34px; font-size: 9px; }
+  .money-indicator { font-size: 13px; }
+  .cust-header { min-height: 54px; }
+  .cust-header img { width: 36px; height: 36px; }
+  .cust-header strong { font-size: 14px; }
+  .cust-header span { font-size: 10px; }
+  .field-label { font-size: 11px; }
+  .name-input { height: 43px; font-size: 15px; }
+  .field-hint { font-size: 9px; }
+  .character-option { grid-template-columns: 42px 1fr; min-height: 66px; padding: 5px 7px; }
+  .character-portrait { width: 34px; height: 58px; }
+  .character-option strong { font-size: 11px; }
+  .character-option span { font-size: 8px; }
+  .inv-tab { font-size: 11px; }
+  .inv-footer { font-size: 9px; }
+  .inventory-section-title { font-size: 16px; }
+  .inventory-line { font-size: 13px; }
+  .inventory-item-row, .inventory-pokemon-row { font-size: 12px; }
+}
+
+
+/* Text and party inventory are larger while the map keeps its current scale. */
+.topbar-tag { font-size: 12px; }
+.frame-caption { font-size: 12px; }
+.page-footer { font-size: 10px; }
+.menu-overline { font-size: clamp(10px, 1.35vw, 14px); }
+.menu-btn { font-size: clamp(9px, 1.25vw, 13px); }
+.menu-help { font-size: 12px; }
+.menu-footer { font-size: clamp(9px, 1.1vw, 12px); }
+.trainer-chip em { font-size: 9px; }
+.trainer-chip strong { font-size: 13px; }
+.control-hints { min-height: 36px; font-size: 14px; }
+.money-indicator { font-size: 17px; }
+
+.inv-panel { width: min(96%, 970px); height: min(96%, 585px); }
+.inv-header { min-height: 66px; }
+.inv-header img { width: 44px; height: 44px; }
+.inv-header strong { font-size: clamp(12px, 1.9vw, 18px); }
+.inv-header span { font-size: clamp(9px, 1.2vw, 12px); }
+.inv-close { width: 42px; height: 38px; font-size: 16px; }
+.inv-body { grid-template-columns: 166px 1fr; }
+.inv-tabs { gap: 8px; padding: 12px; }
+.inv-tab { min-height: 44px; padding: 0 10px; font-size: 12px; }
+.tab-icon { width: 26px; height: 26px; font-size: 16px; }
+.inv-content { margin: 12px; padding: clamp(14px, 2.8vw, 28px); }
+.inv-footer { padding: 9px; font-size: 11px; }
+.inventory-section-title { font-size: clamp(13px, 1.9vw, 19px); }
+.inventory-line { font-size: clamp(11px, 1.5vw, 15px); }
+.inventory-item-row, .inventory-pokemon-row { min-height: 68px; font-size: clamp(10px, 1.4vw, 14px); }
+.inventory-item-row img { width: 44px; height: 48px; }
+.pocket-icon { flex-basis: 42px; width: 42px; height: 42px; font-size: 21px; }
+.inventory-pokemon-row { width: min(100%, 320px); min-height: 72px; }
+.inventory-pokemon-row img { width: 56px; height: 56px; }
+
+.party-ball { width: 76px; height: 76px; border-width: 5px; }
+.party-ball-center { width: 26px; height: 26px; }
+.party-sprite { bottom: 28px; width: 92px; height: 92px; }
+.party-slot { min-height: 120px; }
+@media (max-width: 520px) {
+  .topbar-tag, .frame-caption, .page-footer { font-size: 9px; }
+  .menu-overline { font-size: 9px; }
+  .menu-btn { font-size: 9px; }
+  .menu-help { font-size: 9px; }
+  .menu-footer { font-size: 8px; }
+  .control-hints { min-height: 30px; font-size: 9px; }
+  .inv-panel { width: 97%; height: 96%; }
+  .inv-header { min-height: 52px; }
+  .inv-header img { width: 34px; height: 34px; }
+  .inv-close { width: 32px; height: 30px; }
+  .inv-body { grid-template-columns: 1fr; }
+  .inv-tab { min-height: 38px; padding: 0 7px; font-size: 9px; }
+  .tab-icon { width: 23px; height: 23px; font-size: 14px; }
+  .inv-content { margin: 7px; padding: 12px; }
+  .inv-footer { font-size: 8px; }
+  .inventory-section-title { font-size: 13px; }
+  .inventory-line { font-size: 10px; }
+  .inventory-item-row, .inventory-pokemon-row { min-height: 60px; font-size: 9px; }
+  .inventory-item-row img { width: 38px; height: 42px; }
+  .pocket-icon { flex-basis: 36px; width: 36px; height: 36px; font-size: 18px; }
+  .inventory-pokemon-row { width: min(100%, 300px); min-height: 62px; }
+  .inventory-pokemon-row img { width: 48px; height: 48px; }
+  .party-ball { width: clamp(48px, 13vw, 65px); height: clamp(48px, 13vw, 65px); border-width: 3px; }
+  .party-ball-center { width: 21px; height: 21px; border-width: 3px; }
+  .party-sprite { bottom: 22px; width: clamp(62px, 16vw, 80px); height: clamp(62px, 16vw, 80px); }
+  .party-slot { min-height: 102px; }
+}
+
+/* Final sizing overrides: larger labels and trainer choices, with unclipped modal centering. */
+.party-indicator.is-hidden { visibility: hidden; }
+.topbar-tag { font-size: 16px; }
+.frame-caption { font-size: 16px; }
+.page-footer { font-size: 13px; }
+.menu-card { width: min(100%, 700px); gap: 12px; padding: 16px 18px; }
+.menu-overline { font-size: clamp(13px, 1.75vw, 18px); }
+.menu-btn { min-height: 50px; padding: 0 17px; font-size: clamp(12px, 1.6vw, 17px); }
+.menu-help { font-size: 16px; }
+.menu-footer { font-size: clamp(12px, 1.45vw, 16px); }
+.trainer-chip em { font-size: 12px; }
+.trainer-chip strong { font-size: 17px; }
+.control-hints { right: 14px; width: min(760px, 72%); min-height: 46px; font-size: 18px; white-space: normal; line-height: 1.3; }
+.money-indicator { font-size: 22px; }
+.cust-panel { width: min(96%, 1040px); height: min(94%, 720px); }
+.cust-header { min-height: 72px; }
+.cust-header img { width: 50px; height: 50px; }
+.cust-header strong { font-size: clamp(16px, 2vw, 22px); }
+.cust-header span { font-size: clamp(12px, 1.35vw, 16px); }
+.cust-body { grid-template-columns: minmax(220px, .72fr) 1.28fr; gap: 22px; padding: 22px; }
+.preview-card { min-height: 360px; padding: 18px; }
+.preview-stage { min-height: 245px; }
+.preview-canvas { width: 72px; height: 144px; transform: translateY(-4px); }
+.preview-shadow { bottom: 39px; width: 38px; height: 11px; }
+.preview-name { font-size: 18px; }
+.preview-class { font-size: 13px; }
+.field-label { margin-bottom: 9px; font-size: 13px; }
+.name-input { height: 52px; padding: 0 13px; font-size: 18px; }
+.mini-btn { width: 52px; font-size: 21px; }
+.field-hint { min-height: 17px; margin: 6px 0 15px; font-size: 11px; }
+.gender-picker { display: flex; flex-wrap: wrap; gap: 9px; margin: 0 0 16px; padding: 0; border: 0; }
+.gender-picker legend { flex: 0 0 100%; padding: 0; }
+.gender-option { min-height: 42px; padding: 0 13px; border: 2px solid #617e91; background: #d9edf2; color: var(--ink); font: 900 14px 'Courier New', monospace; cursor: pointer; }
+.gender-option[aria-pressed="true"] { border: 3px solid #174e91; background: var(--gold); box-shadow: 2px 2px 0 #a4591e; }
+.character-label { margin-top: 2px; font-size: 14px; }
+.character-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-height: 380px; overflow-y: auto; padding: 3px 5px 4px 2px; }
+.character-option { grid-template-columns: 52px 1fr; min-height: 88px; gap: 5px 12px; padding: 8px 11px; }
+.character-portrait { width: 42px; height: 72px; }
+.character-option strong { font-size: 13px; }
+.character-option span { font-size: 10px; }
+.cust-actions { padding: 13px 18px; }
+.inv-header strong { font-size: clamp(16px, 2.45vw, 23px); }
+.inv-header span { font-size: clamp(12px, 1.55vw, 16px); }
+.inv-tab { font-size: 16px; }
+.tab-icon { font-size: 20px; }
+.inv-footer { font-size: 14px; }
+.inventory-section-title { font-size: clamp(16px, 2.45vw, 25px); }
+.inventory-line { font-size: clamp(14px, 1.95vw, 20px); }
+.inventory-item-row, .inventory-pokemon-row { font-size: clamp(13px, 1.8vw, 18px); }
+@media (max-width: 650px) {
+  .cust-panel { width: 97%; height: 96%; }
+  .cust-body { grid-template-columns: 1fr; gap: 13px; padding: 12px; }
+  .preview-card { min-height: 170px; flex-direction: row; gap: 16px; }
+  .preview-stage { flex: 0 0 126px; min-height: 145px; }
+  .preview-canvas { width: 56px; height: 112px; }
+  .preview-shadow { bottom: 21px; }
+  .preview-name { font-size: 16px; }
+  .character-grid { max-height: 250px; }
+  .character-option { min-height: 76px; }
+  .gender-option { min-height: 38px; font-size: 12px; }
+  .control-hints { width: 68%; min-height: 40px; font-size: 12px; }
+}
+@media (max-width: 520px) {
+  .topbar-tag, .frame-caption, .page-footer { font-size: 11px; }
+  .menu-card { gap: 8px; padding: 10px; }
+  .menu-overline { font-size: 12px; }
+  .menu-btn { min-height: 39px; padding: 0 9px; font-size: 10px; }
+  .menu-help, .menu-footer { font-size: 10px; }
+  .trainer-chip em { font-size: 8px; }
+  .trainer-chip strong { font-size: 12px; }
+  .control-hints { min-height: 34px; font-size: 9px; }
+  .money-indicator { font-size: 13px; }
+  .cust-header { min-height: 54px; }
+  .cust-header img { width: 36px; height: 36px; }
+  .cust-header strong { font-size: 14px; }
+  .cust-header span { font-size: 10px; }
+  .field-label { font-size: 11px; }
+  .name-input { height: 43px; font-size: 15px; }
+  .field-hint { font-size: 9px; }
+  .character-option { grid-template-columns: 42px 1fr; min-height: 66px; padding: 5px 7px; }
+  .character-portrait { width: 34px; height: 58px; }
+  .character-option strong { font-size: 11px; }
+  .character-option span { font-size: 8px; }
+  .inv-tab { font-size: 11px; }
+  .inv-footer { font-size: 9px; }
+  .inventory-section-title { font-size: 16px; }
+  .inventory-line { font-size: 13px; }
+  .inventory-item-row, .inventory-pokemon-row { font-size: 12px; }
+}
+
+/* Party sprites sit in the center of oversized Poké Balls. */
+.party-indicator {
+  top: 20px;
+  left: 50%;
+  right: auto;
+  width: min(960px, 98%);
+  transform: translateX(-50%);
+}
+.party-grid { gap: 0; }
+.party-slot {
+  --party-ball-size: clamp(90px, 10.2vw, 138px);
+  min-height: calc(var(--party-ball-size) + 26px);
+}
+.party-ball {
+  top: 16px;
+  bottom: auto;
+  width: var(--party-ball-size);
+  height: var(--party-ball-size);
+  border-width: 6px;
+  box-shadow: 3px 4px 0 #07152f;
+}
+.party-ball-center {
+  width: calc(var(--party-ball-size) * .31);
+  height: calc(var(--party-ball-size) * .31);
+  border-width: 5px;
+}
+.party-sprite {
+  top: calc(16px + var(--party-ball-size) / 2);
+  bottom: auto;
+  left: 50%;
+  width: calc(var(--party-ball-size) * .8);
+  height: calc(var(--party-ball-size) * .8);
+  transform: translate(-50%, -50%);
+  z-index: 2;
+}
+@media (max-width: 520px) {
+  .party-indicator { top: 12px; width: 98%; }
+  .party-slot {
+    --party-ball-size: clamp(62px, 16.7vw, 86px);
+    min-height: calc(var(--party-ball-size) + 20px);
+  }
+  .party-ball { top: 10px; border-width: 4px; }
+  .party-ball-center { border-width: 4px; }
+  .party-sprite { top: calc(10px + var(--party-ball-size) / 2); }
+}
+
+/* Keep the six-ball HUD under the running label and prevent the controls from wrapping. */
+.party-indicator {
+  top: 78px;
+  left: auto;
+  right: 12px;
+  width: min(690px, calc(100% - 24px));
+  transform: none;
+}
+.party-grid { gap: 0; }
+.party-slot {
+  --party-ball-size: clamp(62px, 8vw, 100px);
+  min-height: calc(var(--party-ball-size) + 18px);
+}
+.party-ball {
+  top: 5px;
+  width: var(--party-ball-size);
+  height: var(--party-ball-size);
+  border: 2px solid rgb(255 248 220 / 24%);
+  background: rgb(255 248 220 / 14%);
+  box-shadow: none;
+}
+.party-slot.is-filled .party-ball {
+  border-color: rgb(255 248 220 / 58%);
+  background: rgb(255 248 220 / 38%);
+}
+.party-ball-center { display: none; }
+.party-sprite {
+  top: calc(5px + var(--party-ball-size) / 2);
+  width: calc(var(--party-ball-size) * .92);
+  height: calc(var(--party-ball-size) * .92);
+}
+.control-hints {
+  right: 10px;
+  bottom: 8px;
+  width: min(580px, calc(100% - 160px));
+  min-height: 30px;
+  padding: 4px 7px;
+  overflow: hidden;
+  justify-content: flex-end;
+  font-size: clamp(6px, .8vw, 11px);
+  text-align: right;
+  white-space: nowrap;
+  line-height: 1;
+}
+@media (max-width: 520px) {
+  .party-indicator { top: 68px; right: 6px; width: calc(100% - 12px); }
+  .party-slot {
+    --party-ball-size: clamp(54px, 12vw, 70px);
+    min-height: calc(var(--party-ball-size) + 14px);
+  }
+  .party-ball { top: 4px; border-width: 4px; }
+  .party-ball-center { border-width: 3px; }
+  .party-sprite { top: calc(4px + var(--party-ball-size) / 2); }
+  .control-hints { right: 6px; bottom: 6px; width: calc(100% - 145px); min-height: 26px; padding: 3px 4px; }
+}
+@media (max-width: 430px) {
+  .control-hints { font-size: 0; }
+  .control-hints::after {
+    content: 'WASD / SETAS  ·  SHIFT  ·  ESPAÇO  ·  SAÍDAS';
+    font: 900 7px 'Courier New', monospace;
+    white-space: nowrap;
+  }
+}
+
+/* Music controls in the trainer inventory. */
+.inv-tab[data-inventory-tab="settings"] .tab-text { font-size: .78em; line-height: 1.1; }
+.music-setting-toggle {
+  min-height: 48px;
+  margin: 8px 0 14px;
+  padding: 0 18px;
+  border: 3px solid var(--ink);
+  background: var(--gold);
+  color: var(--ink);
+  box-shadow: 3px 3px 0 #a4591e;
+  cursor: pointer;
+  font: 900 14px 'Courier New', monospace;
+}
+.music-setting-toggle:hover, .music-setting-toggle:focus-visible {
+  transform: translate(-2px, -2px);
+  outline: 3px dashed var(--blue);
+  outline-offset: 2px;
+}
+@media (max-width: 520px) {
+  .inv-tab[data-inventory-tab="settings"] .tab-text { font-size: 9px; }
+  .music-setting-toggle { min-height: 40px; padding: 0 12px; font-size: 11px; }
+}
+/* ============================================================================
+   MODAL DE ESCOLHA DO POKÉMON INICIAL (LABORATÓRIO DO CARLOS HENRIQUE)
+   ============================================================================ */
+.starter-screen {
+  position: absolute;
+  z-index: 38;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 2.5%;
+  background: #081426ea;
+}
+.starter-screen[hidden] { display: none !important; }
+
+.starter-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(96%, 900px);
+  max-height: 95%;
+  min-height: 0;
+  border: 4px solid var(--ink);
+  background: #fff4cd;
+  box-shadow: 6px 6px 0 #050d1d;
+  color: var(--ink);
+}
+
+.starter-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  padding: 8px 14px;
+  border-bottom: 3px solid var(--ink);
+  background: var(--blue);
+  color: white;
+}
+.starter-header img { width: 40px; height: 40px; object-fit: contain; image-rendering: pixelated; }
+.starter-header div { display: grid; gap: 4px; min-width: 0; }
+.starter-header strong { font-size: clamp(11px, 1.7vw, 17px); }
+.starter-header span { color: #d9edff; font-size: clamp(8px, 1vw, 11px); }
+
+.starter-gen-tabs {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 5px;
+  flex: 0 0 auto;
+  padding: 9px 12px;
+  border-bottom: 2px solid #d6bd74;
+  background: #f5e6b3;
+}
+.starter-gen-tab {
+  min-height: 34px;
+  padding: 4px 2px;
+  border: 2px solid var(--ink);
+  background: #b9e6ff;
+  color: #15345a;
+  box-shadow: 2px 2px 0 #172948;
+  font: 900 clamp(8px, 1vw, 11px) 'Courier New', monospace;
+  cursor: pointer;
+}
+.starter-gen-tab:hover,
+.starter-gen-tab:focus-visible {
+  outline: 2px dashed var(--blue);
+  outline-offset: 1px;
+}
+.starter-gen-tab.active {
+  background: var(--gold);
+  color: var(--ink);
+  box-shadow: 2px 2px 0 #a4591e;
+}
+
+.starter-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 10px;
+}
+
+.starter-region-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border: 2px solid #c89c38;
+  background: #fffbeb;
+  color: #174e91;
+  font: 900 clamp(9px, 1.25vw, 13px) 'Courier New', monospace;
+}
+.starter-region-bar span { color: #476b88; font-size: clamp(8px, 1vw, 11px); }
+
+.starter-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.starter-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 10px 12px;
+  border: 3px solid #9aafba;
+  background: #fffbeb;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: center;
+  transition: transform 0.1s ease, border-color 0.1s ease, background-color 0.1s ease;
+}
+.starter-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--blue);
+  background: #f0f9ff;
+}
+.starter-card.is-selected {
+  border-color: #174e91;
+  background: #ffe694;
+  box-shadow: 4px 4px 0 #a4591e;
+  transform: translateY(-2px);
+}
+
+.starter-dex {
+  position: absolute;
+  top: 7px;
+  left: 9px;
+  color: #5b7287;
+  font: 900 10px 'Courier New', monospace;
+}
+.starter-lv-pill {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  padding: 2px 6px;
+  border: 1px solid #15345a;
+  background: #e1f2ff;
+  color: #15345a;
+  font: 900 9px 'Courier New', monospace;
+}
+
+.starter-sprite-wrap {
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 104px;
+  margin-top: 12px;
+  border: 2px solid #d5c18a;
+  background: radial-gradient(circle at 50% 60%, #ffffff 0%, #f1e7c6 100%);
+}
+.starter-sprite-wrap img {
+  width: 88px;
+  height: 88px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.starter-name {
+  margin: 2px 0 0;
+  color: #10264a;
+  font: 900 clamp(11px, 1.4vw, 15px) 'Courier New', monospace;
+  letter-spacing: 0.05em;
+}
+
+.starter-types {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+.starter-type-badge {
+  padding: 3px 8px;
+  border: 2px solid var(--ink);
+  color: #ffffff;
+  font: 900 9px 'Courier New', monospace;
+  letter-spacing: 0.05em;
+}
+
+.starter-error {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border: 2px solid #991b1b;
+  background: #fee2e2;
+  color: #7f1d1d;
+  font: 900 11px 'Courier New', monospace;
+  text-align: center;
+}
+
+.starter-footer {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 2px solid #d6bd74;
+  background: #f8ecc2;
+}
+.starter-summary {
+  color: #174e91;
+  font: 900 clamp(9px, 1.2vw, 13px) 'Courier New', monospace;
+}
+.starter-actions {
+  display: flex;
+  gap: 9px;
+}
+.starter-actions .menu-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  transform: none;
+}
+
+@media (max-width: 650px) {
+  .starter-gen-tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .starter-grid { grid-template-columns: 1fr; }
+  .starter-sprite-wrap { width: 82px; height: 82px; }
+  .starter-sprite-wrap img { width: 70px; height: 70px; }
 }

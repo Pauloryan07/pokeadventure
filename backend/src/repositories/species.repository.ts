@@ -1,16 +1,26 @@
 import { execute, queryAll, queryOne } from '../config/database.js';
 import { PokemonSpecies } from '../models/types.js';
+import { estimateBaseExp } from '../utils/stats.js';
 
 export type UpsertSpeciesInput = Omit<PokemonSpecies, 'id'>;
 
+const SPECIES_COLUMNS = `
+  id, pokedex_number, name, type_primary, type_secondary,
+  base_hp, base_attack, base_defense, base_sp_attack, base_sp_defense, base_speed, base_exp,
+  sprite_front_url, sprite_back_url, sprite_icon_url
+`;
+
 export class SpeciesRepository {
   async upsert(data: UpsertSpeciesInput): Promise<PokemonSpecies> {
+    const safeBaseExp =
+      data.base_exp && data.base_exp > 0 ? Math.floor(data.base_exp) : estimateBaseExp(data);
+
     await execute(
       `INSERT INTO pokemon_species (
         pokedex_number, name, type_primary, type_secondary,
-        base_hp, base_attack, base_defense, base_sp_attack, base_sp_defense, base_speed,
+        base_hp, base_attack, base_defense, base_sp_attack, base_sp_defense, base_speed, base_exp,
         sprite_front_url, sprite_back_url, sprite_icon_url
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(pokedex_number) DO UPDATE SET
         name = excluded.name,
         type_primary = excluded.type_primary,
@@ -21,6 +31,7 @@ export class SpeciesRepository {
         base_sp_attack = excluded.base_sp_attack,
         base_sp_defense = excluded.base_sp_defense,
         base_speed = excluded.base_speed,
+        base_exp = excluded.base_exp,
         sprite_front_url = excluded.sprite_front_url,
         sprite_back_url = excluded.sprite_back_url,
         sprite_icon_url = excluded.sprite_icon_url,
@@ -36,6 +47,7 @@ export class SpeciesRepository {
         data.base_sp_attack,
         data.base_sp_defense,
         data.base_speed,
+        safeBaseExp,
         data.sprite_front_url,
         data.sprite_back_url,
         data.sprite_icon_url,
@@ -49,6 +61,13 @@ export class SpeciesRepository {
     return found;
   }
 
+  async updateBaseExp(id: number, baseExp: number): Promise<void> {
+    await execute(
+      `UPDATE pokemon_species SET base_exp = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [Math.max(1, Math.floor(baseExp)), id]
+    );
+  }
+
   async count(): Promise<number> {
     const row = await queryOne<{ total: number }>(`SELECT COUNT(*) AS total FROM pokemon_species`);
     return Number(row?.total || 0);
@@ -56,9 +75,7 @@ export class SpeciesRepository {
 
   async findAll(): Promise<PokemonSpecies[]> {
     return queryAll<PokemonSpecies>(
-      `SELECT id, pokedex_number, name, type_primary, type_secondary,
-              base_hp, base_attack, base_defense, base_sp_attack, base_sp_defense, base_speed,
-              sprite_front_url, sprite_back_url, sprite_icon_url
+      `SELECT ${SPECIES_COLUMNS}
        FROM pokemon_species
        ORDER BY pokedex_number ASC`
     );
@@ -66,9 +83,7 @@ export class SpeciesRepository {
 
   async findById(id: number): Promise<PokemonSpecies | null> {
     return queryOne<PokemonSpecies>(
-      `SELECT id, pokedex_number, name, type_primary, type_secondary,
-              base_hp, base_attack, base_defense, base_sp_attack, base_sp_defense, base_speed,
-              sprite_front_url, sprite_back_url, sprite_icon_url
+      `SELECT ${SPECIES_COLUMNS}
        FROM pokemon_species
        WHERE id = ?`,
       [id]
@@ -77,9 +92,7 @@ export class SpeciesRepository {
 
   async findByPokedexNumber(pokedexNumber: number): Promise<PokemonSpecies | null> {
     return queryOne<PokemonSpecies>(
-      `SELECT id, pokedex_number, name, type_primary, type_secondary,
-              base_hp, base_attack, base_defense, base_sp_attack, base_sp_defense, base_speed,
-              sprite_front_url, sprite_back_url, sprite_icon_url
+      `SELECT ${SPECIES_COLUMNS}
        FROM pokemon_species
        WHERE pokedex_number = ?`,
       [pokedexNumber]
@@ -88,9 +101,7 @@ export class SpeciesRepository {
 
   async findByName(name: string): Promise<PokemonSpecies | null> {
     return queryOne<PokemonSpecies>(
-      `SELECT id, pokedex_number, name, type_primary, type_secondary,
-              base_hp, base_attack, base_defense, base_sp_attack, base_sp_defense, base_speed,
-              sprite_front_url, sprite_back_url, sprite_icon_url
+      `SELECT ${SPECIES_COLUMNS}
        FROM pokemon_species
        WHERE LOWER(name) = LOWER(?)
        LIMIT 1`,
@@ -100,9 +111,7 @@ export class SpeciesRepository {
 
   async findRandom(): Promise<PokemonSpecies | null> {
     return queryOne<PokemonSpecies>(
-      `SELECT id, pokedex_number, name, type_primary, type_secondary,
-              base_hp, base_attack, base_defense, base_sp_attack, base_sp_defense, base_speed,
-              sprite_front_url, sprite_back_url, sprite_icon_url
+      `SELECT ${SPECIES_COLUMNS}
        FROM pokemon_species
        ORDER BY RANDOM()
        LIMIT 1`

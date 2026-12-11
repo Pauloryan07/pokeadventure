@@ -1,5 +1,6 @@
 import { execute, queryAll, queryOne } from '../config/database.js';
 import { Gender, PlayerPokemon } from '../models/types.js';
+import { calculatePokemonStats, estimateBaseExp, expForLevel } from '../utils/stats.js';
 
 interface JoinedPokemonRow {
   id: number;
@@ -7,11 +8,14 @@ interface JoinedPokemonRow {
   species_id: number;
   nickname: string;
   level: number;
+  exp: number | null;
   gender: Gender;
   current_hp: number;
   max_hp: number;
   attack: number;
   defense: number;
+  sp_attack: number | null;
+  sp_defense: number | null;
   speed: number;
   is_active: number;
   slot_position: number;
@@ -26,6 +30,7 @@ interface JoinedPokemonRow {
   s_base_sp_attack: number;
   s_base_sp_defense: number;
   s_base_speed: number;
+  s_base_exp: number | null;
   s_sprite_front_url: string;
   s_sprite_back_url: string;
   s_sprite_icon_url: string;
@@ -33,49 +38,78 @@ interface JoinedPokemonRow {
 
 const BASE_SELECT = `
   SELECT
-    p.id, p.trainer_id, p.species_id, p.nickname, p.level, p.gender,
-    p.current_hp, p.max_hp, p.attack, p.defense, p.speed, p.is_active, p.slot_position,
+    p.id, p.trainer_id, p.species_id, p.nickname, p.level, p.exp, p.gender,
+    p.current_hp, p.max_hp, p.attack, p.defense, p.sp_attack, p.sp_defense, p.speed,
+    p.is_active, p.slot_position,
     s.id AS s_id, s.pokedex_number AS s_pokedex_number, s.name AS s_name,
     s.type_primary AS s_type_primary, s.type_secondary AS s_type_secondary,
     s.base_hp AS s_base_hp, s.base_attack AS s_base_attack, s.base_defense AS s_base_defense,
     s.base_sp_attack AS s_base_sp_attack, s.base_sp_defense AS s_base_sp_defense,
-    s.base_speed AS s_base_speed, s.sprite_front_url AS s_sprite_front_url,
+    s.base_speed AS s_base_speed, s.base_exp AS s_base_exp,
+    s.sprite_front_url AS s_sprite_front_url,
     s.sprite_back_url AS s_sprite_back_url, s.sprite_icon_url AS s_sprite_icon_url
   FROM player_pokemons p
   INNER JOIN pokemon_species s ON s.id = p.species_id
 `;
 
 function mapRow(row: JoinedPokemonRow): PlayerPokemon {
+  const species = {
+    id: Number(row.s_id),
+    pokedex_number: Number(row.s_pokedex_number),
+    name: String(row.s_name),
+    type_primary: String(row.s_type_primary),
+    type_secondary: row.s_type_secondary ? String(row.s_type_secondary) : null,
+    base_hp: Number(row.s_base_hp),
+    base_attack: Number(row.s_base_attack),
+    base_defense: Number(row.s_base_defense),
+    base_sp_attack: Number(row.s_base_sp_attack),
+    base_sp_defense: Number(row.s_base_sp_defense),
+    base_speed: Number(row.s_base_speed),
+    base_exp:
+      row.s_base_exp && Number(row.s_base_exp) > 0
+        ? Number(row.s_base_exp)
+        : estimateBaseExp({
+            base_hp: Number(row.s_base_hp),
+            base_attack: Number(row.s_base_attack),
+            base_defense: Number(row.s_base_defense),
+            base_sp_attack: Number(row.s_base_sp_attack),
+            base_sp_defense: Number(row.s_base_sp_defense),
+            base_speed: Number(row.s_base_speed),
+          }),
+    sprite_front_url: String(row.s_sprite_front_url),
+    sprite_back_url: String(row.s_sprite_back_url),
+    sprite_icon_url: String(row.s_sprite_icon_url),
+  };
+
+  const level = Number(row.level);
+  const derivedStats = calculatePokemonStats(species, level);
+  const minExp = expForLevel(level);
+  const rawExp = row.exp !== null && row.exp !== undefined ? Number(row.exp) : minExp;
+
   return {
     id: Number(row.id),
     trainer_id: Number(row.trainer_id),
     species_id: Number(row.species_id),
     nickname: String(row.nickname),
-    level: Number(row.level),
+    level,
+    exp: Math.max(minExp, rawExp),
     gender: row.gender,
     current_hp: Number(row.current_hp),
     max_hp: Number(row.max_hp),
     attack: Number(row.attack),
     defense: Number(row.defense),
+    sp_attack:
+      row.sp_attack !== null && row.sp_attack !== undefined && Number(row.sp_attack) > 0
+        ? Number(row.sp_attack)
+        : derivedStats.sp_attack,
+    sp_defense:
+      row.sp_defense !== null && row.sp_defense !== undefined && Number(row.sp_defense) > 0
+        ? Number(row.sp_defense)
+        : derivedStats.sp_defense,
     speed: Number(row.speed),
     is_active: Boolean(row.is_active),
     slot_position: Number(row.slot_position),
-    species: {
-      id: Number(row.s_id),
-      pokedex_number: Number(row.s_pokedex_number),
-      name: String(row.s_name),
-      type_primary: String(row.s_type_primary),
-      type_secondary: row.s_type_secondary ? String(row.s_type_secondary) : null,
-      base_hp: Number(row.s_base_hp),
-      base_attack: Number(row.s_base_attack),
-      base_defense: Number(row.s_base_defense),
-      base_sp_attack: Number(row.s_base_sp_attack),
-      base_sp_defense: Number(row.s_base_sp_defense),
-      base_speed: Number(row.s_base_speed),
-      sprite_front_url: String(row.s_sprite_front_url),
-      sprite_back_url: String(row.s_sprite_back_url),
-      sprite_icon_url: String(row.s_sprite_icon_url),
-    },
+    species,
   };
 }
 
@@ -84,33 +118,51 @@ export interface CreatePokemonInput {
   species_id: number;
   nickname: string;
   level: number;
+  exp: number;
   gender: Gender;
   current_hp: number;
   max_hp: number;
   attack: number;
   defense: number;
+  sp_attack: number;
+  sp_defense: number;
   speed: number;
   is_active: boolean;
   slot_position: number;
+}
+
+export interface UpdateProgressionInput {
+  level: number;
+  exp: number;
+  current_hp: number;
+  max_hp: number;
+  attack: number;
+  defense: number;
+  sp_attack: number;
+  sp_defense: number;
+  speed: number;
 }
 
 export class PokemonRepository {
   async create(input: CreatePokemonInput): Promise<PlayerPokemon> {
     const result = await execute(
       `INSERT INTO player_pokemons (
-        trainer_id, species_id, nickname, level, gender,
-        current_hp, max_hp, attack, defense, speed, is_active, slot_position
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        trainer_id, species_id, nickname, level, exp, gender,
+        current_hp, max_hp, attack, defense, sp_attack, sp_defense, speed, is_active, slot_position
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.trainer_id,
         input.species_id,
         input.nickname,
         input.level,
+        input.exp,
         input.gender,
         input.current_hp,
         input.max_hp,
         input.attack,
         input.defense,
+        input.sp_attack,
+        input.sp_defense,
         input.speed,
         input.is_active ? 1 : 0,
         input.slot_position,
@@ -137,11 +189,45 @@ export class PokemonRepository {
     return rows.map(mapRow);
   }
 
+  async findAll(): Promise<PlayerPokemon[]> {
+    const rows = await queryAll<JoinedPokemonRow>(`${BASE_SELECT} ORDER BY p.id ASC`);
+    return rows.map(mapRow);
+  }
+
   async updateHp(id: number, currentHp: number): Promise<void> {
     const safeHp = Math.max(0, Math.floor(currentHp));
     await execute(
       `UPDATE player_pokemons SET current_hp = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [safeHp, id]
+    );
+  }
+
+  async updateProgression(id: number, input: UpdateProgressionInput): Promise<void> {
+    await execute(
+      `UPDATE player_pokemons
+       SET level = ?,
+           exp = ?,
+           current_hp = ?,
+           max_hp = ?,
+           attack = ?,
+           defense = ?,
+           sp_attack = ?,
+           sp_defense = ?,
+           speed = ?,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [
+        Math.max(1, Math.min(100, Math.floor(input.level))),
+        Math.max(0, Math.floor(input.exp)),
+        Math.max(0, Math.min(Math.floor(input.max_hp), Math.floor(input.current_hp))),
+        Math.max(1, Math.floor(input.max_hp)),
+        Math.max(1, Math.floor(input.attack)),
+        Math.max(1, Math.floor(input.defense)),
+        Math.max(1, Math.floor(input.sp_attack)),
+        Math.max(1, Math.floor(input.sp_defense)),
+        Math.max(1, Math.floor(input.speed)),
+        id,
+      ]
     );
   }
 

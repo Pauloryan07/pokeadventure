@@ -1,8 +1,26 @@
-import { BattleStatus, OpponentType, PlayerPokemon } from '../types';
+import { BattleStatus, ExpRewardSummary, OpponentType, PlayerPokemon } from '../types';
 
 export type ArenaTheme = 'GRASS' | 'CAVE' | 'ROUTE';
 export type ObstacleKind = 'TREE' | 'LOG' | 'ROCK' | 'PILLAR';
+export type ObstacleVariant =
+  | 'TREE_BROADLEAF'
+  | 'TREE_BROADLEAF_DEEP'
+  | 'TREE_PINE'
+  | 'TREE_WIDE'
+  | 'TREE_CYPRESS'
+  | 'LOG_HOLLOW'
+  | 'LOG_SPLIT'
+  | 'STUMP'
+  | 'ROCK_CLUSTER_TALL'
+  | 'ROCK_BOULDER_WIDE'
+  | 'ROCK_OUTCROP_LOW'
+  | 'ROCK_SPLIT_LARGE'
+  | 'PILLAR_INTACT'
+  | 'PILLAR_CRACKED';
 export type TeamSide = 'PLAYER' | 'OPPONENT';
+export type FacingDir = 'down' | 'up' | 'left' | 'right';
+export type AnimState = 'IDLE' | 'RUN' | 'DASH' | 'ATTACK' | 'HURT' | 'FAINT';
+export type TrainerReactState = 'IDLE' | 'COMMAND' | 'FLINCH';
 
 export interface Vec2 {
   x: number;
@@ -21,6 +39,8 @@ export interface ArenaBounds {
 export interface Obstacle {
   id: string;
   kind: ObstacleKind;
+  variant?: ObstacleVariant;
+  flipX?: boolean;
   x: number;
   y: number;
   radius: number;
@@ -33,7 +53,29 @@ export interface Afterimage {
   z: number;
   alpha: number;
   flipX: boolean;
-  spriteUrl: string;
+  facingDir: FacingDir;
+  facingAngle: number;
+  animState: AnimState;
+  pokedexNumber: number;
+  tintColor: string;
+  frameIdx: number;
+}
+
+export interface FighterAnim {
+  state: AnimState;
+  stateTime: number;
+  attackTimer: number;
+  attackAngle: number;
+  attackRecoil: number; // positivo = avança (lunge), negativo = recua (disparo pesado)
+  hurtTimer: number;
+  faintTimer: number;
+  faintDuration: number;
+  dustTimer: number;
+  scaleX: number;
+  scaleY: number;
+  offsetX: number;
+  offsetY: number;
+  rotation: number;
 }
 
 export interface Fighter {
@@ -46,10 +88,15 @@ export interface Fighter {
   vy: number;
   radius: number;
   facingAngle: number;
+  visualAngle: number;
+  facingDir: FacingDir;
   flipX: boolean;
   tilt: number;
   bobPhase: number;
+  animTime: number;
+  anim: FighterAnim;
   hp: number;
+  trailHp: number; // Barra secundária que desliza mostrando dano recente
   maxHp: number;
   moveSpeed: number;
   dashTimer: number;
@@ -73,6 +120,7 @@ export interface Projectile {
   vy: number;
   radius: number;
   damage: number;
+  isCrit?: boolean;
   color: string;
   glowColor: string;
   knockback: number;
@@ -80,14 +128,14 @@ export interface Projectile {
   life: number;
   maxLife: number;
   ultGain: number;
-  piercing?: boolean;
+  heavy?: boolean;
   isUltimate?: boolean;
 }
 
 export interface AreaEffect {
   id: number;
   owner: TeamSide;
-  kind: 'CONE' | 'RING' | 'BEAM';
+  kind: 'CONE' | 'RING' | 'FLASH';
   x: number;
   y: number;
   angle: number;
@@ -124,6 +172,29 @@ export interface Particle {
   vz: number;
   size: number;
   color: string;
+  kind: 'SPARK' | 'DUST' | 'LEAF' | 'SMOKE';
+  gravity: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface AmbientParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  phase: number;
+  size: number;
+  color: string;
+  kind: 'LEAF' | 'POLLEN';
+}
+
+export interface GroundDecal {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  kind: 'SCORCH' | 'CRATER' | 'DUST_RING';
   life: number;
   maxLife: number;
 }
@@ -157,11 +228,17 @@ export interface ArenaHudSnapshot {
   player: {
     pokemon: PlayerPokemon;
     hp: number;
+    trailHp: number;
     maxHp: number;
+    exp: number;
+    expInLevel: number;
+    expNeededForNext: number;
+    expPct: number;
   };
   opponent: {
     pokemon: PlayerPokemon;
     hp: number;
+    trailHp: number;
     maxHp: number;
   };
   playerTeam: Array<{ pokemon: PlayerPokemon; hp: number; maxHp: number; active: boolean }>;
@@ -169,6 +246,7 @@ export interface ArenaHudSnapshot {
   opponentMoveBanner: string | null;
   abilities: AbilitySlotState[];
   statusMessage: string | null;
+  expRewards?: ExpRewardSummary[];
 }
 
 export interface ArenaState {
@@ -180,10 +258,15 @@ export interface ArenaState {
   worldHeight: number;
   bounds: ArenaBounds;
   status: BattleStatus;
+  countdownTimer: number;
   elapsed: number;
+  hitstopTimer: number;
   screenShake: number;
   player: Fighter;
   opponent: Fighter;
+  playerTrainerReact: { state: TrainerReactState; timer: number };
+  opponentTrainerReact: { state: TrainerReactState; timer: number };
+  pendingKnockoutSide: TeamSide | null;
   playerTeamHp: Map<number, number>;
   opponentTeamHp: Map<number, number>;
   playerTeam: PlayerPokemon[];
@@ -192,7 +275,9 @@ export interface ArenaState {
   projectiles: Projectile[];
   areaEffects: AreaEffect[];
   telegraphs: Telegraph[];
+  decals: GroundDecal[];
   particles: Particle[];
+  ambientParticles: AmbientParticle[];
   floatingTexts: FloatingText[];
   mouseWorld: Vec2;
   mouseScreen: Vec2;
@@ -202,7 +287,7 @@ export interface ArenaState {
     rmb: number;
     q: number;
   };
-  ultimateCharge: number; // 0..100
+  ultimateCharge: number;
   enemyAi: {
     basicCd: number;
     heavyCd: number;
@@ -211,5 +296,7 @@ export interface ArenaState {
   };
   opponentMoveBanner: string | null;
   opponentMoveBannerTimer: number;
+  defeatedOpponents: Array<{ opponentPokemonId: number; victorPlayerPokemonId: number }>;
+  expRewards: ExpRewardSummary[];
   nextEntityId: number;
 }

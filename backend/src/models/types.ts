@@ -18,6 +18,7 @@ export interface PokemonSpecies {
   base_sp_attack: number;
   base_sp_defense: number;
   base_speed: number;
+  base_exp: number;
   sprite_front_url: string;
   sprite_back_url: string;
   sprite_icon_url: string;
@@ -29,11 +30,14 @@ export interface PlayerPokemon {
   species_id: number;
   nickname: string;
   level: number;
+  exp: number;
   gender: Gender;
   current_hp: number;
   max_hp: number;
   attack: number;
   defense: number;
+  sp_attack: number;
+  sp_defense: number;
   speed: number;
   is_active: boolean;
   slot_position: number;
@@ -97,6 +101,28 @@ export interface TurnEvent {
   opponentHpAfter?: number;
 }
 
+export interface StatGains {
+  max_hp: number;
+  attack: number;
+  defense: number;
+  sp_attack: number;
+  sp_defense: number;
+  speed: number;
+}
+
+export interface ExpRewardSummary {
+  pokemonId: number;
+  nickname: string;
+  spriteUrl: string;
+  expGained: number;
+  expBefore: number;
+  expAfter: number;
+  levelBefore: number;
+  levelAfter: number;
+  leveledUp: boolean;
+  statGains: StatGains;
+}
+
 export interface BattleStateDTO {
   battle: Battle;
   activePlayerPokemon: PlayerPokemon;
@@ -108,4 +134,5 @@ export interface BattleStateDTO {
   logs: BattleLog[];
   mustSwitch: boolean;
   turnEvents?: TurnEvent[];
+  expRewards?: ExpRewardSummary[];
 }

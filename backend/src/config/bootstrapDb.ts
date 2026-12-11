@@ -1,15 +1,20 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execScript, getDatabase } from './database.js';
+import { execScript, execute, getDatabase, queryAll } from './database.js';
 import { env } from './env.js';
-import { Gender } from '../models/types.js';
 import { inventoryRepository } from '../repositories/inventory.repository.js';
 import { moveRepository } from '../repositories/move.repository.js';
 import { pokemonRepository } from '../repositories/pokemon.repository.js';
 import { speciesRepository, UpsertSpeciesInput } from '../repositories/species.repository.js';
+import { trainerProgressRepository } from '../repositories/trainerProgress.repository.js';
 import { pokeApiService } from '../services/pokeapi.service.js';
-import { calculatePokemonStats } from '../utils/stats.js';
+import {
+  calculatePokemonStats,
+  estimateBaseExp,
+  expForLevel,
+  STARTER_LEVEL,
+} from '../utils/stats.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,42 +28,42 @@ const INITIAL_POKEDEX_IDS = [
 const OFFLINE_FALLBACK_SPECIES: UpsertSpeciesInput[] = [
   {
     pokedex_number: 7, name: 'Squirtle', type_primary: 'Water', type_secondary: null,
-    base_hp: 44, base_attack: 48, base_defense: 65, base_sp_attack: 50, base_sp_defense: 64, base_speed: 43,
+    base_hp: 44, base_attack: 48, base_defense: 65, base_sp_attack: 50, base_sp_defense: 64, base_speed: 43, base_exp: 63,
     sprite_front_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/7.png',
     sprite_back_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/back/7.png',
     sprite_icon_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/7.png',
   },
   {
     pokedex_number: 25, name: 'Pikachu', type_primary: 'Electric', type_secondary: null,
-    base_hp: 35, base_attack: 55, base_defense: 40, base_sp_attack: 50, base_sp_defense: 50, base_speed: 90,
+    base_hp: 35, base_attack: 55, base_defense: 40, base_sp_attack: 50, base_sp_defense: 50, base_speed: 90, base_exp: 112,
     sprite_front_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png',
     sprite_back_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/back/25.png',
     sprite_icon_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png',
   },
   {
     pokedex_number: 1, name: 'Bulbasaur', type_primary: 'Grass', type_secondary: 'Poison',
-    base_hp: 45, base_attack: 49, base_defense: 49, base_sp_attack: 65, base_sp_defense: 65, base_speed: 45,
+    base_hp: 45, base_attack: 49, base_defense: 49, base_sp_attack: 65, base_sp_defense: 65, base_speed: 45, base_exp: 64,
     sprite_front_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/1.png',
     sprite_back_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/back/1.png',
     sprite_icon_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/1.png',
   },
   {
     pokedex_number: 4, name: 'Charmander', type_primary: 'Fire', type_secondary: null,
-    base_hp: 39, base_attack: 52, base_defense: 43, base_sp_attack: 60, base_sp_defense: 50, base_speed: 65,
+    base_hp: 39, base_attack: 52, base_defense: 43, base_sp_attack: 60, base_sp_defense: 50, base_speed: 65, base_exp: 62,
     sprite_front_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/4.png',
     sprite_back_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/back/4.png',
     sprite_icon_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/4.png',
   },
   {
     pokedex_number: 258, name: 'Mudkip', type_primary: 'Water', type_secondary: null,
-    base_hp: 50, base_attack: 70, base_defense: 50, base_sp_attack: 50, base_sp_defense: 50, base_speed: 40,
+    base_hp: 50, base_attack: 70, base_defense: 50, base_sp_attack: 50, base_sp_defense: 50, base_speed: 40, base_exp: 62,
     sprite_front_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/258.png',
     sprite_back_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/back/258.png',
     sprite_icon_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/258.png',
   },
   {
     pokedex_number: 133, name: 'Eevee', type_primary: 'Normal', type_secondary: null,
-    base_hp: 55, base_attack: 55, base_defense: 50, base_sp_attack: 45, base_sp_defense: 65, base_speed: 55,
+    base_hp: 55, base_attack: 55, base_defense: 50, base_sp_attack: 45, base_sp_defense: 65, base_speed: 55, base_exp: 65,
     sprite_front_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/133.png',
     sprite_back_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/back/133.png',
     sprite_icon_url: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/133.png',
@@ -135,20 +140,90 @@ const INITIAL_INVENTORY = [
   },
 ];
 
-const DEFAULT_PLAYER_TEAM: Array<{ pokedexNumber: number; level: number; gender: Gender }> = [
-  { pokedexNumber: 7, level: 6, gender: 'M' },   // Squirtle
-  { pokedexNumber: 25, level: 6, gender: 'F' },  // Pikachu
-  { pokedexNumber: 1, level: 5, gender: 'M' },   // Bulbasaur
-  { pokedexNumber: 4, level: 5, gender: 'M' },   // Charmander
-  { pokedexNumber: 258, level: 5, gender: 'F' }, // Mudkip
-  { pokedexNumber: 133, level: 5, gender: 'F' }, // Eevee
-];
+async function getTableColumns(tableName: string): Promise<Set<string>> {
+  const rows = await queryAll<{ name: string }>(`PRAGMA table_info(${tableName})`);
+  return new Set(rows.map((r) => String(r.name)));
+}
 
 export async function runMigrations(): Promise<void> {
   await getDatabase();
   const schemaPath = path.resolve(__dirname, '../../database/schema.sql');
   const sql = await fs.readFile(schemaPath, 'utf-8');
   await execScript(sql);
+
+  // Migrações incrementais seguras para bancos SQLite já existentes
+  const speciesCols = await getTableColumns('pokemon_species');
+  let addedBaseExp = false;
+  if (!speciesCols.has('base_exp')) {
+    await execute(`ALTER TABLE pokemon_species ADD COLUMN base_exp INTEGER NOT NULL DEFAULT 64`);
+    addedBaseExp = true;
+  }
+
+  const pokeCols = await getTableColumns('player_pokemons');
+  let addedExpCol = false;
+  let addedSpecialCols = false;
+  if (!pokeCols.has('exp')) {
+    await execute(`ALTER TABLE player_pokemons ADD COLUMN exp INTEGER NOT NULL DEFAULT 125`);
+    addedExpCol = true;
+  }
+  if (!pokeCols.has('sp_attack')) {
+    await execute(`ALTER TABLE player_pokemons ADD COLUMN sp_attack INTEGER NOT NULL DEFAULT 10`);
+    addedSpecialCols = true;
+  }
+  if (!pokeCols.has('sp_defense')) {
+    await execute(`ALTER TABLE player_pokemons ADD COLUMN sp_defense INTEGER NOT NULL DEFAULT 10`);
+    addedSpecialCols = true;
+  }
+
+  // Backfill de base_exp proporcional aos Base Stats para espécies já salvas antes da migração
+  if (addedBaseExp) {
+    const allSpecies = await speciesRepository.findAll();
+    const knownBaseExp = new Map(OFFLINE_FALLBACK_SPECIES.map((s) => [s.pokedex_number, s.base_exp]));
+    for (const sp of allSpecies) {
+      const targetBaseExp = knownBaseExp.get(sp.pokedex_number) ?? estimateBaseExp(sp);
+      await speciesRepository.updateBaseExp(sp.id, targetBaseExp);
+    }
+  }
+
+  // Recalcula atributos Gen 3 (6 stats) e normaliza equipe inicial para Level 5 na primeira migração
+  if (addedExpCol || addedSpecialCols) {
+    const allPokemons = await pokemonRepository.findAll();
+    for (const p of allPokemons) {
+      const normalizedLevel = addedExpCol && p.trainer_id === 1 ? STARTER_LEVEL : p.level;
+      const stats = calculatePokemonStats(p.species, normalizedLevel);
+      const normalizedExp =
+        addedExpCol && p.trainer_id === 1
+          ? expForLevel(STARTER_LEVEL)
+          : Math.max(expForLevel(normalizedLevel), p.exp);
+      const nextHp =
+        addedExpCol && p.trainer_id === 1
+          ? stats.max_hp
+          : Math.min(stats.max_hp, Math.max(0, p.current_hp));
+
+      await pokemonRepository.updateProgression(p.id, {
+        level: normalizedLevel,
+        exp: normalizedExp,
+        current_hp: nextHp,
+        max_hp: stats.max_hp,
+        attack: stats.attack,
+        defense: stats.defense,
+        sp_attack: stats.sp_attack,
+        sp_defense: stats.sp_defense,
+        speed: stats.speed,
+      });
+    }
+  }
+
+  // Migração única para o novo início de jogo sem time pré-populado:
+  // remove equipe pré-carregada antiga (se existir) e marca has_chosen_starter = 0
+  // para que o jogador escolha seu 1º parceiro no Laboratório do Carlos Henrique.
+  const existingProgress = await trainerProgressRepository.findByTrainer(1);
+  if (!existingProgress) {
+    await execute(`DELETE FROM battles WHERE player_trainer_id = 1`);
+    await execute(`DELETE FROM player_pokemons WHERE trainer_id = 1`);
+    await trainerProgressRepository.ensureRow(1);
+    console.log('[DB] Progresso inicial criado (0 Pokémon — aguardando escolha no Laboratório).');
+  }
 }
 
 export async function runSeed(): Promise<void> {
@@ -182,31 +257,8 @@ export async function runSeed(): Promise<void> {
     await inventoryRepository.upsert(item);
   }
 
-  const existingTeamCount = await pokemonRepository.countByTrainer(1);
-  if (existingTeamCount === 0) {
-    for (let i = 0; i < DEFAULT_PLAYER_TEAM.length; i++) {
-      const entry = DEFAULT_PLAYER_TEAM[i];
-      const species = await speciesRepository.findByPokedexNumber(entry.pokedexNumber);
-      if (!species) continue;
-
-      const stats = calculatePokemonStats(species, entry.level);
-      await pokemonRepository.create({
-        trainer_id: 1,
-        species_id: species.id,
-        nickname: species.name,
-        level: entry.level,
-        gender: entry.gender,
-        current_hp: stats.max_hp,
-        max_hp: stats.max_hp,
-        attack: stats.attack,
-        defense: stats.defense,
-        speed: stats.speed,
-        is_active: i === 0,
-        slot_position: i + 1,
-      });
-    }
-    console.log('[Seed] Equipe inicial do jogador (6 Pokémon) criada!');
-  }
+  // Garante registro de progresso inicial sem pré-popular Pokémon no time do jogador
+  await trainerProgressRepository.ensureRow(1);
 }
 
 export async function ensureDatabaseReady(): Promise<void> {
@@ -218,8 +270,8 @@ export async function ensureDatabaseReady(): Promise<void> {
     pokemonRepository.countByTrainer(1),
   ]);
 
-  if (speciesCount === 0 || teamCount === 0) {
-    console.log('[DB] Banco vazio detectado — executando auto-seed inicial...');
+  if (speciesCount === 0) {
+    console.log('[DB] Banco sem espécies detectado — executando auto-seed inicial...');
     await runSeed();
   } else {
     console.log(`[DB] SQLite pronto (${speciesCount} espécies, ${teamCount} Pokémon na equipe).`);

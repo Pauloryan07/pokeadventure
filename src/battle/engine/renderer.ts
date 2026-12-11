@@ -1,190 +1,253 @@
-import { ArenaState, AreaEffect, Fighter, Obstacle, Projectile, Telegraph } from './types';
+import { sharedThemeRenderer } from './arenaTheme';
+import {
+  angleToDir8,
+  DirectionalClip,
+  DirectionalPokemonPack,
+  sampleDirectionalFrame,
+  sharedPixelAssets,
+  SpriteAsset,
+} from './pixelArt';
+import {
+  AnimState,
+  ArenaState,
+  AreaEffect,
+  Fighter,
+  GroundDecal,
+  Obstacle,
+  Projectile,
+  Telegraph,
+  TrainerReactState,
+} from './types';
+
+const TARGET_POKEMON_HEIGHT = 44;
+const MAX_POKEMON_WIDTH = 58;
+
+// Constantes reutilizáveis para evitar alocações de arrays a cada frame
+const DECAL_DASH = [6, 5];
+const SLOW_DASH = [5, 4];
+const EMPTY_DASH: number[] = [];
+
+type RenderSlotKind = 'TRAINER_PLAYER' | 'TRAINER_OPPONENT' | 'OBSTACLE' | 'FIGHTER_PLAYER' | 'FIGHTER_OPPONENT' | 'PROJECTILE';
+
+interface RenderSlot {
+  kind: RenderSlotKind;
+  sortY: number;
+  x: number;
+  y: number;
+  obstacle: Obstacle | null;
+  fighter: Fighter | null;
+  projectile: Projectile | null;
+}
+
+function isFighterBehindTree(f: Fighter, obs: Obstacle, halfCanopyW: number, canopyH: number): boolean {
+  return (
+    f.hp > 0 &&
+    f.y < obs.y &&
+    Math.abs(f.x - obs.x) < halfCanopyW &&
+    obs.y - f.y < canopyH
+  );
+}
 
 export class ArenaRenderer {
-  private spriteCache = new Map<string, HTMLImageElement>();
+  private pixelAssets = sharedPixelAssets;
+  private themeRenderer = sharedThemeRenderer;
 
-  private getSprite(url: string): HTMLImageElement | null {
-    if (!url) return null;
-    let img = this.spriteCache.get(url);
-    if (!img) {
-      img = new Image();
-      img.src = url;
-      this.spriteCache.set(url, img);
+  // Pool reutilizável para Y-Sorting sem alocar arrays nem closures a cada frame
+  private renderPool: RenderSlot[] = [];
+  private renderCount = 0;
+
+  private pushSlot(
+    kind: RenderSlotKind,
+    sortY: number,
+    x: number,
+    y: number,
+    obstacle: Obstacle | null,
+    fighter: Fighter | null,
+    projectile: Projectile | null
+  ): void {
+    const idx = this.renderCount++;
+    let slot = this.renderPool[idx];
+    if (!slot) {
+      slot = { kind, sortY, x, y, obstacle, fighter, projectile };
+      this.renderPool[idx] = slot;
+    } else {
+      slot.kind = kind;
+      slot.sortY = sortY;
+      slot.x = x;
+      slot.y = y;
+      slot.obstacle = obstacle;
+      slot.fighter = fighter;
+      slot.projectile = projectile;
     }
-    return img.complete && img.naturalWidth > 0 ? img : null;
   }
 
-  public render(ctx: CanvasRenderingContext2D, state: ArenaState, viewW: number, viewH: number): void {
-    ctx.save();
+  private sortRenderSlots(): void {
+    // Insertion sort in-place em ~10..25 itens: O(n) na prática e 0 alocações
+    const pool = this.renderPool;
+    const n = this.renderCount;
+    for (let i = 1; i < n; i++) {
+      const cur = pool[i];
+      const curY = cur.sortY;
+      let j = i - 1;
+      while (j >= 0 && pool[j].sortY > curY) {
+        pool[j + 1] = pool[j];
+        j--;
+      }
+      pool[j + 1] = cur;
+    }
+  }
 
-    // Escala responsiva mantendo a proporção lógica do mundo (1280 x 720)
-    const scaleX = viewW / state.worldWidth;
-    const scaleY = viewH / state.worldHeight;
-    const scale = Math.min(scaleX, scaleY);
-    const offsetX = (viewW - state.worldWidth * scale) * 0.5;
-    const offsetY = (viewH - state.worldHeight * scale) * 0.5;
+  public render(ctx: CanvasRenderingContext2D, state: ArenaState): void {
+    const w = state.worldWidth;
+    const h = state.worldHeight;
 
-    // Fundo externo escuro (letterbox suave)
-    ctx.fillStyle = state.theme === 'CAVE' ? '#140f16' : '#0d1b1e';
-    ctx.fillRect(0, 0, viewW, viewH);
+    const hasShake = state.screenShake > 0;
+    if (hasShake) {
+      ctx.save();
+      const shakeX = (Math.random() - 0.5) * state.screenShake * 13;
+      const shakeY = (Math.random() - 0.5) * state.screenShake * 13;
+      ctx.translate(shakeX, shakeY);
+    }
 
-    // Screen shake sutil em impactos fortes
-    const shakeX = state.screenShake > 0 ? (Math.random() - 0.5) * state.screenShake * 14 : 0;
-    const shakeY = state.screenShake > 0 ? (Math.random() - 0.5) * state.screenShake * 14 : 0;
+    // 1. Cenário estático pré-renderizado em OffscreenCanvas (único drawImage!)
+    const terrainPair = this.themeRenderer.getTerrainPair(state.theme, w, h, state.bounds);
+    ctx.drawImage(terrainPair.bg, 0, 0);
 
-    ctx.translate(offsetX + shakeX, offsetY + shakeY);
-    ctx.scale(scale, scale);
+    // 2. Marcas temporárias de batalha no solo (decals)
+    if (state.decals.length > 0) {
+      this.drawGroundDecals(ctx, state.decals);
+    }
 
-    this.drawArenaBackground(ctx, state);
-    this.drawTelegraphs(ctx, state.telegraphs);
-    this.drawAreaEffects(ctx, state.areaEffects);
+    // 3. Telegraphs e efeitos de chão
+    if (state.telegraphs.length > 0) {
+      this.drawTelegraphs(ctx, state.telegraphs);
+    }
+    if (state.areaEffects.length > 0) {
+      this.drawAreaEffects(ctx, state.areaEffects);
+    }
 
-    // Lista Y-Sorted (2.5D: quem tem Y maior desenha na frente)
-    const drawList: Array<{ sortY: number; draw: () => void }> = [];
+    // 4. Y-Sorting 2.5D sem alocações por frame
+    this.renderCount = 0;
 
-    // Treinador do jogador (sempre na lateral esquerda)
-    const playerTrainerX = state.bounds.left - 56;
+    const playerTrainerX = state.bounds.left - 44;
     const playerTrainerY = state.bounds.top + state.bounds.height * 0.52;
-    drawList.push({
-      sortY: playerTrainerY,
-      draw: () => this.drawTrainer(ctx, playerTrainerX, playerTrainerY, 'PLAYER', state.elapsed),
-    });
+    this.pushSlot('TRAINER_PLAYER', playerTrainerY, playerTrainerX, playerTrainerY, null, null, null);
 
-    // Treinador oponente (APENAS em batalha TRAINER; ausente em WILD)
     if (state.opponentType === 'TRAINER') {
       const oppTrainerX = state.bounds.right + 56;
       const oppTrainerY = state.bounds.top + state.bounds.height * 0.48;
-      drawList.push({
-        sortY: oppTrainerY,
-        draw: () => this.drawTrainer(ctx, oppTrainerX, oppTrainerY, 'OPPONENT', state.elapsed),
-      });
+      this.pushSlot('TRAINER_OPPONENT', oppTrainerY, oppTrainerX, oppTrainerY, null, null, null);
     }
 
-    for (const obs of state.obstacles) {
-      drawList.push({
-        sortY: obs.y,
-        draw: () => this.drawObstacle(ctx, obs, state.theme),
-      });
+    const obstacles = state.obstacles;
+    for (let i = 0; i < obstacles.length; i++) {
+      const obs = obstacles[i];
+      this.pushSlot('OBSTACLE', obs.y, obs.x, obs.y, obs, null, null);
     }
 
-    if (state.player.hp > 0) {
-      drawList.push({
-        sortY: state.player.y,
-        draw: () => this.drawFighter(ctx, state.player, true, state.mouseWorld),
-      });
+    if (state.player.hp > 0 || state.player.anim.state === 'FAINT') {
+      this.pushSlot('FIGHTER_PLAYER', state.player.y, state.player.x, state.player.y, null, state.player, null);
     }
 
-    if (state.opponent.hp > 0) {
-      drawList.push({
-        sortY: state.opponent.y,
-        draw: () => this.drawFighter(ctx, state.opponent, false, state.mouseWorld),
-      });
+    if (state.opponent.hp > 0 || state.opponent.anim.state === 'FAINT') {
+      this.pushSlot('FIGHTER_OPPONENT', state.opponent.y, state.opponent.x, state.opponent.y, null, state.opponent, null);
     }
 
-    for (const proj of state.projectiles) {
-      drawList.push({
-        sortY: proj.y + 4,
-        draw: () => this.drawProjectile(ctx, proj),
-      });
+    const projectiles = state.projectiles;
+    for (let i = 0; i < projectiles.length; i++) {
+      const proj = projectiles[i];
+      this.pushSlot('PROJECTILE', proj.y + 4, proj.x, proj.y, null, null, proj);
     }
 
-    drawList.sort((a, b) => a.sortY - b.sortY);
-    for (const item of drawList) {
-      item.draw();
+    this.sortRenderSlots();
+    for (let i = 0; i < this.renderCount; i++) {
+      const slot = this.renderPool[i];
+      switch (slot.kind) {
+        case 'TRAINER_PLAYER':
+          this.drawTrainerSprite(ctx, slot.x, slot.y, 'PLAYER', state.elapsed, state.playerTrainerReact);
+          break;
+        case 'TRAINER_OPPONENT':
+          this.drawTrainerSprite(ctx, slot.x, slot.y, 'OPPONENT', state.elapsed, state.opponentTrainerReact);
+          break;
+        case 'OBSTACLE':
+          this.drawObstacle(ctx, slot.obstacle!, state);
+          break;
+        case 'FIGHTER_PLAYER':
+          this.drawFighter(ctx, slot.fighter!, true, state.mouseWorld);
+          break;
+        case 'FIGHTER_OPPONENT':
+          this.drawFighter(ctx, slot.fighter!, false, state.mouseWorld);
+          break;
+        case 'PROJECTILE':
+          this.drawProjectile(ctx, slot.projectile!);
+          break;
+      }
     }
 
-    this.drawParticles(ctx, state);
-    this.drawFloatingTexts(ctx, state);
+    // 4b. Moldura orgânica de primeiro plano na borda inferior (único drawImage!)
+    ctx.drawImage(terrainPair.fg, 0, 0);
+
+    // 5. Partículas de combate, atmosfera viva e números de dano
+    if (state.particles.length > 0) {
+      this.drawParticles(ctx, state);
+    }
+    this.drawAmbientAtmosphere(ctx, state, w, h);
+    if (state.floatingTexts.length > 0) {
+      this.drawFloatingTexts(ctx, state);
+    }
+
+    if (state.countdownTimer > 0 && state.status === 'ONGOING') {
+      this.drawCountdown(ctx, state.countdownTimer, w, h);
+    }
 
     if (state.status === 'ONGOING') {
       this.drawCrosshair(ctx, state.mouseWorld.x, state.mouseWorld.y);
     }
 
-    ctx.restore();
+    if (hasShake) {
+      ctx.restore();
+    }
   }
 
-  private drawArenaBackground(ctx: CanvasRenderingContext2D, state: ArenaState): void {
-    const { worldWidth: w, worldHeight: h, bounds, theme } = state;
-
-    // Fundo panorâmico externo à quadra
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-    if (theme === 'GRASS') {
-      bgGrad.addColorStop(0, '#14532d');
-      bgGrad.addColorStop(1, '#052e16');
-    } else if (theme === 'CAVE') {
-      bgGrad.addColorStop(0, '#271a2b');
-      bgGrad.addColorStop(1, '#120b14');
-    } else {
-      bgGrad.addColorStop(0, '#1e3a5f');
-      bgGrad.addColorStop(1, '#0f172a');
-    }
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Moldura 2.5D elevada da arena (sombra externa + borda de profundidade)
+  private drawGroundDecals(ctx: CanvasRenderingContext2D, decals: GroundDecal[]): void {
     ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
-    this.roundRect(ctx, bounds.left - 14, bounds.top - 4, bounds.width + 28, bounds.height + 28, 34);
-    ctx.fill();
-
-    ctx.fillStyle = theme === 'CAVE' ? '#443242' : theme === 'GRASS' ? '#3f6212' : '#475569';
-    this.roundRect(ctx, bounds.left - 10, bounds.top - 10, bounds.width + 20, bounds.height + 22, 30);
-    ctx.fill();
-
-    // Superfície principal do campo
-    const floorGrad = ctx.createRadialGradient(
-      bounds.left + bounds.width * 0.5,
-      bounds.top + bounds.height * 0.44,
-      60,
-      bounds.left + bounds.width * 0.5,
-      bounds.top + bounds.height * 0.5,
-      bounds.width * 0.65
-    );
-
-    if (theme === 'GRASS') {
-      floorGrad.addColorStop(0, '#4ade80');
-      floorGrad.addColorStop(0.55, '#22c55e');
-      floorGrad.addColorStop(1, '#15803d');
-    } else if (theme === 'CAVE') {
-      floorGrad.addColorStop(0, '#6b5b6e');
-      floorGrad.addColorStop(0.6, '#4a3d4f');
-      floorGrad.addColorStop(1, '#2f2433');
-    } else {
-      floorGrad.addColorStop(0, '#cbd5e1');
-      floorGrad.addColorStop(0.55, '#94a3b8');
-      floorGrad.addColorStop(1, '#64748b');
+    let dashActive = false;
+    for (let i = 0; i < decals.length; i++) {
+      const d = decals[i];
+      ctx.globalAlpha = Math.min(1, d.life / 2.2) * 0.58;
+      if (d.kind === 'SCORCH') {
+        ctx.fillStyle = '#181412';
+        ctx.beginPath();
+        ctx.ellipse(d.x, d.y, d.radius, d.radius * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#3b2618';
+        ctx.beginPath();
+        ctx.ellipse(d.x, d.y, d.radius * 0.65, d.radius * 0.35, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (d.kind === 'CRATER') {
+        if (dashActive) {
+          ctx.setLineDash(EMPTY_DASH);
+          dashActive = false;
+        }
+        ctx.fillStyle = '#3e2d1d';
+        ctx.beginPath();
+        ctx.ellipse(d.x, d.y, d.radius, d.radius * 0.58, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#6b5138';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      } else {
+        if (!dashActive) {
+          ctx.setLineDash(DECAL_DASH);
+          dashActive = true;
+        }
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.ellipse(d.x, d.y, d.radius, d.radius * 0.55, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
-
-    ctx.fillStyle = floorGrad;
-    this.roundRect(ctx, bounds.left, bounds.top, bounds.width, bounds.height, 24);
-    ctx.fill();
-
-    // Linhas de demarcação da arena (estilo estádio competitivo)
-    ctx.strokeStyle = theme === 'CAVE' ? 'rgba(251, 146, 60, 0.28)' : 'rgba(255, 255, 255, 0.32)';
-    ctx.lineWidth = 3;
-    this.roundRect(ctx, bounds.left + 12, bounds.top + 12, bounds.width - 24, bounds.height - 24, 18);
-    ctx.stroke();
-
-    const cx = bounds.left + bounds.width * 0.5;
-    const cy = bounds.top + bounds.height * 0.5;
-
-    ctx.beginPath();
-    ctx.moveTo(cx, bounds.top + 12);
-    ctx.lineTo(cx, bounds.bottom - 12);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, 110, 74, 0, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Detalhe de profundidade superior (borda inclinada)
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(bounds.left + 26, bounds.top + 2);
-    ctx.lineTo(bounds.right - 26, bounds.top + 2);
-    ctx.stroke();
-
     ctx.restore();
   }
 
@@ -193,140 +256,161 @@ export class ArenaRenderer {
     x: number,
     y: number,
     side: 'PLAYER' | 'OPPONENT',
-    elapsed: number
+    elapsed: number,
+    react: { state: TrainerReactState; timer: number }
   ): void {
-    const bob = Math.sin(elapsed * 3.2 + (side === 'PLAYER' ? 0 : 1.5)) * 2.5;
+    ctx.fillStyle = 'rgba(10, 26, 14, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(x + 2, y + 6, 18, 7.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(8, 20, 12, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(x, y + 6, 13, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const sheet =
+      side === 'PLAYER'
+        ? this.pixelAssets.getPlayerTrainerSheet()
+        : this.pixelAssets.getRivalTrainerSheet();
+
+    if (!sheet) return;
+
+    const breath = Math.sin(elapsed * 3.4 + (side === 'PLAYER' ? 0 : 1.5));
+    let rx = 0;
+    let ry = breath * 1.3;
+    let scaleY = 1 + breath * 0.025;
+    let scaleX = 1 - breath * 0.018;
+
+    if (react.state === 'COMMAND' && react.timer > 0) {
+      const p = Math.sin((react.timer / 0.32) * Math.PI);
+      rx = (side === 'PLAYER' ? 1 : -1) * p * 5;
+      ry -= p * 4;
+      scaleY = 1 + p * 0.06;
+    } else if (react.state === 'FLINCH' && react.timer > 0) {
+      const p = react.timer / 0.28;
+      rx = (side === 'PLAYER' ? -1 : 1) * p * 4 + Math.sin(elapsed * 65) * 2 * p;
+      scaleY = 0.93;
+      scaleX = 1.06;
+    }
+
+    const drawW = 28;
+    const drawH = 56;
     ctx.save();
+    ctx.translate(x + rx, y + 6 + ry);
+    ctx.scale((side === 'PLAYER' ? -1 : 1) * scaleX, scaleY);
+    ctx.drawImage(sheet, 32, 0, 16, 32, -drawW * 0.5, -drawH, drawW, drawH);
+    ctx.restore();
+  }
 
-    // Sombra elíptica no chão
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+  private drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle, state: ArenaState): void {
+    const isTree = obs.kind === 'TREE';
+    const shadowRx = isTree ? obs.radius * 1.75 : obs.radius * 1.35;
+    const shadowRy = isTree ? obs.radius * 0.72 : obs.radius * 0.56;
+    ctx.fillStyle = 'rgba(10, 26, 14, 0.22)';
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 22, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(obs.x + 7, obs.y + obs.radius * 0.36, shadowRx, shadowRy, 0, 0, Math.PI * 2);
     ctx.fill();
-
-    const ty = y - 16 + bob;
-    const jacketColor = side === 'PLAYER' ? '#ef4444' : '#7c3aed';
-    const accentColor = side === 'PLAYER' ? '#f8fafc' : '#fbbf24';
-
-    // Pernas
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(x - 10, ty + 8, 7, 16);
-    ctx.fillRect(x + 3, ty + 8, 7, 16);
-
-    // Tronco / Jaqueta
-    ctx.fillStyle = jacketColor;
-    this.roundRect(ctx, x - 14, ty - 14, 28, 24, 8);
-    ctx.fill();
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Faixa central
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(x - 3, ty - 12, 6, 20);
-
-    // Cabeça
-    ctx.fillStyle = '#fde68a';
+    ctx.fillStyle = 'rgba(8, 20, 12, 0.28)';
     ctx.beginPath();
-    ctx.arc(x, ty - 24, 12, 0, Math.PI * 2);
+    ctx.ellipse(obs.x + 4, obs.y + obs.radius * 0.32, shadowRx * 0.68, shadowRy * 0.68, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.stroke();
 
-    // Boné / Cabelo
-    ctx.fillStyle = jacketColor;
-    ctx.beginPath();
-    ctx.arc(x, ty - 27, 12.5, Math.PI, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(side === 'PLAYER' ? x - 2 : x - 14, ty - 29, 16, 4);
+    ctx.save();
+    ctx.translate(Math.round(obs.x), Math.round(obs.y));
+    if (obs.flipX) ctx.scale(-1, 1);
 
-    // Etiqueta discreta abaixo do treinador
-    ctx.font = '700 11px "DM Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-    ctx.fillText(side === 'PLAYER' ? 'VOCÊ' : 'RIVAL', x, y + 26);
+    if (isTree) {
+      const tree = this.themeRenderer.getTreeSprites(obs.variant);
+      const scale = tree.baseScale;
+      const tw = tree.trunk.width * scale;
+      const th = tree.trunk.height * scale;
+      const cw = tree.canopy.width * scale;
+      const ch = tree.canopy.height * scale;
+
+      ctx.drawImage(tree.trunk, -tw * 0.5, -th + 10, tw, th);
+
+      const halfCw = cw * 0.56;
+      const chBound = ch * 0.95;
+      if (
+        isFighterBehindTree(state.player, obs, halfCw, chBound) ||
+        isFighterBehindTree(state.opponent, obs, halfCw, chBound)
+      ) {
+        ctx.globalAlpha = 0.52;
+      }
+      ctx.drawImage(tree.canopy, -cw * 0.5, -ch - tree.canopyOffsetY * scale + 10, cw, ch);
+    } else if (obs.kind === 'LOG') {
+      const log = this.themeRenderer.getDetailedLogSprite(obs.variant);
+      const scale = 2.45;
+      const lw = log.width * scale;
+      const lh = log.height * scale;
+      ctx.drawImage(log, -lw * 0.5, -lh + obs.radius * 0.58, lw, lh);
+    } else if (obs.kind === 'PILLAR') {
+      const pillar = this.themeRenderer.getPillarSprite(state.theme, obs.variant);
+      const scale = 2.8;
+      const pw = pillar.width * scale;
+      const ph = pillar.height * scale;
+      ctx.drawImage(pillar, -pw * 0.5, -ph + obs.radius * 0.62, pw, ph);
+    } else {
+      const rock = this.themeRenderer.getMossyRockSprite(state.theme, obs.variant);
+      const scale = 2.45;
+      const rw = rock.width * scale;
+      const rh = rock.height * scale;
+      ctx.drawImage(rock, -rw * 0.5, -rh + obs.radius * 0.62, rw, rh);
+    }
 
     ctx.restore();
   }
 
-  private drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle, theme: ArenaState['theme']): void {
-    ctx.save();
+  private selectDirectionalClip(
+    pack: DirectionalPokemonPack,
+    animState: AnimState
+  ): { clip: DirectionalClip; speedMul: number; loop: boolean } | null {
+    if (animState === 'ATTACK' && pack.clips.attack) {
+      return {
+        clip: pack.clips.attack,
+        speedMul: Math.max(1.3, pack.clips.attack.totalDuration / 0.26),
+        loop: false,
+      };
+    }
+    if ((animState === 'HURT' || animState === 'FAINT') && pack.clips.hurt) {
+      return { clip: pack.clips.hurt, speedMul: 1.0, loop: true };
+    }
+    if (animState === 'DASH' && pack.clips.walk) {
+      return { clip: pack.clips.walk, speedMul: 2.0, loop: true };
+    }
+    if (animState === 'RUN' && pack.clips.walk) {
+      return { clip: pack.clips.walk, speedMul: 1.35, loop: true };
+    }
+    const idleClip = pack.clips.idle ?? pack.clips.walk;
+    return idleClip ? { clip: idleClip, speedMul: 1.0, loop: true } : null;
+  }
 
-    // Sombra elíptica 2.5D
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
-    ctx.beginPath();
-    ctx.ellipse(obs.x + 6, obs.y + obs.radius * 0.45, obs.radius * 1.15, obs.radius * 0.56, 0, 0, Math.PI * 2);
-    ctx.fill();
+  private resolveFallbackPokemonAsset(fighter: Fighter): { asset: SpriteAsset; isLocalSheet: boolean } {
+    const pokedexId = fighter.pokemon.species.pokedex_number;
+    const animated = this.pixelAssets.getAnimatedPokemon(pokedexId);
 
-    if (obs.kind === 'TREE') {
-      // Tronco
-      ctx.fillStyle = '#78350f';
-      this.roundRect(ctx, obs.x - 11, obs.y - 24, 22, 34, 6);
-      ctx.fill();
-      ctx.strokeStyle = '#451a03';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Copa em camadas (2.5D)
-      ctx.fillStyle = '#14532d';
-      ctx.beginPath();
-      ctx.arc(obs.x, obs.y - 34, obs.radius * 1.05, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#16a34a';
-      ctx.beginPath();
-      ctx.arc(obs.x - 4, obs.y - 42, obs.radius * 0.88, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#4ade80';
-      ctx.beginPath();
-      ctx.arc(obs.x - 10, obs.y - 50, obs.radius * 0.46, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (obs.kind === 'LOG') {
-      ctx.fillStyle = '#92400e';
-      this.roundRect(ctx, obs.x - obs.radius, obs.y - 16, obs.radius * 2, 26, 12);
-      ctx.fill();
-      ctx.strokeStyle = '#451a03';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-
-      // Corte do tronco
-      ctx.fillStyle = '#fde68a';
-      ctx.beginPath();
-      ctx.ellipse(obs.x + obs.radius - 6, obs.y - 3, 7, 11, 0, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (obs.kind === 'PILLAR') {
-      // Base do pilar
-      ctx.fillStyle = theme === 'CAVE' ? '#581c87' : '#475569';
-      this.roundRect(ctx, obs.x - obs.radius * 0.85, obs.y - obs.height + 14, obs.radius * 1.7, obs.height, 10);
-      ctx.fill();
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-
-      // Topo iluminado (profundidade 2.5D)
-      ctx.fillStyle = theme === 'CAVE' ? '#a855f7' : '#cbd5e1';
-      ctx.beginPath();
-      ctx.ellipse(obs.x, obs.y - obs.height + 16, obs.radius * 0.85, obs.radius * 0.4, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    } else {
-      // ROCK (pedra 2.5D facetada)
-      ctx.fillStyle = theme === 'CAVE' ? '#57534e' : '#64748b';
-      ctx.beginPath();
-      ctx.arc(obs.x, obs.y - 10, obs.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-
-      ctx.fillStyle = theme === 'CAVE' ? '#78716c' : '#94a3b8';
-      ctx.beginPath();
-      ctx.ellipse(obs.x - 6, obs.y - 20, obs.radius * 0.65, obs.radius * 0.42, -0.3, 0, Math.PI * 2);
-      ctx.fill();
+    if (animated.status === 'ready' && animated.frames.length > 0 && animated.sheet) {
+      return { asset: animated, isLocalSheet: true };
     }
 
-    ctx.restore();
+    const useBack = fighter.facingDir === 'up';
+    const fallbackUrl = useBack
+      ? fighter.pokemon.species.sprite_back_url || fighter.pokemon.species.sprite_front_url
+      : fighter.pokemon.species.sprite_front_url;
+    const cleanUrl = this.pixelAssets.getCleanPixelSpriteUrl(pokedexId, useBack, fallbackUrl);
+    const trimmed = this.pixelAssets.getTrimmedStaticSprite(cleanUrl);
+
+    return { asset: trimmed, isLocalSheet: false };
+  }
+
+  private computeSpriteSize(frameW: number, frameH: number): { drawW: number; drawH: number } {
+    let drawH = TARGET_POKEMON_HEIGHT;
+    let drawW = drawH * (frameW / Math.max(1, frameH));
+    if (drawW > MAX_POKEMON_WIDTH) {
+      drawW = MAX_POKEMON_WIDTH;
+      drawH = drawW / Math.max(0.25, frameW / Math.max(1, frameH));
+    }
+    return { drawW, drawH };
   }
 
   private drawFighter(
@@ -335,165 +419,261 @@ export class ArenaRenderer {
     isPlayer: boolean,
     mouseWorld: { x: number; y: number }
   ): void {
-    ctx.save();
+    const pokedexId = fighter.pokemon.species.pokedex_number;
+    const dirPack = this.pixelAssets.getDirectionalPokemon(pokedexId);
+    const useDirectional = dirPack.status === 'ready';
+    const fallback = useDirectional ? null : this.resolveFallbackPokemonAsset(fighter);
+    const a = fighter.anim;
 
-    // Afterimages do Dash
-    for (const ghost of fighter.afterimages) {
-      const gImg = this.getSprite(ghost.spriteUrl);
-      if (!gImg) continue;
+    // 1. Efeito de impulso e rastro translúcido do Dash na cor do tipo
+    if (fighter.dashTimer > 0) {
       ctx.save();
-      ctx.globalAlpha = ghost.alpha * 0.45;
-      ctx.translate(ghost.x, ghost.y - ghost.z - 22);
-      if (ghost.flipX) ctx.scale(-1, 1);
-      ctx.filter = 'hue-rotate(150deg) brightness(1.5)';
-      ctx.drawImage(gImg, -42, -42, 84, 84);
-      ctx.restore();
-    }
-
-    // Sombra elíptica dinâmica (diminui levemente conforme z sobe)
-    const shadowScale = Math.max(0.65, 1 - fighter.z * 0.012);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-    ctx.beginPath();
-    ctx.ellipse(
-      fighter.x,
-      fighter.y + 10,
-      fighter.radius * 1.05 * shadowScale,
-      fighter.radius * 0.48 * shadowScale,
-      0,
-      0,
-      Math.PI * 2
-    );
-    ctx.fill();
-
-    // Anel tático sob o Pokémon + seta direcional apontando para o mouse (jogador)
-    ctx.strokeStyle = isPlayer ? 'rgba(56, 189, 248, 0.78)' : 'rgba(244, 63, 94, 0.75)';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.ellipse(fighter.x, fighter.y + 8, fighter.radius * 1.18, fighter.radius * 0.56, 0, 0, Math.PI * 2);
-    ctx.stroke();
-
-    if (isPlayer) {
-      const aimAngle = Math.atan2(mouseWorld.y - fighter.y, mouseWorld.x - fighter.x);
-      const arrowDist = fighter.radius + 18;
-      const ax = fighter.x + Math.cos(aimAngle) * arrowDist;
-      const ay = fighter.y + Math.sin(aimAngle) * arrowDist * 0.75 + 4;
-
-      ctx.save();
-      ctx.translate(ax, ay);
-      ctx.rotate(aimAngle);
-      ctx.fillStyle = '#38bdf8';
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 1.6;
+      ctx.globalAlpha = 0.55;
+      const tailX = -fighter.dashDirX;
+      const tailY = -fighter.dashDirY;
+      const perpX = -tailY;
+      const perpY = tailX;
+      const afterLen = fighter.afterimages.length;
+      const streakColor = afterLen > 0 ? fighter.afterimages[afterLen - 1].tintColor : '#fef08a';
+      ctx.strokeStyle = streakColor;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.moveTo(10, 0);
-      ctx.lineTo(-5, -6);
-      ctx.lineTo(-2, 0);
-      ctx.lineTo(-5, 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Efeito visual de lentidão (Slow)
-    if (fighter.slowTimer > 0) {
-      ctx.strokeStyle = 'rgba(96, 165, 250, 0.9)';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([6, 4]);
-      ctx.beginPath();
-      ctx.ellipse(fighter.x, fighter.y + 8, fighter.radius * 1.4, fighter.radius * 0.68, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Sprite 2.5D com elevação, inclinação e flash de dano
-    const spriteUrl = fighter.pokemon.species.sprite_front_url;
-    const img = this.getSprite(spriteUrl);
-
-    ctx.save();
-    ctx.translate(fighter.x, fighter.y - fighter.z - 20);
-    ctx.rotate(fighter.tilt);
-    if (fighter.flipX) ctx.scale(-1, 1);
-    if (fighter.invulnTimer > 0) ctx.globalAlpha = 0.7;
-
-    if (img) {
-      ctx.imageSmoothingEnabled = false;
-      if (fighter.hitFlashTimer > 0) {
-        ctx.filter = 'brightness(2.4) saturate(0.2)';
-      } else {
-        ctx.filter = 'drop-shadow(0px 6px 6px rgba(0,0,0,0.35))';
+      for (let oi = -1; oi <= 1; oi++) {
+        const offset = oi * 10;
+        const sx = fighter.x + perpX * offset + tailX * 8;
+        const sy = fighter.y - fighter.z - 12 + perpY * offset + tailY * 8;
+        const len = 22 - Math.abs(offset) * 0.5;
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + tailX * len, sy + tailY * len);
       }
-      ctx.drawImage(img, -44, -44, 88, 88);
-    } else {
-      ctx.fillStyle = isPlayer ? '#38bdf8' : '#f43f5e';
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const afterimages = fighter.afterimages;
+    if (afterimages.length > 0) {
+      for (let i = 0; i < afterimages.length; i++) {
+        const ghost = afterimages[i];
+        if (useDirectional) {
+          const clipSel = this.selectDirectionalClip(dirPack, 'DASH');
+          if (clipSel) {
+            const dir8 = angleToDir8(ghost.facingAngle);
+            const dirFrames = clipSel.clip.directions[dir8];
+            if (dirFrames && dirFrames.length > 0) {
+              const gFrame = dirFrames[ghost.frameIdx % dirFrames.length];
+              const sc = dirPack.drawScale;
+              const drawW = gFrame.width * sc;
+              const drawH = gFrame.height * sc;
+              const tintedAtlas = this.pixelAssets.getTintedAtlas(clipSel.clip.sheet, ghost.tintColor);
+
+              ctx.save();
+              ctx.globalAlpha = ghost.alpha * 0.48;
+              ctx.translate(ghost.x, ghost.y - ghost.z + 5);
+              ctx.scale(1.14, 0.88);
+              ctx.drawImage(
+                tintedAtlas,
+                gFrame.sx,
+                gFrame.sy,
+                gFrame.sw,
+                gFrame.sh,
+                -drawW * 0.5 + gFrame.anchorOffsetX * sc,
+                -drawH - gFrame.anchorLiftY * sc,
+                drawW,
+                drawH
+              );
+              ctx.restore();
+            }
+          }
+        } else if (fallback && fallback.asset.status === 'ready' && fallback.asset.sheet && fallback.asset.frames.length > 0) {
+          const gFrame = fallback.asset.frames[ghost.frameIdx % fallback.asset.frames.length];
+          const { drawW, drawH } = this.computeSpriteSize(gFrame.width, gFrame.height);
+          const shouldFlip = fallback.isLocalSheet
+            ? ghost.facingDir === 'right' || (!ghost.flipX && ghost.facingDir !== 'left')
+            : ghost.flipX && ghost.facingDir !== 'up';
+          const tintedAtlas = this.pixelAssets.getTintedAtlas(fallback.asset.sheet, ghost.tintColor);
+
+          ctx.save();
+          ctx.globalAlpha = ghost.alpha * 0.45;
+          ctx.translate(ghost.x, ghost.y - ghost.z + 4);
+          ctx.scale(shouldFlip ? -1.12 : 1.12, 0.9);
+          ctx.drawImage(tintedAtlas, gFrame.sx, gFrame.sy, gFrame.sw, gFrame.sh, -drawW * 0.5, -drawH, drawW, drawH);
+          ctx.restore();
+        }
+      }
+    }
+
+    // 2. Sombra elíptica semitransparente em 2 camadas ancorando o Pokémon ao solo (profundidade 3/4)
+    const shadowScale = Math.max(0.66, 1 - fighter.z * 0.022);
+    const shadowAlphaMul = Math.max(0.55, 1 - fighter.z * 0.025);
+    const shadowRx = fighter.radius * 1.24 * shadowScale;
+    const shadowRy = fighter.radius * 0.5 * shadowScale;
+    const prevAlpha = ctx.globalAlpha;
+    ctx.globalAlpha = shadowAlphaMul;
+    ctx.fillStyle = 'rgba(10, 26, 14, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(fighter.x + 2, fighter.y + 6, shadowRx * 1.12, shadowRy * 1.12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(8, 20, 11, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(fighter.x, fighter.y + 5.5, shadowRx * 0.84, shadowRy * 0.84, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = prevAlpha;
+
+    // 3. Anel tático discreto + seta direcional apontando para o mouse
+    if (a.state !== 'FAINT') {
+      ctx.strokeStyle = isPlayer ? 'rgba(52, 211, 153, 0.72)' : 'rgba(244, 63, 94, 0.72)';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(0, 0, fighter.radius, 0, Math.PI * 2);
+      ctx.ellipse(fighter.x, fighter.y + 5.5, fighter.radius * 1.26, fighter.radius * 0.54, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (isPlayer) {
+        const aimAngle = Math.atan2(mouseWorld.y - fighter.y, mouseWorld.x - fighter.x);
+        const ax = fighter.x + Math.cos(aimAngle) * (fighter.radius + 14);
+        const ay = fighter.y + Math.sin(aimAngle) * (fighter.radius + 14) * 0.7 + 4;
+
+        ctx.save();
+        ctx.translate(ax, ay);
+        ctx.rotate(aimAngle);
+        ctx.fillStyle = '#e5c158';
+        ctx.strokeStyle = '#101b19';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(8, 0);
+        ctx.lineTo(-4, -5);
+        ctx.lineTo(-2, 0);
+        ctx.lineTo(-4, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Slow ring
+    if (fighter.slowTimer > 0 && a.state !== 'FAINT') {
+      ctx.strokeStyle = '#60a5fa';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash(SLOW_DASH);
+      ctx.beginPath();
+      ctx.ellipse(fighter.x, fighter.y + 5.5, fighter.radius * 1.5, fighter.radius * 0.72, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash(EMPTY_DASH);
+    }
+
+    // 4. Sprite Top-Down 3/4 lateralizado desenhado direto do atlas GPU
+    let visualHeight = TARGET_POKEMON_HEIGHT;
+    ctx.save();
+    ctx.translate(fighter.x + a.offsetX, fighter.y - fighter.z + 5.5 + a.offsetY);
+    if (a.rotation !== 0) ctx.rotate(a.rotation);
+
+    if (a.state === 'FAINT') {
+      ctx.globalAlpha = Math.max(0.1, a.faintTimer / Math.max(0.01, a.faintDuration));
+    } else if (fighter.invulnTimer > 0 && Math.floor(fighter.animTime * 20) % 2 === 0) {
+      ctx.globalAlpha = 0.55;
+    }
+
+    if (useDirectional) {
+      const clipSel = this.selectDirectionalClip(dirPack, a.state);
+      if (clipSel) {
+        const dir8 = angleToDir8(fighter.visualAngle);
+        const sampleTime = a.state === 'ATTACK' ? a.stateTime : fighter.animTime;
+        const { frame } = sampleDirectionalFrame(
+          clipSel.clip,
+          dir8,
+          sampleTime,
+          clipSel.speedMul,
+          clipSel.loop
+        );
+        const sc = dirPack.drawScale;
+        const drawW = frame.width * sc;
+        const drawH = frame.height * sc;
+        visualHeight = Math.max(40, dirPack.refContentHeight * sc);
+
+        ctx.scale(a.scaleX, a.scaleY);
+
+        const dx = -drawW * 0.5 + frame.anchorOffsetX * sc;
+        const dy = -drawH - frame.anchorLiftY * sc;
+        const atlas = fighter.hitFlashTimer > 0 ? clipSel.clip.flashSheet : clipSel.clip.sheet;
+        ctx.drawImage(atlas, frame.sx, frame.sy, frame.sw, frame.sh, dx, dy, drawW, drawH);
+      }
+    } else if (fallback && fallback.asset.status === 'ready' && fallback.asset.sheet && fallback.asset.frames.length > 0) {
+      const fps = a.state === 'RUN' ? 11 : a.state === 'DASH' ? 14 : 5;
+      const frameIdx = Math.floor(fighter.animTime * fps) % fallback.asset.frames.length;
+      const frame = fallback.asset.frames[frameIdx];
+      const { drawW, drawH } = this.computeSpriteSize(frame.width, frame.height);
+      visualHeight = drawH;
+
+      const shouldFlip = fallback.isLocalSheet
+        ? fighter.facingDir === 'right' || (!fighter.flipX && fighter.facingDir !== 'left')
+        : fighter.flipX && fighter.facingDir !== 'up';
+
+      ctx.scale((shouldFlip ? -1 : 1) * a.scaleX, a.scaleY);
+      const atlas =
+        fighter.hitFlashTimer > 0 && fallback.asset.flashSheet
+          ? fallback.asset.flashSheet
+          : fallback.asset.sheet;
+      ctx.drawImage(atlas, frame.sx, frame.sy, frame.sw, frame.sh, -drawW * 0.5, -drawH, drawW, drawH);
+    } else {
+      ctx.fillStyle = fighter.hitFlashTimer > 0 ? '#ffffff' : isPlayer ? '#34d399' : '#f43f5e';
+      ctx.beginPath();
+      ctx.ellipse(0, -14, 13, 12, 0, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
 
-    // Mini barra de HP flutuante discreta sobre a cabeça
-    const barW = 58;
-    const barH = 6;
-    const bx = fighter.x - barW * 0.5;
-    const by = fighter.y - fighter.z - 68;
-    const pct = Math.max(0, Math.min(1, fighter.hp / Math.max(1, fighter.maxHp)));
+    // 5. Mini barra de HP acima do Pokémon (com rastro de dano)
+    if (a.state !== 'FAINT') {
+      const barW = 44;
+      const bx = fighter.x - barW * 0.5;
+      const by = fighter.y - fighter.z - visualHeight - 10;
+      const pct = Math.max(0, Math.min(1, fighter.hp / Math.max(1, fighter.maxHp)));
+      const trailPct = Math.max(pct, Math.min(1, fighter.trailHp / Math.max(1, fighter.maxHp)));
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
-    this.roundRect(ctx, bx - 1, by - 1, barW + 2, barH + 2, 4);
-    ctx.fill();
-
-    ctx.fillStyle = pct > 0.5 ? '#22c55e' : pct > 0.2 ? '#f59e0b' : '#ef4444';
-    this.roundRect(ctx, bx, by, barW * pct, barH, 3);
-    ctx.fill();
-
-    ctx.restore();
+      ctx.fillStyle = '#0e1715';
+      ctx.fillRect(bx - 1, by - 1, barW + 2, 7);
+      ctx.fillStyle = '#253330';
+      ctx.fillRect(bx, by, barW, 5);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(bx, by, barW * trailPct, 5);
+      ctx.fillStyle = pct > 0.5 ? '#22c55e' : pct > 0.2 ? '#f59e0b' : '#ef4444';
+      ctx.fillRect(bx, by, barW * pct, 5);
+    }
   }
 
   private drawTelegraphs(ctx: CanvasRenderingContext2D, telegraphs: Telegraph[]): void {
-    for (const t of telegraphs) {
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < telegraphs.length; i++) {
+      const t = telegraphs[i];
       const progress = Math.min(1, t.elapsed / Math.max(0.01, t.duration));
-      ctx.save();
       if (t.kind === 'CIRCLE') {
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
-        ctx.lineWidth = 2.5;
+        ctx.fillStyle = 'rgba(225, 29, 72, 0.16)';
         ctx.beginPath();
         ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        // Anel interno crescendo até o impacto
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.34)';
+        ctx.fillStyle = 'rgba(225, 29, 72, 0.34)';
         ctx.beginPath();
         ctx.arc(t.x, t.y, t.radius * progress, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(t.x, t.y);
-        ctx.arc(t.x, t.y, t.radius, t.angle - t.spread * 0.5, t.angle + t.spread * 0.5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.38)';
+        ctx.fillStyle = 'rgba(225, 29, 72, 0.26)';
         ctx.beginPath();
         ctx.moveTo(t.x, t.y);
         ctx.arc(t.x, t.y, t.radius * progress, t.angle - t.spread * 0.5, t.angle + t.spread * 0.5);
         ctx.closePath();
         ctx.fill();
       }
-      ctx.restore();
     }
   }
 
   private drawAreaEffects(ctx: CanvasRenderingContext2D, effects: AreaEffect[]): void {
-    for (const fx of effects) {
+    const prevAlpha = ctx.globalAlpha;
+    for (let i = 0; i < effects.length; i++) {
+      const fx = effects[i];
       const alpha = Math.max(0, fx.life / fx.maxLife);
-      ctx.save();
       ctx.globalAlpha = alpha;
       if (fx.kind === 'CONE') {
         const grad = ctx.createRadialGradient(fx.x, fx.y, 12, fx.x, fx.y, fx.radius);
@@ -507,26 +687,32 @@ export class ArenaRenderer {
         ctx.fill();
       } else if (fx.kind === 'RING') {
         ctx.strokeStyle = fx.color;
-        ctx.lineWidth = 7 * alpha;
+        ctx.lineWidth = 5;
         ctx.beginPath();
-        ctx.arc(fx.x, fx.y, fx.radius * (1.25 - alpha * 0.45), 0, Math.PI * 2);
+        ctx.arc(fx.x, fx.y, fx.radius * (1.2 - alpha * 0.4), 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (fx.kind === 'FLASH') {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y - 12, fx.radius * alpha, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = 3;
         ctx.stroke();
       }
-      ctx.restore();
     }
+    ctx.globalAlpha = prevAlpha;
   }
 
   private drawProjectile(ctx: CanvasRenderingContext2D, proj: Projectile): void {
-    ctx.save();
-    // Sombra no chão
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    const r = proj.radius;
+    ctx.fillStyle = 'rgba(8, 22, 12, 0.28)';
     ctx.beginPath();
     ctx.ellipse(proj.x, proj.y + 8, proj.radius * 0.9, proj.radius * 0.42, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Brilho externo
-    ctx.shadowColor = proj.glowColor;
-    ctx.shadowBlur = proj.isUltimate ? 26 : 14;
+    ctx.fillStyle = '#0e1715';
+    ctx.fillRect(proj.x - r - 2, proj.y - proj.z - r - 2, (r + 2) * 2, (r + 2) * 2);
     ctx.fillStyle = proj.color;
     ctx.beginPath();
     ctx.arc(proj.x, proj.y - proj.z, proj.radius, 0, Math.PI * 2);
@@ -541,59 +727,120 @@ export class ArenaRenderer {
   }
 
   private drawParticles(ctx: CanvasRenderingContext2D, state: ArenaState): void {
-    for (const p of state.particles) {
-      const alpha = Math.max(0, p.life / p.maxLife);
-      ctx.save();
-      ctx.globalAlpha = alpha;
+    const particles = state.particles;
+    const prevAlpha = ctx.globalAlpha;
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      const ratio = Math.max(0, p.life / p.maxLife);
+      ctx.globalAlpha = p.kind === 'SMOKE' || p.kind === 'DUST' ? ratio * 0.72 : ratio;
       ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y - p.z, p.size * alpha, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      const s = Math.max(2, p.size * (p.kind === 'SMOKE' ? 1.4 - ratio * 0.4 : ratio));
+      ctx.fillRect(p.x - s * 0.5, p.y - p.z - s * 0.5, s, s);
     }
+    ctx.globalAlpha = prevAlpha;
+  }
+
+  private drawAmbientAtmosphere(
+    ctx: CanvasRenderingContext2D,
+    state: ArenaState,
+    w: number,
+    h: number
+  ): void {
+    const prevAlpha = ctx.globalAlpha;
+
+    if (state.theme !== 'CAVE') {
+      ctx.globalAlpha = 0.05;
+      ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const bx = w * (0.18 + i * 0.3) + Math.sin(state.elapsed * 0.3 + i) * 18;
+        ctx.moveTo(bx, 0);
+        ctx.lineTo(bx + 110, 0);
+        ctx.lineTo(bx - 90, h);
+        ctx.lineTo(bx - 200, h);
+        ctx.closePath();
+      }
+      ctx.fill();
+    }
+
+    const amb = state.ambientParticles;
+    for (let i = 0; i < amb.length; i++) {
+      const ap = amb[i];
+      if (ap.kind === 'POLLEN') {
+        ctx.globalAlpha = 0.35 + Math.sin(ap.phase * 1.5) * 0.25;
+        ctx.fillStyle = ap.color;
+        ctx.fillRect(ap.x, ap.y, ap.size, ap.size);
+      } else {
+        ctx.globalAlpha = prevAlpha;
+        ctx.save();
+        ctx.translate(ap.x, ap.y);
+        ctx.rotate(Math.sin(ap.phase) * 0.9);
+        ctx.fillStyle = '#0e1f12';
+        ctx.fillRect(-ap.size * 0.6, -ap.size * 0.4, ap.size * 1.2 + 1, ap.size * 0.8 + 1);
+        ctx.fillStyle = ap.color;
+        ctx.fillRect(-ap.size * 0.5, -ap.size * 0.3, ap.size, ap.size * 0.6);
+        ctx.restore();
+      }
+    }
+
+    ctx.globalAlpha = prevAlpha;
   }
 
   private drawFloatingTexts(ctx: CanvasRenderingContext2D, state: ArenaState): void {
-    for (const ft of state.floatingTexts) {
-      const alpha = Math.max(0, ft.life / ft.maxLife);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.font = `800 ${Math.round(18 * ft.scale)}px "DM Sans", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
-      ctx.strokeText(ft.text, ft.x, ft.y - ft.z);
+    const list = state.floatingTexts;
+    const prevAlpha = ctx.globalAlpha;
+    ctx.textAlign = 'center';
+    let lastFontPx = -1;
+
+    for (let i = 0; i < list.length; i++) {
+      const ft = list[i];
+      ctx.globalAlpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
+      const fontPx = Math.round(13 * ft.scale);
+      if (fontPx !== lastFontPx) {
+        ctx.font = `700 ${fontPx}px "Press Start 2P", monospace`;
+        lastFontPx = fontPx;
+      }
+      ctx.fillStyle = '#0e1715';
+      ctx.fillText(ft.text, ft.x + 2, ft.y - ft.z + 2);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, ft.x, ft.y - ft.z);
-      ctx.restore();
     }
+
+    ctx.globalAlpha = prevAlpha;
+  }
+
+  private drawCountdown(ctx: CanvasRenderingContext2D, timer: number, w: number, h: number): void {
+    const label = timer > 2.2 ? '3' : timer > 1.4 ? '2' : timer > 0.6 ? '1' : 'GO!';
+    const color = label === 'GO!' ? '#34d399' : '#e5c158';
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+
+    ctx.save();
+    ctx.font = '700 54px "Press Start 2P", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#0e1715';
+    ctx.fillText(label, cx + 4, cy + 4);
+    ctx.fillStyle = color;
+    ctx.fillText(label, cx, cy);
+    ctx.restore();
   }
 
   private drawCrosshair(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, 12, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.fillStyle = '#0e1715';
+    ctx.fillRect(x - 13, y - 2, 9, 4);
+    ctx.fillRect(x + 5, y - 2, 9, 4);
+    ctx.fillRect(x - 2, y - 13, 4, 9);
+    ctx.fillRect(x - 2, y + 5, 4, 9);
 
-    ctx.beginPath();
-    ctx.moveTo(-18, 0);
-    ctx.lineTo(-7, 0);
-    ctx.moveTo(7, 0);
-    ctx.lineTo(18, 0);
-    ctx.moveTo(0, -18);
-    ctx.lineTo(0, -7);
-    ctx.moveTo(0, 7);
-    ctx.lineTo(0, 18);
-    ctx.stroke();
+    ctx.fillStyle = '#e5c158';
+    ctx.fillRect(x - 12, y - 1, 7, 2);
+    ctx.fillRect(x + 6, y - 1, 7, 2);
+    ctx.fillRect(x - 1, y - 12, 2, 7);
+    ctx.fillRect(x - 1, y + 6, 2, 7);
 
     ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    ctx.fillRect(x - 1, y - 1, 2, 2);
   }
 
   private roundRect(

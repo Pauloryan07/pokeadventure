@@ -1,4 +1,6 @@
-import { ArenaHudSnapshot } from './types';
+import { ExpRewardSummary } from '../types';
+import { expForLevel, getLevelExpProgress } from './progression';
+import { AbilitySlotState, ArenaHudSnapshot } from './types';
 
 function esc(str: string): string {
   return str
@@ -15,11 +17,64 @@ function formatClock(seconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function hpColorClass(hp: number, maxHp: number): string {
-  const pct = (hp / Math.max(1, maxHp)) * 100;
-  if (pct < 20) return 'ah-hp--low';
-  if (pct <= 50) return 'ah-hp--mid';
-  return 'ah-hp--high';
+const TYPE_BG: Record<string, string> = {
+  normal: '#57534e',
+  fire: '#c2410c',
+  water: '#0369a1',
+  grass: '#15803d',
+  electric: '#a16207',
+  bug: '#4d7c0f',
+  flying: '#0284c7',
+  poison: '#7e22ce',
+  ground: '#92400e',
+  rock: '#57534e',
+  psychic: '#be185d',
+  ghost: '#4338ca',
+  fighting: '#b91c1c',
+  dark: '#334155',
+  fairy: '#be185d',
+};
+
+function typeBg(typeName: string): string {
+  return TYPE_BG[typeName.toLowerCase()] || '#1f3a34';
+}
+
+function dualLayerHpHtml(hp: number, trailHp: number, maxHp: number): string {
+  const safeMax = Math.max(1, maxHp);
+  const hpPct = Math.max(0, Math.min(100, (hp / safeMax) * 100));
+  const trailPct = Math.max(hpPct, Math.min(100, (trailHp / safeMax) * 100));
+  const colorClass = hpPct < 20 ? 'is-low' : hpPct <= 50 ? 'is-mid' : 'is-high';
+
+  return `
+    <div class="th-hp-track">
+      <div class="th-hp-trail" style="width:${trailPct}%"></div>
+      <div class="th-hp-main ${colorClass}" style="width:${hpPct}%"></div>
+      <div class="th-hp-ticks"></div>
+    </div>
+  `;
+}
+
+function abilityPixelIcon(key: AbilitySlotState['key']): string {
+  if (key === 'LMB') {
+    return `<svg class="th-key-svg" viewBox="0 0 12 14" shape-rendering="crispEdges">
+      <rect x="2" y="1" width="8" height="12" fill="#101b19" stroke="#e5c158" stroke-width="1"/>
+      <rect x="2" y="1" width="4" height="5" fill="#34d399"/>
+      <rect x="6" y="1" width="1" height="5" fill="#e5c158"/>
+      <rect x="2" y="6" width="8" height="1" fill="#e5c158"/>
+    </svg>`;
+  }
+  if (key === 'RMB') {
+    return `<svg class="th-key-svg" viewBox="0 0 12 14" shape-rendering="crispEdges">
+      <rect x="2" y="1" width="8" height="12" fill="#101b19" stroke="#e5c158" stroke-width="1"/>
+      <rect x="6" y="1" width="4" height="5" fill="#c084fc"/>
+      <rect x="5" y="1" width="1" height="5" fill="#e5c158"/>
+      <rect x="2" y="6" width="8" height="1" fill="#e5c158"/>
+    </svg>`;
+  }
+  if (key === 'SPACE') {
+    return `<span class="th-key-cap">SPC</span>`;
+  }
+  return `<span class="th-key-cap">${key}</span>`;
 }
 
 export interface HudCallbacks {
@@ -35,6 +90,9 @@ export class BattleHud {
   private noticeText: string | null = null;
   private noticeTimer: number | null = null;
   private lastSnapshot: ArenaHudSnapshot | null = null;
+  private lastRenderedHtml = '';
+  private victoryRafId: number | null = null;
+  private animatedVictoryKey = '';
 
   constructor(container: HTMLElement, callbacks: HudCallbacks) {
     this.container = container;
@@ -44,8 +102,14 @@ export class BattleHud {
 
   public destroy(): void {
     if (this.noticeTimer !== null) window.clearTimeout(this.noticeTimer);
+    if (this.victoryRafId !== null) {
+      cancelAnimationFrame(this.victoryRafId);
+      this.victoryRafId = null;
+    }
     this.container.removeEventListener('click', this.handleClick);
     this.container.innerHTML = '';
+    this.lastRenderedHtml = '';
+    this.animatedVictoryKey = '';
   }
 
   public showNotice(message: string): void {
@@ -62,8 +126,8 @@ export class BattleHud {
     this.lastSnapshot = snap;
     const p = snap.player;
     const o = snap.opponent;
-    const pPct = Math.max(0, Math.min(100, (p.hp / Math.max(1, p.maxHp)) * 100));
-    const oPct = Math.max(0, Math.min(100, (o.hp / Math.max(1, o.maxHp)) * 100));
+    const pTypeBg = typeBg(p.pokemon.species.type_primary);
+    const oTypeBg = typeBg(o.pokemon.species.type_primary);
 
     const partySlotsHtml = snap.playerTeam
       .map((slot, idx) => {
@@ -72,24 +136,24 @@ export class BattleHud {
         return `
           <button
             type="button"
-            class="ah-party-slot ${slot.active ? 'is-active' : ''} ${fainted ? 'is-fainted' : ''}"
+            class="th-party-chip ${slot.active ? 'is-active' : ''} ${fainted ? 'is-fainted' : ''}"
             data-hud-action="switch"
             data-id="${slot.pokemon.id}"
             title="${esc(slot.pokemon.nickname)} (${slot.hp}/${slot.maxHp} HP) — Tecla ${idx + 1}"
             ${fainted || slot.active || snap.status !== 'ONGOING' ? 'disabled' : ''}
           >
-            <span class="ah-slot-key">${idx + 1}</span>
+            <span class="th-chip-key">${idx + 1}</span>
             <img src="${esc(slot.pokemon.species.sprite_icon_url)}" alt="${esc(slot.pokemon.nickname)}" />
-            <div class="ah-mini-hp"><div style="width:${pct}%"></div></div>
+            <div class="th-chip-hp"><div style="width:${pct}%"></div></div>
           </button>
         `;
       })
       .join('');
 
-    const oppDotsHtml =
+    const oppPipsHtml =
       snap.opponentType === 'TRAINER'
-        ? `<div class="ah-opp-dots">${snap.opponentTeam
-            .map((m) => `<span class="ah-opp-dot ${m.hp > 0 ? 'is-alive' : 'is-fainted'}"></span>`)
+        ? `<div class="th-opp-pips">${snap.opponentTeam
+            .map((m) => `<span class="th-opp-pip ${m.hp > 0 ? 'is-alive' : 'is-fainted'}"></span>`)
             .join('')}</div>`
         : '';
 
@@ -103,28 +167,80 @@ export class BattleHud {
           : Math.min(100, (ab.cooldown / Math.max(0.01, ab.maxCooldown)) * 100);
 
         return `
-          <div class="ah-ability ${ready ? 'is-ready' : 'is-cooling'} ${isUlt && ready ? 'is-ult-ready' : ''}" style="--ab-color:${ab.typeColor}">
-            <div class="ah-ability-key">${esc(ab.keyLabel)}</div>
-            <div class="ah-ability-name">${esc(ab.name)}</div>
-            <div class="ah-ability-status">
-              ${isUlt ? `${ultPct}%` : ab.cooldown > 0.05 ? `${ab.cooldown.toFixed(1)}s` : 'PRONTO'}
+          <div class="th-ab-slot ${ready ? 'is-ready' : 'is-cooling'} ${isUlt && ready ? 'is-ult-ready' : ''}" style="--ab-accent:${ab.typeColor}">
+            <div class="th-ab-bar-accent"></div>
+            <div class="th-ab-head">
+              ${abilityPixelIcon(ab.key)}
+              <span class="th-ab-status">
+                ${isUlt ? `${ultPct}%` : ab.cooldown > 0.05 ? `${ab.cooldown.toFixed(1)}s` : 'PRONTO'}
+              </span>
             </div>
-            ${
-              !ready
-                ? `<div class="ah-cd-overlay" style="height:${cdPct}%"></div>`
-                : ''
-            }
+            <div class="th-ab-name">${esc(ab.name)}</div>
+            ${!ready ? `<div class="th-ab-cd" style="height:${cdPct}%"></div>` : ''}
           </div>
         `;
       })
       .join('');
 
+    const expRewardsHtml =
+      snap.status === 'PLAYER_WON' && snap.expRewards && snap.expRewards.length > 0
+        ? `
+          <div class="th-exp-rewards">
+            ${snap.expRewards
+              .map((r, idx) => {
+                const startProg = getLevelExpProgress(r.levelBefore, r.expBefore);
+                const g = r.statGains;
+                const statCell = (label: string, val: number) =>
+                  `<div class="th-stat-gain ${val > 0 ? 'is-up' : ''}"><span>${label}</span><strong>+${val}</strong></div>`;
+                return `
+                  <div class="th-reward-card" data-reward-idx="${idx}">
+                    <div class="th-reward-head">
+                      <img class="th-reward-sprite" src="${esc(r.spriteUrl)}" alt="${esc(r.nickname)}" />
+                      <div class="th-reward-meta">
+                        <div class="th-reward-title">
+                          <strong>${esc(r.nickname.toUpperCase())}</strong>
+                          <span class="th-reward-lv" data-vic-lv="${idx}">LV.${r.levelBefore}</span>
+                        </div>
+                        <span class="th-reward-gain">+${r.expGained} EXP</span>
+                      </div>
+                    </div>
+                    <div class="th-vic-exp-track">
+                      <div class="th-vic-exp-fill" data-vic-fill="${idx}" style="width:${startProg.pct.toFixed(1)}%"></div>
+                    </div>
+                    <div class="th-vic-exp-sub" data-vic-sub="${idx}">
+                      EXP ${startProg.currentInLevel} / ${startProg.neededForNext}
+                    </div>
+                    ${
+                      r.leveledUp
+                        ? `
+                          <div class="th-levelup-box" data-vic-lvup="${idx}">
+                            <div class="th-levelup-banner">★ LEVEL UP! LV.${r.levelBefore} → LV.${r.levelAfter} ★</div>
+                            <div class="th-stat-grid">
+                              ${statCell('HP', g.max_hp)}
+                              ${statCell('ATK', g.attack)}
+                              ${statCell('DEF', g.defense)}
+                              ${statCell('SPA', g.sp_attack)}
+                              ${statCell('SPD', g.sp_defense)}
+                              ${statCell('VEL', g.speed)}
+                            </div>
+                          </div>
+                        `
+                        : ''
+                    }
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+        : '';
+
     const endOverlayHtml =
       snap.status !== 'ONGOING'
         ? `
-          <div class="ah-end-backdrop">
-            <div class="ah-end-card">
-              <div class="ah-end-badge ah-end-badge--${snap.status.toLowerCase()}">
+          <div class="th-end-backdrop">
+            <div class="th-end-plate">
+              <div class="th-end-badge th-end-badge--${snap.status.toLowerCase()}">
                 ${
                   snap.status === 'PLAYER_WON'
                     ? 'VITÓRIA NA ARENA!'
@@ -140,13 +256,14 @@ export class BattleHud {
                   ? 'Sua equipe ficou sem energia.'
                   : 'Você recuou em segurança.'
               }</h3>
-              <p>Tempo de combate: <strong>${formatClock(snap.elapsedSeconds)}</strong> · Resultado salvo no banco local.</p>
-              <div class="ah-end-actions">
-                <button type="button" class="ah-btn ah-btn--primary" data-hud-action="return-map">
-                  Voltar ao Mapa (ESPAÇO)
+              <p>TEMPO: ${formatClock(snap.elapsedSeconds)} · RESULTADO SALVO</p>
+              ${expRewardsHtml}
+              <div class="th-end-actions">
+                <button type="button" class="th-btn th-btn--primary" data-hud-action="return-map">
+                  VOLTAR AO MAPA (ESPACO)
                 </button>
-                <button type="button" class="ah-btn ah-btn--secondary" data-hud-action="heal-team">
-                  Curar Equipe no Centro Pokémon
+                <button type="button" class="th-btn th-btn--secondary" data-hud-action="heal-team">
+                  CURAR EQUIPE
                 </button>
               </div>
             </div>
@@ -154,91 +271,194 @@ export class BattleHud {
         `
         : '';
 
-    this.container.innerHTML = `
-      <div class="ah-top-row">
-        <!-- Topo Esquerdo: Jogador + Mini Slots da Equipe -->
-        <div class="ah-player-col">
-          <div class="ah-fighter-card ah-fighter-card--player">
-            <div class="ah-portrait">
-              <img src="${esc(p.pokemon.species.sprite_front_url)}" alt="${esc(p.pokemon.nickname)}" />
-            </div>
-            <div class="ah-fighter-meta">
-              <div class="ah-fighter-head">
-                <strong>${esc(p.pokemon.nickname)}</strong>
-                <span class="ah-lv">Lv.${p.pokemon.level}</span>
+    const html = `
+      <div class="th-top-row">
+        <!-- Topo Esquerdo: Placa Tática Chanfrada do Jogador -->
+        <div class="th-side-col th-side-col--left">
+          <div class="th-plate-wrap th-plate-wrap--player">
+            <div class="th-plate th-plate--player">
+              <div class="th-hex-frame" style="--type-bg:${pTypeBg}">
+                <img src="${esc(p.pokemon.species.sprite_front_url)}" alt="${esc(p.pokemon.nickname)}" />
               </div>
-              <div class="ah-types">
-                <span class="ah-type-pill">${esc(p.pokemon.species.type_primary)}</span>
-                ${p.pokemon.species.type_secondary ? `<span class="ah-type-pill">${esc(p.pokemon.species.type_secondary)}</span>` : ''}
+              <div class="th-plate-body">
+                <div class="th-plate-head">
+                  <span class="th-poke-name">${esc(p.pokemon.nickname.toUpperCase())}</span>
+                  <span class="th-poke-lv">LV.${p.pokemon.level}</span>
+                </div>
+                <div class="th-types">
+                  <span class="th-type-tag" style="background:${pTypeBg}">${esc(p.pokemon.species.type_primary.toUpperCase())}</span>
+                  ${
+                    p.pokemon.species.type_secondary
+                      ? `<span class="th-type-tag" style="background:${typeBg(p.pokemon.species.type_secondary)}">${esc(p.pokemon.species.type_secondary.toUpperCase())}</span>`
+                      : ''
+                  }
+                </div>
+                ${dualLayerHpHtml(p.hp, p.trailHp, p.maxHp)}
+                <div class="th-hp-readout">
+                  <span class="th-hp-label">HP</span>
+                  <span>${p.hp} / ${p.maxHp}</span>
+                </div>
+                <div class="th-exp-row" title="EXP ${p.expInLevel} / ${p.expNeededForNext}">
+                  <span class="th-exp-label">EXP</span>
+                  <div class="th-exp-track">
+                    <div class="th-exp-fill" style="width:${p.expPct.toFixed(1)}%"></div>
+                  </div>
+                </div>
               </div>
-              <div class="ah-hp-bar">
-                <div class="ah-hp-fill ${hpColorClass(p.hp, p.maxHp)}" style="width:${pPct}%"></div>
-              </div>
-              <div class="ah-hp-text">${p.hp} / ${p.maxHp} HP</div>
             </div>
           </div>
 
-          <div class="ah-party-row">${partySlotsHtml}</div>
+          <div class="th-party-strip">${partySlotsHtml}</div>
         </div>
 
-        <!-- Topo Centro: Relógio + Modo + Botão Fugir -->
-        <div class="ah-center-col">
-          <div class="ah-clock-pill">
-            <span class="ah-mode-tag ah-mode-tag--${snap.opponentType.toLowerCase()}">
-              ${snap.opponentType === 'WILD' ? 'SELVAGEM' : 'TREINADOR'}
-            </span>
-            <span class="ah-clock-time">${formatClock(snap.elapsedSeconds)}</span>
-            <button
-              type="button"
-              class="ah-flee-btn"
-              data-hud-action="flee"
-              title="${snap.opponentType === 'TRAINER' ? 'Bloqueado contra treinadores' : 'Fugir da batalha (ESC)'}"
-            >
-              ESC · Fugir
-            </button>
-          </div>
-          ${this.noticeText ? `<div class="ah-notice">${esc(this.noticeText)}</div>` : ''}
-        </div>
-
-        <!-- Topo Direito: Oponente + Faixa de Golpe -->
-        <div class="ah-opponent-col">
-          <div class="ah-fighter-card ah-fighter-card--opponent">
-            <div class="ah-fighter-meta ah-fighter-meta--right">
-              <div class="ah-fighter-head">
-                <span class="ah-lv">Lv.${o.pokemon.level}</span>
-                <strong>${esc(o.pokemon.nickname)}</strong>
-              </div>
-              <div class="ah-types ah-types--right">
-                ${oppDotsHtml}
-                <span class="ah-type-pill">${esc(o.pokemon.species.type_primary)}</span>
-                ${o.pokemon.species.type_secondary ? `<span class="ah-type-pill">${esc(o.pokemon.species.type_secondary)}</span>` : ''}
-              </div>
-              <div class="ah-hp-bar">
-                <div class="ah-hp-fill ${hpColorClass(o.hp, o.maxHp)}" style="width:${oPct}%"></div>
-              </div>
-              <div class="ah-hp-text">${o.hp} / ${o.maxHp} HP</div>
+        <!-- Topo Centro: Pílula Tática Chanfrada (Modo + Relógio + ESC) -->
+        <div class="th-center-col">
+          <div class="th-clock-wrap">
+            <div class="th-clock-pill">
+              <span class="th-mode-chip th-mode-chip--${snap.opponentType.toLowerCase()}">
+                ${snap.opponentType === 'WILD' ? 'SELVAGEM' : 'TREINADOR'}
+              </span>
+              <span class="th-clock-num">${formatClock(snap.elapsedSeconds)}</span>
+              <button type="button" class="th-esc-btn" data-hud-action="flee" title="Fugir (ESC)">
+                ESC
+              </button>
             </div>
-            <div class="ah-portrait ah-portrait--opp">
-              <img src="${esc(o.pokemon.species.sprite_front_url)}" alt="${esc(o.pokemon.nickname)}" />
+          </div>
+          ${this.noticeText ? `<div class="th-notice">${esc(this.noticeText)}</div>` : ''}
+        </div>
+
+        <!-- Topo Direito: Placa Tática Chanfrada do Oponente -->
+        <div class="th-side-col th-side-col--right">
+          <div class="th-plate-wrap th-plate-wrap--opponent">
+            <div class="th-plate th-plate--opponent">
+              <div class="th-plate-body th-plate-body--right">
+                <div class="th-plate-head">
+                  <span class="th-poke-lv">LV.${o.pokemon.level}</span>
+                  <span class="th-poke-name">${esc(o.pokemon.nickname.toUpperCase())}</span>
+                </div>
+                <div class="th-types th-types--right">
+                  ${oppPipsHtml}
+                  <span class="th-type-tag" style="background:${oTypeBg}">${esc(o.pokemon.species.type_primary.toUpperCase())}</span>
+                  ${
+                    o.pokemon.species.type_secondary
+                      ? `<span class="th-type-tag" style="background:${typeBg(o.pokemon.species.type_secondary)}">${esc(o.pokemon.species.type_secondary.toUpperCase())}</span>`
+                      : ''
+                  }
+                </div>
+                ${dualLayerHpHtml(o.hp, o.trailHp, o.maxHp)}
+                <div class="th-hp-readout th-hp-readout--right">
+                  <span>${o.hp} / ${o.maxHp}</span>
+                  <span class="th-hp-label">HP</span>
+                </div>
+              </div>
+              <div class="th-hex-frame th-hex-frame--opp" style="--type-bg:${oTypeBg}">
+                <img src="${esc(o.pokemon.species.sprite_front_url)}" alt="${esc(o.pokemon.nickname)}" />
+              </div>
             </div>
           </div>
 
           ${
             snap.opponentMoveBanner
-              ? `<div class="ah-opp-banner">${esc(snap.opponentMoveBanner)}</div>`
+              ? `<div class="th-opp-callout">${esc(snap.opponentMoveBanner)}</div>`
               : ''
           }
         </div>
       </div>
 
-      <!-- Rodapé Central: Barra de 5 Habilidades -->
-      <div class="ah-bottom-row">
-        <div class="ah-controls-hint">WASD Mover · Mouse Mirar · 1–6 Trocar</div>
-        <div class="ah-ability-bar">${abilitiesHtml}</div>
+      <!-- Rodapé: 5 Slots Táticos Chanfrados -->
+      <div class="th-bottom-row">
+        <div class="th-ability-dock">${abilitiesHtml}</div>
       </div>
 
       ${endOverlayHtml}
     `;
+
+    if (html !== this.lastRenderedHtml) {
+      this.lastRenderedHtml = html;
+      this.container.innerHTML = html;
+
+      if (snap.status === 'PLAYER_WON' && snap.expRewards && snap.expRewards.length > 0) {
+        const key = snap.expRewards
+          .map((r) => `${r.pokemonId}:${r.expBefore}:${r.expAfter}`)
+          .join('|');
+        if (key !== this.animatedVictoryKey) {
+          this.animatedVictoryKey = key;
+          this.animateVictoryExpBars(snap.expRewards);
+        } else {
+          this.applyFinalVictoryExpBars(snap.expRewards);
+        }
+      }
+    }
+  }
+
+  private applyFinalVictoryExpBars(rewards: ExpRewardSummary[]): void {
+    rewards.forEach((r, idx) => {
+      const fill = this.container.querySelector<HTMLElement>(`[data-vic-fill="${idx}"]`);
+      const lvEl = this.container.querySelector<HTMLElement>(`[data-vic-lv="${idx}"]`);
+      const subEl = this.container.querySelector<HTMLElement>(`[data-vic-sub="${idx}"]`);
+      const lvBox = this.container.querySelector<HTMLElement>(`[data-vic-lvup="${idx}"]`);
+      const endProg = getLevelExpProgress(r.levelAfter, r.expAfter);
+      if (fill) fill.style.width = `${endProg.pct.toFixed(1)}%`;
+      if (lvEl) lvEl.textContent = `LV.${r.levelAfter}`;
+      if (subEl) subEl.textContent = `EXP ${endProg.currentInLevel} / ${endProg.neededForNext}`;
+      if (lvBox) lvBox.classList.add('is-visible');
+    });
+  }
+
+  private animateVictoryExpBars(rewards: ExpRewardSummary[]): void {
+    if (this.victoryRafId !== null) {
+      cancelAnimationFrame(this.victoryRafId);
+      this.victoryRafId = null;
+    }
+
+    const startTime = performance.now() + 140;
+    const maxLevelsGained = rewards.reduce(
+      (max, r) => Math.max(max, r.levelAfter - r.levelBefore),
+      0
+    );
+    const duration = maxLevelsGained > 0 ? Math.min(1800, 950 + maxLevelsGained * 280) : 850;
+
+    const step = (now: number) => {
+      const rawT = Math.max(0, Math.min(1, (now - startTime) / duration));
+      // Ease-out cúbico suave para sensação clássica de preenchimento da barra
+      const eased = 1 - Math.pow(1 - rawT, 3);
+
+      rewards.forEach((r, idx) => {
+        const fill = this.container.querySelector<HTMLElement>(`[data-vic-fill="${idx}"]`);
+        const lvEl = this.container.querySelector<HTMLElement>(`[data-vic-lv="${idx}"]`);
+        const subEl = this.container.querySelector<HTMLElement>(`[data-vic-sub="${idx}"]`);
+        const lvBox = this.container.querySelector<HTMLElement>(`[data-vic-lvup="${idx}"]`);
+        if (!fill) return;
+
+        const currentExp = Math.round(r.expBefore + (r.expAfter - r.expBefore) * eased);
+        let curLv = r.levelBefore;
+        while (curLv < r.levelAfter && currentExp >= expForLevel(curLv + 1)) {
+          curLv++;
+        }
+
+        const prog = getLevelExpProgress(curLv, currentExp);
+        fill.style.width = `${prog.pct.toFixed(1)}%`;
+        if (lvEl) {
+          lvEl.textContent = `LV.${curLv}`;
+          lvEl.classList.toggle('is-leveled', curLv > r.levelBefore);
+        }
+        if (subEl) {
+          subEl.textContent = `EXP ${prog.currentInLevel} / ${prog.neededForNext}`;
+        }
+        if (lvBox && (curLv > r.levelBefore || rawT >= 1)) {
+          lvBox.classList.add('is-visible');
+        }
+      });
+
+      if (rawT < 1) {
+        this.victoryRafId = requestAnimationFrame(step);
+      } else {
+        this.victoryRafId = null;
+        this.applyFinalVictoryExpBars(rewards);
+      }
+    };
+
+    this.victoryRafId = requestAnimationFrame(step);
   }
 
   private handleClick = (e: MouseEvent): void => {

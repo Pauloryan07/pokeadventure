@@ -3,6 +3,7 @@ import { BattleStatus, StartBattleParams } from '../types';
 import './arena.css';
 import { BattleHud } from './BattleHud';
 import { ArenaGameLoop } from './gameLoop';
+import { preloadBattleAssets } from './preload';
 
 export interface ArenaStartParams extends StartBattleParams {
   location?: string;
@@ -19,6 +20,7 @@ export class BattleArena {
   private onFinishCallback: ((result: ArenaFinishResult) => void) | null = null;
   private lastParams: ArenaStartParams | null = null;
   private finishedStatus: BattleStatus | null = null;
+  private openSessionId = 0;
 
   constructor(rootId = 'battle-root') {
     const el = document.getElementById(rootId);
@@ -36,6 +38,7 @@ export class BattleArena {
     onFinish: (result: ArenaFinishResult) => void
   ): Promise<void> {
     this.cleanupSession();
+    const sessionId = ++this.openSessionId;
     this.lastParams = params;
     this.onFinishCallback = onFinish;
     this.finishedStatus = null;
@@ -51,8 +54,17 @@ export class BattleArena {
 
     try {
       const battleData = await battleApi.startBattle(params);
+      if (sessionId !== this.openSessionId || !this.isOpen()) return;
+      this.renderStatusScreen(
+        'Carregando Arena...',
+        'Preparando sprites e cenário da batalha...',
+        false
+      );
+      await preloadBattleAssets(battleData, params.location);
+      if (sessionId !== this.openSessionId || !this.isOpen()) return;
       this.mountArena(battleData, params);
     } catch (err) {
+      if (sessionId !== this.openSessionId) return;
       const msg = err instanceof Error ? err.message : 'Erro ao iniciar batalha.';
       this.renderStatusScreen('Não foi possível iniciar a batalha', msg, true);
     }
@@ -92,13 +104,17 @@ export class BattleArena {
       onBattleEnd: async (result) => {
         this.finishedStatus = result.status;
         try {
-          await battleApi.finishBattle(battleData.battle.id, {
+          const persisted = await battleApi.finishBattle(battleData.battle.id, {
             status: result.status === 'ONGOING' ? 'ESCAPED' : result.status,
             activePlayerPokemonId: result.activePlayerPokemonId,
             playerTeamHp: result.playerTeamHp,
             opponentTeamHp: result.opponentTeamHp,
+            defeatedOpponents: result.defeatedOpponents,
             durationSeconds: result.durationSeconds,
           });
+          if (persisted.expRewards && persisted.expRewards.length > 0) {
+            this.loop?.applyAuthoritativeRewards(persisted.expRewards);
+          }
         } catch (err) {
           console.warn('[BattleArena] Falha ao persistir resultado final:', err);
         }

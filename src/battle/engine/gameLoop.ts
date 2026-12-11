@@ -1,16 +1,46 @@
-import { BattleStateDTO, BattleStatus, PlayerPokemon } from '../types';
+import { BattleStateDTO, BattleStatus, ExpRewardSummary, PlayerPokemon } from '../types';
 import { updateEnemyAi } from './ai';
-import { generateObstacles, resolveArenaTheme } from './obstacles';
+import {
+  createDefaultFighterAnim,
+  triggerAttackAnim,
+  triggerFaintAnim,
+  triggerHurtAnim,
+  updateFighterAnimation,
+  updateTrainerReaction,
+} from './animation';
+import { computeArenaBounds, generateObstacles, resolveArenaTheme } from './obstacles';
+import { getTypeAccentColor } from './preload';
+import {
+  createAmbientParticles,
+  spawnDamagePopup,
+  spawnDashBurst,
+  spawnFaintSmoke,
+  spawnFootstepDust,
+  spawnGroundDecal,
+  spawnImpactBurst,
+  spawnMuzzleFlash,
+  spawnStatusText,
+  updateParticlesAndDecals,
+} from './particles';
 import {
   clamp,
   computeActionDamage,
+  computeAttackSpeedFactor,
   computeMoveSpeed,
   hitTestProjectileFighter,
   hitTestProjectileObstacles,
   isTargetInCone,
+  normalizeAngle,
   resolveFighterCollisions,
   resolveFighterSeparation,
 } from './physics';
+import {
+  applyLocalExpGain,
+  calculateExpGained,
+  expForLevel,
+  getLevelExpProgress,
+  normalizePokemonStats,
+} from './progression';
 import { ArenaRenderer } from './renderer';
 import { ArenaHudSnapshot, ArenaState, Fighter, TeamSide } from './types';
 
@@ -24,29 +54,13 @@ const LMB_COOLDOWN = 0.42;
 const RMB_COOLDOWN = 1.85;
 const Q_COOLDOWN = 4.5;
 
-const TYPE_COLORS: Record<string, string> = {
-  normal: '#94a3b8',
-  fire: '#f97316',
-  water: '#3b82f6',
-  grass: '#22c55e',
-  electric: '#eab308',
-  bug: '#84cc16',
-  flying: '#38bdf8',
-  poison: '#a855f7',
-  ground: '#ca8a04',
-  rock: '#78716c',
-  psychic: '#ec4899',
-  ghost: '#6366f1',
-  fighting: '#dc2626',
-  dark: '#475569',
-  fairy: '#f472b6',
-};
-
 function getTypeColor(typeName: string): string {
-  return TYPE_COLORS[typeName.toLowerCase()] || '#38bdf8';
+  return getTypeAccentColor(typeName);
 }
 
-function createFighter(side: TeamSide, pokemon: PlayerPokemon, x: number, y: number): Fighter {
+function createFighter(side: TeamSide, rawPokemon: PlayerPokemon, x: number, y: number): Fighter {
+  const pokemon = normalizePokemonStats(rawPokemon);
+  const hp = Math.max(0, Math.min(pokemon.max_hp, pokemon.current_hp));
   return {
     side,
     pokemon,
@@ -55,12 +69,17 @@ function createFighter(side: TeamSide, pokemon: PlayerPokemon, x: number, y: num
     z: 0,
     vx: 0,
     vy: 0,
-    radius: 26,
+    radius: 17,
     facingAngle: side === 'PLAYER' ? 0 : Math.PI,
+    visualAngle: side === 'PLAYER' ? 0 : Math.PI,
+    facingDir: side === 'PLAYER' ? 'right' : 'left',
     flipX: side === 'OPPONENT',
     tilt: 0,
     bobPhase: 0,
-    hp: Math.max(0, pokemon.current_hp),
+    animTime: 0,
+    anim: createDefaultFighterAnim(),
+    hp,
+    trailHp: hp,
     maxHp: Math.max(1, pokemon.max_hp),
     moveSpeed: computeMoveSpeed(pokemon.speed),
     dashTimer: 0,
@@ -82,6 +101,7 @@ export interface GameLoopCallbacks {
     activePlayerPokemonId: number;
     playerTeamHp: Array<{ id: number; currentHp: number }>;
     opponentTeamHp: Array<{ id: number; currentHp: number }>;
+    defeatedOpponents: Array<{ opponentPokemonId: number; victorPlayerPokemonId: number }>;
     durationSeconds: number;
   }) => void;
   onNotice: (message: string) => void;
@@ -97,7 +117,9 @@ export class ArenaGameLoop {
   private rafId: number | null = null;
   private lastTime = 0;
   private hudEmitAccum = 0;
+  private dashAfterimageAccum = 0;
   private endEmitted = false;
+  private hpLevelBonusByPokemonId = new Map<number, number>();
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -124,27 +146,37 @@ export class ArenaGameLoop {
     const theme = resolveArenaTheme(location);
     const obstacles = generateObstacles(theme, bounds);
 
+    const normalizedPlayerTeam = initialData.playerTeam.map(normalizePokemonStats);
+    const normalizedOpponentTeam = initialData.opponentTeam.map(normalizePokemonStats);
+
     const playerTeamHp = new Map<number, number>();
-    for (const p of initialData.playerTeam) {
+    for (const p of normalizedPlayerTeam) {
       playerTeamHp.set(p.id, p.current_hp);
     }
 
     const opponentTeamHp = new Map<number, number>();
-    for (const o of initialData.opponentTeam) {
+    for (const o of normalizedOpponentTeam) {
       opponentTeamHp.set(o.id, o.current_hp);
     }
 
+    const activePlayerStart =
+      normalizedPlayerTeam.find((p) => p.id === initialData.activePlayerPokemon.id) ??
+      normalizePokemonStats(initialData.activePlayerPokemon);
+    const activeOppStart =
+      normalizedOpponentTeam.find((o) => o.id === initialData.activeOpponentPokemon.id) ??
+      normalizePokemonStats(initialData.activeOpponentPokemon);
+
     const playerFighter = createFighter(
       'PLAYER',
-      initialData.activePlayerPokemon,
-      bounds.left + 110,
+      activePlayerStart,
+      bounds.left + 96,
       bounds.top + bounds.height * 0.52
     );
 
     const oppFighter = createFighter(
       'OPPONENT',
-      initialData.activeOpponentPokemon,
-      bounds.right - 110,
+      activeOppStart,
+      bounds.right - 96,
       bounds.top + bounds.height * 0.48
     );
 
@@ -158,18 +190,24 @@ export class ArenaGameLoop {
       bounds,
       status: 'ONGOING',
       elapsed: 0,
+      hitstopTimer: 0,
       screenShake: 0,
       player: playerFighter,
       opponent: oppFighter,
+      playerTrainerReact: { state: 'IDLE', timer: 0 },
+      opponentTrainerReact: { state: 'IDLE', timer: 0 },
+      pendingKnockoutSide: null,
       playerTeamHp,
       opponentTeamHp,
-      playerTeam: initialData.playerTeam,
-      opponentTeam: initialData.opponentTeam,
+      playerTeam: normalizedPlayerTeam,
+      opponentTeam: normalizedOpponentTeam,
       obstacles,
       projectiles: [],
       areaEffects: [],
       telegraphs: [],
+      decals: [],
       particles: [],
+      ambientParticles: createAmbientParticles(theme, worldWidth, worldHeight),
       floatingTexts: [],
       mouseWorld: { x: oppFighter.x, y: oppFighter.y },
       mouseScreen: { x: 0, y: 0 },
@@ -178,8 +216,16 @@ export class ArenaGameLoop {
       enemyAi: { basicCd: 1.2, heavyCd: 3.4, strafeDir: 1, strafeTimer: 1.5 },
       opponentMoveBanner: null,
       opponentMoveBannerTimer: 0,
+      defeatedOpponents: [],
+      expRewards: [],
       nextEntityId: 1,
     };
+  }
+
+  public applyAuthoritativeRewards(rewards: ExpRewardSummary[]): void {
+    if (!rewards || rewards.length === 0) return;
+    this.state.expRewards = rewards;
+    this.emitHud();
   }
 
   public start(): void {
@@ -210,7 +256,7 @@ export class ArenaGameLoop {
   }
 
   public switchPlayerPokemon(pokemonId: number): void {
-    if (this.state.status !== 'ONGOING') return;
+    if (this.state.status !== 'ONGOING' || this.state.pendingKnockoutSide) return;
     if (this.state.player.pokemon.id === pokemonId) return;
 
     const target = this.state.playerTeam.find((p) => p.id === pokemonId);
@@ -227,10 +273,11 @@ export class ArenaGameLoop {
 
     const { x, y } = this.state.player;
     const nextFighter = createFighter('PLAYER', { ...target, current_hp: savedHp }, x, y);
-    nextFighter.invulnTimer = 0.6;
+    nextFighter.invulnTimer = 0.65;
     this.state.player = nextFighter;
-    this.spawnBurst(x, y, '#38bdf8', 18);
-    this.spawnText(x, y - 48, `Vai, ${target.nickname}!`, '#38bdf8', 1.1);
+    this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.32 };
+    spawnImpactBurst(this.state, x, y, '#34d399', 16);
+    spawnStatusText(this.state, x, y - 34, `VAI ${target.nickname.toUpperCase()}!`, '#34d399', 0.95);
     this.emitHud();
   }
 
@@ -278,7 +325,9 @@ export class ArenaGameLoop {
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
-    if (this.state.status !== 'ONGOING') return;
+    if (this.state.status !== 'ONGOING' || this.state.countdownTimer > 0.6 || this.state.pendingKnockoutSide) {
+      return;
+    }
     e.preventDefault();
     this.state.mouseWorld = this.screenToWorld(e.clientX, e.clientY);
 
@@ -305,6 +354,13 @@ export class ArenaGameLoop {
     this.keysDown.add(key);
 
     if (e.repeat) return;
+
+    if (key === 'escape') {
+      this.attemptFlee();
+      return;
+    }
+
+    if (this.state.countdownTimer > 0.6 || this.state.pendingKnockoutSide) return;
 
     if (key === ' ') {
       this.castDash();
@@ -333,7 +389,8 @@ export class ArenaGameLoop {
   }
 
   private castDash(): void {
-    if (this.state.cooldowns.dash > 0 || this.state.player.dashTimer > 0) return;
+    const p = this.state.player;
+    if (this.state.cooldowns.dash > 0 || p.dashTimer > 0 || p.anim.state === 'FAINT') return;
 
     let dx = 0;
     let dy = 0;
@@ -352,31 +409,44 @@ export class ArenaGameLoop {
       dy /= len;
     }
 
-    this.state.player.dashDirX = dx;
-    this.state.player.dashDirY = dy;
-    this.state.player.dashTimer = DASH_DURATION;
-    this.state.player.invulnTimer = DASH_DURATION + 0.08;
+    p.dashDirX = dx;
+    p.dashDirY = dy;
+    p.dashTimer = DASH_DURATION;
+    p.invulnTimer = DASH_DURATION + 0.08;
     this.state.cooldowns.dash = DASH_COOLDOWN;
-    this.spawnBurst(this.state.player.x, this.state.player.y, '#38bdf8', 10);
+    this.dashAfterimageAccum = 0;
+    spawnDashBurst(this.state, p.x, p.y, getTypeColor(p.pokemon.species.type_primary));
+    spawnGroundDecal(this.state, p.x, p.y + 4, 18, 'DUST_RING');
   }
 
   private castLmb(): void {
-    if (this.state.cooldowns.lmb > 0) return;
     const p = this.state.player;
+    if (this.state.cooldowns.lmb > 0 || p.anim.state === 'FAINT') return;
     const angle = this.getAimAngle();
     const color = getTypeColor(p.pokemon.species.type_primary);
-    const damage = computeActionDamage({ attacker: p, defender: this.state.opponent, power: 24 });
+    const isCrit = Math.random() < 0.14;
+    const baseDmg = computeActionDamage({
+      attacker: p,
+      defender: this.state.opponent,
+      power: 24,
+      category: 'PHYSICAL',
+    });
+    const damage = isCrit ? Math.round(baseDmg * 1.45) : baseDmg;
+
+    const ox = p.x + Math.cos(angle) * (p.radius + 10);
+    const oy = p.y + Math.sin(angle) * (p.radius + 10);
 
     this.state.projectiles.push({
       id: this.state.nextEntityId++,
       owner: 'PLAYER',
-      x: p.x + Math.cos(angle) * (p.radius + 8),
-      y: p.y + Math.sin(angle) * (p.radius + 8),
-      z: 18,
-      vx: Math.cos(angle) * 620,
-      vy: Math.sin(angle) * 620,
-      radius: 9,
+      x: ox,
+      y: oy,
+      z: 16,
+      vx: Math.cos(angle) * 650,
+      vy: Math.sin(angle) * 650,
+      radius: 7,
       damage,
+      isCrit,
       color,
       glowColor: color,
       knockback: 110,
@@ -386,41 +456,59 @@ export class ArenaGameLoop {
       ultGain: 10,
     });
 
-    this.state.cooldowns.lmb = LMB_COOLDOWN;
+    triggerAttackAnim(p, angle, 1.0); // Lunge para frente
+    spawnMuzzleFlash(this.state, ox, oy, angle, color, 14);
+    this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.25 };
+    this.state.cooldowns.lmb = LMB_COOLDOWN / computeAttackSpeedFactor(p.pokemon.speed);
   }
 
   private castRmb(): void {
-    if (this.state.cooldowns.rmb > 0) return;
     const p = this.state.player;
+    if (this.state.cooldowns.rmb > 0 || p.anim.state === 'FAINT') return;
     const angle = this.getAimAngle();
-    const damage = computeActionDamage({ attacker: p, defender: this.state.opponent, power: 46 });
+    const isCrit = Math.random() < 0.18;
+    const baseDmg = computeActionDamage({
+      attacker: p,
+      defender: this.state.opponent,
+      power: 46,
+      category: 'SPECIAL',
+    });
+    const damage = isCrit ? Math.round(baseDmg * 1.45) : baseDmg;
+
+    const ox = p.x + Math.cos(angle) * (p.radius + 12);
+    const oy = p.y + Math.sin(angle) * (p.radius + 12);
 
     this.state.projectiles.push({
       id: this.state.nextEntityId++,
       owner: 'PLAYER',
-      x: p.x + Math.cos(angle) * (p.radius + 12),
-      y: p.y + Math.sin(angle) * (p.radius + 12),
-      z: 20,
-      vx: Math.cos(angle) * 470,
-      vy: Math.sin(angle) * 470,
-      radius: 16,
+      x: ox,
+      y: oy,
+      z: 18,
+      vx: Math.cos(angle) * 490,
+      vy: Math.sin(angle) * 490,
+      radius: 12,
       damage,
-      color: '#f59e0b',
-      glowColor: 'rgba(245, 158, 11, 0.85)',
-      knockback: 260,
+      isCrit,
+      color: '#c084fc',
+      glowColor: '#a855f7',
+      knockback: 270,
       slowDuration: 0,
       life: 1.45,
       maxLife: 1.45,
       ultGain: 16,
+      heavy: true,
     });
 
-    this.state.screenShake = Math.max(this.state.screenShake, 0.25);
-    this.state.cooldowns.rmb = RMB_COOLDOWN;
+    triggerAttackAnim(p, angle, -0.85); // Recuo tático de disparo pesado
+    spawnMuzzleFlash(this.state, ox, oy, angle, '#c084fc', 22);
+    this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.32 };
+    this.state.screenShake = Math.max(this.state.screenShake, 0.28);
+    this.state.cooldowns.rmb = RMB_COOLDOWN / computeAttackSpeedFactor(p.pokemon.speed);
   }
 
   private castQ(): void {
-    if (this.state.cooldowns.q > 0) return;
     const p = this.state.player;
+    if (this.state.cooldowns.q > 0 || p.anim.state === 'FAINT') return;
     const angle = this.getAimAngle();
     const radius = 195;
     const spread = Math.PI * 0.56;
@@ -434,33 +522,61 @@ export class ArenaGameLoop {
       angle,
       radius,
       spread,
-      color: 'rgba(56, 189, 248, 0.85)',
+      color: 'rgba(56, 189, 248, 0.62)',
       life: 0.34,
       maxLife: 0.34,
     });
 
+    triggerAttackAnim(p, angle, 1.25);
+    this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.32 };
+    spawnGroundDecal(
+      this.state,
+      p.x + Math.cos(angle) * 85,
+      p.y + Math.sin(angle) * 85,
+      36,
+      'DUST_RING'
+    );
+
     if (isTargetInCone({ originX: p.x, originY: p.y, angle, radius, spread, target: this.state.opponent })) {
-      const damage = computeActionDamage({ attacker: p, defender: this.state.opponent, power: 36 });
-      this.applyDamage(this.state.opponent, damage, angle, 320, 2.2);
+      const damage = computeActionDamage({
+        attacker: p,
+        defender: this.state.opponent,
+        power: 36,
+        category: 'SPECIAL',
+      });
+      this.applyDamage(this.state.opponent, damage, angle, 320, {
+        slowDuration: 2.2,
+        heavy: true,
+        decal: 'CRATER',
+      });
       this.state.ultimateCharge = Math.min(100, this.state.ultimateCharge + 18);
-      this.spawnText(this.state.opponent.x, this.state.opponent.y - 54, 'LENTO!', '#38bdf8', 0.95);
+      spawnStatusText(this.state, this.state.opponent.x, this.state.opponent.y - 54, 'SLOW!', '#38bdf8', 0.9);
     }
 
-    this.spawnBurst(p.x + Math.cos(angle) * 70, p.y + Math.sin(angle) * 70, '#38bdf8', 16);
-    this.state.screenShake = Math.max(this.state.screenShake, 0.35);
-    this.state.cooldowns.q = Q_COOLDOWN;
+    spawnImpactBurst(this.state, p.x + Math.cos(angle) * 70, p.y + Math.sin(angle) * 70, '#38bdf8', 14);
+    this.state.screenShake = Math.max(this.state.screenShake, 0.38);
+    this.state.cooldowns.q = Q_COOLDOWN / computeAttackSpeedFactor(p.pokemon.speed);
   }
 
   private castUltimate(): void {
-    if (this.state.ultimateCharge < 100) return;
     const p = this.state.player;
+    if (this.state.ultimateCharge < 100 || p.anim.state === 'FAINT') return;
     const angle = this.getAimAngle();
-    const damage = computeActionDamage({ attacker: p, defender: this.state.opponent, power: 82 });
+    const useSpecial = (p.pokemon.sp_attack ?? p.pokemon.attack) >= p.pokemon.attack;
+    const damage = computeActionDamage({
+      attacker: p,
+      defender: this.state.opponent,
+      power: 84,
+      category: useSpecial ? 'SPECIAL' : 'PHYSICAL',
+    });
 
     this.state.ultimateCharge = 0;
-    this.state.screenShake = 0.85;
+    this.state.screenShake = 0.9;
+    this.state.hitstopTimer = 0.04;
 
-    // Anel explosivo ao redor + projétil massivo ultimate
+    triggerAttackAnim(p, angle, -1.0);
+    this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.38 };
+
     this.state.areaEffects.push({
       id: this.state.nextEntityId++,
       owner: 'PLAYER',
@@ -468,35 +584,42 @@ export class ArenaGameLoop {
       x: p.x,
       y: p.y,
       angle: 0,
-      radius: 135,
+      radius: 132,
       spread: Math.PI * 2,
       color: '#facc15',
       life: 0.45,
       maxLife: 0.45,
     });
 
+    const ox = p.x + Math.cos(angle) * (p.radius + 14);
+    const oy = p.y + Math.sin(angle) * (p.radius + 14);
+
     this.state.projectiles.push({
       id: this.state.nextEntityId++,
       owner: 'PLAYER',
-      x: p.x + Math.cos(angle) * (p.radius + 14),
-      y: p.y + Math.sin(angle) * (p.radius + 14),
-      z: 22,
-      vx: Math.cos(angle) * 720,
-      vy: Math.sin(angle) * 720,
-      radius: 26,
+      x: ox,
+      y: oy,
+      z: 20,
+      vx: Math.cos(angle) * 730,
+      vy: Math.sin(angle) * 730,
+      radius: 20,
       damage,
+      isCrit: true,
       color: '#facc15',
-      glowColor: 'rgba(250, 204, 21, 0.95)',
-      knockback: 420,
+      glowColor: '#facc15',
+      knockback: 440,
       slowDuration: 1.5,
       life: 1.6,
       maxLife: 1.6,
       ultGain: 0,
+      heavy: true,
       isUltimate: true,
     });
 
-    this.spawnText(p.x, p.y - 68, 'SUPER IMPACTO!', '#facc15', 1.2);
-    this.spawnBurst(p.x, p.y, '#facc15', 24);
+    spawnMuzzleFlash(this.state, ox, oy, angle, '#facc15', 30);
+    spawnGroundDecal(this.state, p.x, p.y + 4, 42, 'SCORCH');
+    spawnStatusText(this.state, p.x, p.y - 54, 'ULTIMATE!', '#facc15', 1.15);
+    spawnImpactBurst(this.state, p.x, p.y, '#facc15', 22);
   }
 
   private applyDamage(
@@ -504,44 +627,123 @@ export class ArenaGameLoop {
     damage: number,
     hitAngle: number,
     knockback: number,
-    slowDuration = 0
+    opts?: {
+      slowDuration?: number;
+      isCrit?: boolean;
+      heavy?: boolean;
+      decal?: 'SCORCH' | 'CRATER';
+    }
   ): void {
-    if (target.hp <= 0 || target.invulnTimer > 0) return;
+    if (target.hp <= 0 || target.invulnTimer > 0 || target.anim.state === 'FAINT') return;
 
     target.hp = Math.max(0, target.hp - damage);
-    target.hitFlashTimer = 0.16;
     target.knockVx += Math.cos(hitAngle) * knockback;
     target.knockVy += Math.sin(hitAngle) * knockback;
-    if (slowDuration > 0) {
-      target.slowTimer = Math.max(target.slowTimer, slowDuration);
+    if (opts?.slowDuration && opts.slowDuration > 0) {
+      target.slowTimer = Math.max(target.slowTimer, opts.slowDuration);
     }
+
+    triggerHurtAnim(target);
 
     if (target.side === 'PLAYER') {
       this.state.playerTeamHp.set(target.pokemon.id, Math.round(target.hp));
+      this.state.playerTrainerReact = { state: 'FLINCH', timer: 0.28 };
     } else {
       this.state.opponentTeamHp.set(target.pokemon.id, Math.round(target.hp));
+      this.state.opponentTrainerReact = { state: 'FLINCH', timer: 0.28 };
     }
 
-    this.spawnBurst(target.x, target.y, target.side === 'PLAYER' ? '#ef4444' : '#facc15', 12);
-    this.spawnText(
-      target.x + (Math.random() - 0.5) * 20,
-      target.y - 44,
-      `-${damage}`,
-      target.side === 'PLAYER' ? '#fb7185' : '#fef08a',
-      damage >= 18 ? 1.25 : 1.0
-    );
+    // Hitstop (~35–50ms) e screen shake proporcional ao dano/impacto
+    if (opts?.heavy || opts?.isCrit || target.hp <= 0) {
+      this.state.hitstopTimer = Math.max(this.state.hitstopTimer, target.hp <= 0 ? 0.055 : 0.038);
+    }
+    const shakeStrength = clamp(damage / 28, 0.22, 0.95);
+    this.state.screenShake = Math.max(this.state.screenShake, shakeStrength);
+
+    if (opts?.decal) {
+      spawnGroundDecal(this.state, target.x, target.y + 6, opts.heavy ? 34 : 24, opts.decal);
+    }
+
+    spawnImpactBurst(this.state, target.x, target.y, target.side === 'PLAYER' ? '#fb7185' : '#fde047', opts?.heavy ? 18 : 11);
+    spawnDamagePopup(this.state, target.x, target.y, damage, Boolean(opts?.isCrit), target.side === 'PLAYER');
 
     if (target.hp <= 0) {
-      this.handleKnockout(target.side);
+      triggerFaintAnim(target);
+      spawnFaintSmoke(this.state, target.x, target.y);
+      this.state.pendingKnockoutSide = target.side;
+      this.emitHud();
     }
   }
 
-  private handleKnockout(side: TeamSide): void {
+  private grantKnockoutExp(knockedOpponent: Fighter): void {
+    const victor = this.state.player;
+    const oppId = knockedOpponent.pokemon.id;
+    if (this.state.defeatedOpponents.some((d) => d.opponentPokemonId === oppId)) return;
+
+    this.state.defeatedOpponents.push({
+      opponentPokemonId: oppId,
+      victorPlayerPokemonId: victor.pokemon.id,
+    });
+
+    const expGained = calculateExpGained(
+      this.state.opponentType,
+      knockedOpponent.pokemon.species,
+      knockedOpponent.pokemon.level
+    );
+
+    const { updated, reward } = applyLocalExpGain(
+      { ...victor.pokemon, current_hp: Math.round(victor.hp) },
+      expGained
+    );
+
+    victor.pokemon = updated;
+    victor.maxHp = updated.max_hp;
+    victor.hp = updated.current_hp;
+    victor.trailHp = Math.max(victor.trailHp, victor.hp);
+    victor.moveSpeed = computeMoveSpeed(updated.speed);
+
+    const teamIdx = this.state.playerTeam.findIndex((m) => m.id === updated.id);
+    if (teamIdx >= 0) {
+      this.state.playerTeam[teamIdx] = updated;
+    }
+    this.state.playerTeamHp.set(updated.id, Math.round(victor.hp));
+    if (reward.statGains.max_hp > 0) {
+      this.hpLevelBonusByPokemonId.set(
+        updated.id,
+        (this.hpLevelBonusByPokemonId.get(updated.id) ?? 0) + reward.statGains.max_hp
+      );
+    }
+
+    const existing = this.state.expRewards.find((r) => r.pokemonId === reward.pokemonId);
+    if (existing) {
+      existing.expGained += reward.expGained;
+      existing.expAfter = reward.expAfter;
+      existing.levelAfter = reward.levelAfter;
+      existing.leveledUp = existing.levelAfter > existing.levelBefore;
+      existing.statGains.max_hp += reward.statGains.max_hp;
+      existing.statGains.attack += reward.statGains.attack;
+      existing.statGains.defense += reward.statGains.defense;
+      existing.statGains.sp_attack += reward.statGains.sp_attack;
+      existing.statGains.sp_defense += reward.statGains.sp_defense;
+      existing.statGains.speed += reward.statGains.speed;
+    } else {
+      this.state.expRewards.push(reward);
+    }
+
+    spawnStatusText(this.state, victor.x, victor.y - 44, `+${expGained} EXP`, '#38bdf8', 0.95);
+    if (reward.leveledUp) {
+      spawnImpactBurst(this.state, victor.x, victor.y, '#fde047', 22);
+      spawnStatusText(this.state, victor.x, victor.y - 66, `LEVEL UP! NV.${updated.level}`, '#fde047', 1.15);
+    }
+  }
+
+  private resolvePendingKnockout(side: TeamSide): void {
+    this.state.pendingKnockoutSide = null;
     const knocked = side === 'PLAYER' ? this.state.player : this.state.opponent;
-    this.spawnBurst(knocked.x, knocked.y, '#ffffff', 28);
-    this.state.screenShake = 0.7;
 
     if (side === 'OPPONENT') {
+      this.grantKnockoutExp(knocked);
+
       const nextOpp = this.state.opponentTeam.find(
         (m) => m.id !== knocked.pokemon.id && (this.state.opponentTeamHp.get(m.id) ?? m.current_hp) > 0
       );
@@ -554,11 +756,12 @@ export class ArenaGameLoop {
           this.state.bounds.right - 110,
           this.state.bounds.top + this.state.bounds.height * 0.48
         );
-        fresh.invulnTimer = 0.8;
+        fresh.invulnTimer = 0.85;
         this.state.opponent = fresh;
-        this.state.opponentMoveBanner = `${this.state.trainerName} enviou ${nextOpp.nickname}!`;
+        this.state.opponentTrainerReact = { state: 'COMMAND', timer: 0.35 };
+        this.state.opponentMoveBanner = `${this.state.trainerName.toUpperCase()} ENVIOU ${nextOpp.nickname.toUpperCase()}`;
         this.state.opponentMoveBannerTimer = 2.4;
-        this.spawnBurst(fresh.x, fresh.y, '#f43f5e', 24);
+        spawnImpactBurst(this.state, fresh.x, fresh.y, '#fb7185', 20);
         this.emitHud();
         return;
       }
@@ -579,8 +782,9 @@ export class ArenaGameLoop {
         );
         fresh.invulnTimer = 0.9;
         this.state.player = fresh;
-        this.spawnBurst(fresh.x, fresh.y, '#38bdf8', 24);
-        this.spawnText(fresh.x, fresh.y - 52, `Vai, ${nextPlayer.nickname}!`, '#38bdf8', 1.15);
+        this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.35 };
+        spawnImpactBurst(this.state, fresh.x, fresh.y, '#34d399', 20);
+        spawnStatusText(this.state, fresh.x, fresh.y - 42, `VAI ${nextPlayer.nickname.toUpperCase()}!`, '#34d399', 1.0);
         this.emitHud();
         return;
       }
@@ -600,60 +804,31 @@ export class ArenaGameLoop {
     this.callbacks.onBattleEnd({
       status,
       activePlayerPokemonId: this.state.player.pokemon.id,
-      playerTeamHp: Array.from(this.state.playerTeamHp.entries()).map(([id, currentHp]) => ({
-        id,
-        currentHp: Math.max(0, Math.round(currentHp)),
-      })),
+      playerTeamHp: Array.from(this.state.playerTeamHp.entries()).map(([id, currentHp]) => {
+        const bonus = this.hpLevelBonusByPokemonId.get(id) ?? 0;
+        const preLevelHp = currentHp > 0 ? Math.max(1, Math.round(currentHp) - bonus) : 0;
+        return { id, currentHp: preLevelHp };
+      }),
       opponentTeamHp: Array.from(this.state.opponentTeamHp.entries()).map(([id, currentHp]) => ({
         id,
         currentHp: Math.max(0, Math.round(currentHp)),
       })),
+      defeatedOpponents: this.state.defeatedOpponents,
       durationSeconds: this.state.elapsed,
     });
   }
 
-  private spawnBurst(x: number, y: number, color: string, count: number): void {
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const spd = 60 + Math.random() * 190;
-      const maxLife = 0.28 + Math.random() * 0.28;
-      this.state.particles.push({
-        x,
-        y,
-        z: 14 + Math.random() * 12,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd,
-        vz: 40 + Math.random() * 80,
-        size: 3 + Math.random() * 4.5,
-        color,
-        life: maxLife,
-        maxLife,
-      });
-    }
-  }
-
-  private spawnText(x: number, y: number, text: string, color: string, scale = 1): void {
-    this.state.floatingTexts.push({
-      x,
-      y,
-      z: 24,
-      text,
-      color,
-      scale,
-      life: 0.9,
-      maxLife: 0.9,
-    });
-  }
-
   private tick = (now: number): void => {
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
+    // Clamp rígido de deltaTime (evita saltos de física após troca de aba ou picos isolados)
+    const dt = rawDt > 0.25 ? 0.016 : Math.min(0.033, Math.max(0.001, rawDt));
 
     this.update(dt);
     this.renderer.render(this.ctx, this.state, window.innerWidth, window.innerHeight);
 
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.08) {
+    if (this.hudEmitAccum >= 0.05) {
       this.hudEmitAccum = 0;
       this.emitHud();
     }
@@ -664,7 +839,20 @@ export class ArenaGameLoop {
   private update(dt: number): void {
     const s = this.state;
 
-    s.screenShake = Math.max(0, s.screenShake - dt * 2.4);
+    // Hitstop micro-pausa de impacto (mantém screen shake e partículas respirando!)
+    if (s.hitstopTimer > 0) {
+      s.hitstopTimer = Math.max(0, s.hitstopTimer - dt);
+      s.screenShake = Math.max(0, s.screenShake - dt * 1.4);
+      return;
+    }
+
+    s.screenShake = Math.max(0, s.screenShake - dt * 2.6);
+    updateTrainerReaction(s.playerTrainerReact, dt);
+    updateTrainerReaction(s.opponentTrainerReact, dt);
+
+    // Deslize suave do rastro de dano nas barras de HP (fighting-game trail)
+    this.updateTrailHp(s.player, dt);
+    this.updateTrailHp(s.opponent, dt);
 
     if (s.opponentMoveBannerTimer > 0) {
       s.opponentMoveBannerTimer = Math.max(0, s.opponentMoveBannerTimer - dt);
@@ -672,6 +860,28 @@ export class ArenaGameLoop {
     }
 
     if (s.status === 'ONGOING') {
+      // Contagem regressiva 3..2..1..GO!
+      if (s.countdownTimer > 0) {
+        s.countdownTimer = Math.max(0, s.countdownTimer - dt);
+        updateFighterAnimation(s.player, dt, () => {});
+        updateFighterAnimation(s.opponent, dt, () => {});
+        if (s.countdownTimer > 0.6) {
+          updateParticlesAndDecals(s, dt);
+          return;
+        }
+      }
+
+      // Aguarda animação de desmaio (FAINT) concluir antes da troca/fim
+      if (s.pendingKnockoutSide) {
+        const fainted = s.pendingKnockoutSide === 'PLAYER' ? s.player : s.opponent;
+        updateFighterAnimation(fainted, dt, () => {});
+        updateParticlesAndDecals(s, dt);
+        if (fainted.anim.faintTimer <= 0) {
+          this.resolvePendingKnockout(s.pendingKnockoutSide);
+        }
+        return;
+      }
+
       s.elapsed += dt;
       s.cooldowns.dash = Math.max(0, s.cooldowns.dash - dt);
       s.cooldowns.lmb = Math.max(0, s.cooldowns.lmb - dt);
@@ -701,6 +911,9 @@ export class ArenaGameLoop {
             maxLife: opts.life,
             ultGain: 0,
           });
+          triggerAttackAnim(s.opponent, opts.angle, 0.9);
+          spawnMuzzleFlash(s, opts.x, opts.y, opts.angle, opts.color, 14);
+          s.opponentTrainerReact = { state: 'COMMAND', timer: 0.28 };
         },
         announceMove: (moveName) => {
           s.opponentMoveBanner = moveName;
@@ -709,6 +922,7 @@ export class ArenaGameLoop {
       });
 
       this.integrateFighter(s.player, dt);
+      this.updateOpponentVisualFacing(dt);
       this.integrateFighter(s.opponent, dt);
       resolveFighterSeparation(s.player, s.opponent);
       resolveFighterCollisions(s.player, s.obstacles, s.bounds);
@@ -718,9 +932,16 @@ export class ArenaGameLoop {
       this.updateProjectiles(dt);
     }
 
-    this.updateAreaEffects(dt);
-    this.updateParticles(dt);
-    this.updateFloatingTexts(dt);
+    updateParticlesAndDecals(s, dt);
+  }
+
+  private updateTrailHp(f: Fighter, dt: number): void {
+    if (f.trailHp > f.hp) {
+      const diff = f.trailHp - f.hp;
+      f.trailHp = Math.max(f.hp, f.trailHp - Math.max(f.maxHp * 0.28, diff * 2.2) * dt);
+    } else {
+      f.trailHp = f.hp;
+    }
   }
 
   private updatePlayerMovement(dt: number): void {
@@ -732,14 +953,24 @@ export class ArenaGameLoop {
       p.dashTimer = Math.max(0, p.dashTimer - dt);
       p.vx = p.dashDirX * DASH_SPEED;
       p.vy = p.dashDirY * DASH_SPEED;
-      p.afterimages.push({
-        x: p.x,
-        y: p.y,
-        z: p.z,
-        alpha: 0.75,
-        flipX: p.flipX,
-        spriteUrl: p.pokemon.species.sprite_front_url,
-      });
+      p.visualAngle = Math.atan2(p.dashDirY, p.dashDirX);
+      this.dashAfterimageAccum += dt;
+      if (this.dashAfterimageAccum >= 0.034) {
+        this.dashAfterimageAccum = 0;
+        p.afterimages.push({
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          alpha: 0.9,
+          flipX: p.flipX,
+          facingDir: p.facingDir,
+          facingAngle: p.visualAngle,
+          animState: 'DASH',
+          pokedexNumber: p.pokemon.species.pokedex_number,
+          tintColor: getTypeColor(p.pokemon.species.type_primary),
+          frameIdx: Math.floor(p.animTime * 14),
+        });
+      }
       return;
     }
 
@@ -753,12 +984,57 @@ export class ArenaGameLoop {
     if (ix !== 0 || iy !== 0) {
       const len = Math.hypot(ix, iy);
       const slowFactor = p.slowTimer > 0 ? 0.55 : 1;
-      p.vx = (ix / len) * p.moveSpeed * slowFactor;
-      p.vy = (iy / len) * p.moveSpeed * slowFactor;
+      targetVx = (ix / len) * p.moveSpeed * slowFactor;
+      targetVy = (iy / len) * p.moveSpeed * slowFactor;
+
+      if (Math.abs(ix) >= Math.abs(iy)) {
+        p.facingDir = ix > 0 ? 'right' : 'left';
+      } else {
+        p.facingDir = iy > 0 ? 'down' : 'up';
+      }
+
+      if (p.anim.attackTimer > 0) {
+        p.visualAngle = p.anim.attackAngle;
+      } else {
+        const moveAngle = Math.atan2(iy, ix);
+        p.visualAngle = normalizeAngle(p.visualAngle + normalizeAngle(moveAngle - p.visualAngle) * Math.min(1, dt * 18));
+      }
     } else {
+      const mdx = this.state.mouseWorld.x - p.x;
+      const mdy = this.state.mouseWorld.y - p.y;
+      if (Math.abs(mdx) >= Math.abs(mdy)) {
+        p.facingDir = mdx >= 0 ? 'right' : 'left';
+      } else {
+        p.facingDir = mdy >= 0 ? 'down' : 'up';
+      }
+
+      const targetAngle = p.anim.attackTimer > 0 ? p.anim.attackAngle : aimAngle;
+      p.visualAngle = normalizeAngle(p.visualAngle + normalizeAngle(targetAngle - p.visualAngle) * Math.min(1, dt * 16));
+    }
+
+    const rate = ix !== 0 || iy !== 0 ? 18 : 15;
+    const blend = 1 - Math.exp(-rate * dt);
+    p.vx += (targetVx - p.vx) * blend;
+    p.vy += (targetVy - p.vy) * blend;
+
+    if (Math.hypot(p.vx, p.vy) < 2 && targetVx === 0 && targetVy === 0) {
       p.vx = 0;
       p.vy = 0;
     }
+  }
+
+  private updateOpponentVisualFacing(dt: number): void {
+    const opp = this.state.opponent;
+    if (opp.anim.state === 'FAINT') return;
+    if (opp.anim.attackTimer > 0) {
+      opp.visualAngle = opp.anim.attackAngle;
+      return;
+    }
+    const speed = Math.hypot(opp.vx, opp.vy);
+    const targetAngle = speed > 55 ? Math.atan2(opp.vy, opp.vx) : opp.facingAngle;
+    opp.visualAngle = normalizeAngle(
+      opp.visualAngle + normalizeAngle(targetAngle - opp.visualAngle) * Math.min(1, dt * 12)
+    );
   }
 
   private integrateFighter(f: Fighter, dt: number): void {
@@ -774,15 +1050,10 @@ export class ArenaGameLoop {
     f.knockVx *= damp;
     f.knockVy *= damp;
 
-    const moving = Math.hypot(f.vx, f.vy) > 15;
-    f.bobPhase += dt * (moving ? 14 : 4.2);
-    f.z = f.dashTimer > 0 ? 14 : moving ? Math.abs(Math.sin(f.bobPhase)) * 7 : Math.sin(f.bobPhase) * 2.5 + 2.5;
-
-    const targetTilt = clamp((f.vx / 320) * 0.14, -0.16, 0.16);
-    f.tilt += (targetTilt - f.tilt) * Math.min(1, dt * 12);
+    updateFighterAnimation(f, dt, (dx, dy) => spawnFootstepDust(this.state, dx, dy));
 
     for (let i = f.afterimages.length - 1; i >= 0; i--) {
-      f.afterimages[i].alpha -= dt * 3.8;
+      f.afterimages[i].alpha -= dt * 4.2;
       if (f.afterimages[i].alpha <= 0) f.afterimages.splice(i, 1);
     }
   }
@@ -810,6 +1081,11 @@ export class ArenaGameLoop {
         maxLife: 0.32,
       });
 
+      spawnGroundDecal(s, t.x, t.y + 4, Math.min(46, t.radius * 0.55), t.kind === 'CIRCLE' ? 'CRATER' : 'SCORCH');
+      if (t.owner === 'OPPONENT') {
+        triggerAttackAnim(s.opponent, t.angle, 1.2);
+      }
+
       const hit =
         t.kind === 'CONE'
           ? isTargetInCone({ originX: t.x, originY: t.y, angle: t.angle, radius: t.radius, spread: t.spread, target })
@@ -817,11 +1093,10 @@ export class ArenaGameLoop {
 
       if (hit) {
         const hitAngle = Math.atan2(target.y - t.y, target.x - t.x);
-        this.applyDamage(target, t.damage, hitAngle, t.knockback);
-        s.screenShake = Math.max(s.screenShake, 0.45);
+        this.applyDamage(target, t.damage, hitAngle, t.knockback, { heavy: true });
       }
 
-      this.spawnBurst(t.x, t.y, '#ef4444', 16);
+      spawnImpactBurst(s, t.x, t.y, '#ef4444', 16);
       s.telegraphs.splice(i, 1);
     }
   }
@@ -849,7 +1124,10 @@ export class ArenaGameLoop {
       // Colisão com obstáculos (cobertura real!)
       const hitObs = hitTestProjectileObstacles(proj, s.obstacles);
       if (hitObs) {
-        this.spawnBurst(proj.x, proj.y, proj.color, 9);
+        spawnImpactBurst(s, proj.x, proj.y, proj.color, proj.heavy ? 14 : 8);
+        if (proj.heavy || proj.isUltimate) {
+          spawnGroundDecal(s, proj.x, proj.y + 6, proj.isUltimate ? 38 : 22, 'SCORCH');
+        }
         s.projectiles.splice(i, 1);
         continue;
       }
@@ -858,49 +1136,25 @@ export class ArenaGameLoop {
       const target = proj.owner === 'PLAYER' ? s.opponent : s.player;
       if (hitTestProjectileFighter(proj, target)) {
         const hitAngle = Math.atan2(proj.vy, proj.vx);
-        this.applyDamage(target, proj.damage, hitAngle, proj.knockback, proj.slowDuration);
+        this.applyDamage(target, proj.damage, hitAngle, proj.knockback, {
+          slowDuration: proj.slowDuration,
+          isCrit: proj.isCrit,
+          heavy: proj.heavy || proj.isUltimate,
+          decal: proj.isUltimate ? 'SCORCH' : proj.heavy ? 'CRATER' : undefined,
+        });
         if (proj.owner === 'PLAYER' && proj.ultGain > 0) {
           s.ultimateCharge = Math.min(100, s.ultimateCharge + proj.ultGain);
-        }
-        if (proj.isUltimate) {
-          s.screenShake = Math.max(s.screenShake, 0.8);
         }
         s.projectiles.splice(i, 1);
       }
     }
   }
 
-  private updateAreaEffects(dt: number): void {
-    for (let i = this.state.areaEffects.length - 1; i >= 0; i--) {
-      this.state.areaEffects[i].life -= dt;
-      if (this.state.areaEffects[i].life <= 0) this.state.areaEffects.splice(i, 1);
-    }
-  }
-
-  private updateParticles(dt: number): void {
-    for (let i = this.state.particles.length - 1; i >= 0; i--) {
-      const p = this.state.particles[i];
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z = Math.max(0, p.z + p.vz * dt);
-      p.vz -= 240 * dt;
-      p.life -= dt;
-      if (p.life <= 0) this.state.particles.splice(i, 1);
-    }
-  }
-
-  private updateFloatingTexts(dt: number): void {
-    for (let i = this.state.floatingTexts.length - 1; i >= 0; i--) {
-      const ft = this.state.floatingTexts[i];
-      ft.z += 38 * dt;
-      ft.life -= dt;
-      if (ft.life <= 0) this.state.floatingTexts.splice(i, 1);
-    }
-  }
-
   private emitHud(): void {
     const s = this.state;
-    const pColor = getTypeColor(s.player.pokemon.species.type_primary);
+    const pExp = s.player.pokemon.exp ?? expForLevel(s.player.pokemon.level);
+    const expProg = getLevelExpProgress(s.player.pokemon.level, pExp);
+    const atkSpeed = computeAttackSpeedFactor(s.player.pokemon.speed);
 
     this.callbacks.onHudUpdate({
       elapsedSeconds: s.elapsed,
@@ -910,11 +1164,17 @@ export class ArenaGameLoop {
       player: {
         pokemon: s.player.pokemon,
         hp: Math.ceil(s.player.hp),
+        trailHp: Math.ceil(s.player.trailHp),
         maxHp: s.player.maxHp,
+        exp: pExp,
+        expInLevel: expProg.currentInLevel,
+        expNeededForNext: expProg.neededForNext,
+        expPct: expProg.pct,
       },
       opponent: {
         pokemon: s.opponent.pokemon,
         hp: Math.ceil(s.opponent.hp),
+        trailHp: Math.ceil(s.opponent.trailHp),
         maxHp: s.opponent.maxHp,
       },
       playerTeam: s.playerTeam.map((m) => ({
@@ -942,18 +1202,18 @@ export class ArenaGameLoop {
         {
           key: 'LMB',
           keyLabel: 'LMB',
-          name: 'Disparo Rápido',
-          typeColor: pColor,
+          name: 'DISPARO',
+          typeColor: '#34d399',
           cooldown: s.cooldowns.lmb,
-          maxCooldown: LMB_COOLDOWN,
+          maxCooldown: LMB_COOLDOWN / atkSpeed,
         },
         {
           key: 'RMB',
           keyLabel: 'RMB',
-          name: 'Esfera Pesada',
-          typeColor: '#f59e0b',
+          name: 'ESFERA',
+          typeColor: '#c084fc',
           cooldown: s.cooldowns.rmb,
-          maxCooldown: RMB_COOLDOWN,
+          maxCooldown: RMB_COOLDOWN / atkSpeed,
         },
         {
           key: 'Q',
@@ -961,19 +1221,20 @@ export class ArenaGameLoop {
           name: 'Onda Tática',
           typeColor: '#06b6d4',
           cooldown: s.cooldowns.q,
-          maxCooldown: Q_COOLDOWN,
+          maxCooldown: Q_COOLDOWN / atkSpeed,
         },
         {
           key: 'E',
           keyLabel: 'E',
-          name: 'Super Impacto',
-          typeColor: '#eab308',
+          name: 'ULTIMATE',
+          typeColor: '#e5c158',
           cooldown: 0,
           maxCooldown: 1,
           charge: Math.floor(s.ultimateCharge),
         },
       ],
       statusMessage: null,
+      expRewards: s.expRewards.length > 0 ? s.expRewards : undefined,
     });
   }
 }
