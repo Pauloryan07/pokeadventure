@@ -164,10 +164,10 @@ export class ArenaRenderer {
       const slot = this.renderPool[i];
       switch (slot.kind) {
         case 'TRAINER_PLAYER':
-          this.drawTrainerSprite(ctx, slot.x, slot.y, 'PLAYER', state.elapsed, state.playerTrainerReact);
+          this.drawTrainer(ctx, slot.x, slot.y, 'PLAYER', state.elapsed, state.playerTrainerReact);
           break;
         case 'TRAINER_OPPONENT':
-          this.drawTrainerSprite(ctx, slot.x, slot.y, 'OPPONENT', state.elapsed, state.opponentTrainerReact);
+          this.drawTrainer(ctx, slot.x, slot.y, 'OPPONENT', state.elapsed, state.opponentTrainerReact);
           break;
         case 'OBSTACLE':
           this.drawObstacle(ctx, slot.obstacle!, state);

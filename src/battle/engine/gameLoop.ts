@@ -189,6 +189,7 @@ export class ArenaGameLoop {
       worldHeight: WORLD_HEIGHT,
       bounds,
       status: 'ONGOING',
+      countdownTimer: 3.0,
       elapsed: 0,
       hitstopTimer: 0,
       screenShake: 0,
@@ -207,7 +208,7 @@ export class ArenaGameLoop {
       telegraphs: [],
       decals: [],
       particles: [],
-      ambientParticles: createAmbientParticles(theme, worldWidth, worldHeight),
+      ambientParticles: createAmbientParticles(theme, WORLD_WIDTH, WORLD_HEIGHT),
       floatingTexts: [],
       mouseWorld: { x: oppFighter.x, y: oppFighter.y },
       mouseScreen: { x: 0, y: 0 },
@@ -825,7 +826,7 @@ export class ArenaGameLoop {
     const dt = rawDt > 0.25 ? 0.016 : Math.min(0.033, Math.max(0.001, rawDt));
 
     this.update(dt);
-    this.renderer.render(this.ctx, this.state, window.innerWidth, window.innerHeight);
+    this.renderer.render(this.ctx, this.state);
 
     this.hudEmitAccum += dt;
     if (this.hudEmitAccum >= 0.05) {
@@ -946,7 +947,10 @@ export class ArenaGameLoop {
 
   private updatePlayerMovement(dt: number): void {
     const p = this.state.player;
-    p.facingAngle = this.getAimAngle();
+    const aimAngle = this.getAimAngle();
+    let targetVx = 0;
+    let targetVy = 0;
+    p.facingAngle = aimAngle;
     p.flipX = this.state.mouseWorld.x < p.x;
 
     if (p.dashTimer > 0) {

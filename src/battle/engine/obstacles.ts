@@ -66,13 +66,6 @@ export function generateObstacles(theme: ArenaTheme, bounds: ArenaBounds): Obsta
 
   if (theme === 'GRASS') {
     return [
-<<<<<<< HEAD
-      { id: 'obs-1', kind: 'TREE', x: cx - dx, y: cy - dy, radius: 34, height: 68 },
-      { id: 'obs-2', kind: 'TREE', x: cx + dx, y: cy + dy, radius: 34, height: 68 },
-      { id: 'obs-3', kind: 'LOG', x: cx + dx * 0.85, y: cy - dy * 0.85, radius: 28, height: 32 },
-      { id: 'obs-4', kind: 'LOG', x: cx - dx * 0.85, y: cy + dy * 0.85, radius: 28, height: 32 },
-      { id: 'obs-5', kind: 'ROCK', x: cx, y: cy, radius: 30, height: 38 },
-=======
       // Pinheiro alto estilo FireRed/Emerald (base compacta no tronco)
       {
         id: 'obs-1',
@@ -123,19 +116,11 @@ export function generateObstacles(theme: ArenaTheme, bounds: ArenaBounds): Obsta
         radius: 20,
         height: 38,
       },
->>>>>>> 11a8e5d7636b4b607071208d5c0050a34015a424
     ];
   }
 
   if (theme === 'CAVE') {
     return [
-<<<<<<< HEAD
-      { id: 'obs-1', kind: 'ROCK', x: cx - dx * 0.9, y: cy - dy * 0.7, radius: 36, height: 48 },
-      { id: 'obs-2', kind: 'ROCK', x: cx + dx * 0.9, y: cy + dy * 0.7, radius: 36, height: 48 },
-      { id: 'obs-3', kind: 'ROCK', x: cx - dx * 0.45, y: cy + dy * 1.05, radius: 30, height: 40 },
-      { id: 'obs-4', kind: 'ROCK', x: cx + dx * 0.45, y: cy - dy * 1.05, radius: 30, height: 40 },
-      { id: 'obs-5', kind: 'PILLAR', x: cx, y: cy, radius: 32, height: 64 },
-=======
       {
         id: 'obs-1',
         kind: 'ROCK',
@@ -181,18 +166,11 @@ export function generateObstacles(theme: ArenaTheme, bounds: ArenaBounds): Obsta
         radius: 20,
         height: 56,
       },
->>>>>>> 11a8e5d7636b4b607071208d5c0050a34015a424
     ];
   }
 
   // ROUTE / Trilha campestre natural (combina árvores de beira de estrada, pedras e ruínas)
   return [
-<<<<<<< HEAD
-    { id: 'obs-1', kind: 'PILLAR', x: cx - dx, y: cy - dy * 0.8, radius: 30, height: 62 },
-    { id: 'obs-2', kind: 'PILLAR', x: cx + dx, y: cy - dy * 0.8, radius: 30, height: 62 },
-    { id: 'obs-3', kind: 'PILLAR', x: cx - dx, y: cy + dy * 0.8, radius: 30, height: 62 },
-    { id: 'obs-4', kind: 'PILLAR', x: cx + dx, y: cy + dy * 0.8, radius: 30, height: 62 },
-=======
     {
       id: 'obs-1',
       kind: 'TREE',
@@ -229,6 +207,5 @@ export function generateObstacles(theme: ArenaTheme, bounds: ArenaBounds): Obsta
       radius: 19,
       height: 54,
     },
->>>>>>> 11a8e5d7636b4b607071208d5c0050a34015a424
   ];
 }

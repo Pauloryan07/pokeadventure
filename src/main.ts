@@ -18,6 +18,7 @@ import {
   POKECENTER_GRID,
   type PokecenterInteriorHandles,
 } from './pokecenterInterior';
+import { buildLittlerootPlaza, isLittlerootPlazaBlocked } from './littlerootPlaza';
 import {
   ALL_STARTER_OPTIONS,
   STARTER_GENERATIONS,
@@ -44,6 +45,8 @@ const INTRO_MUSIC_URL = new URL('../sounds/intro.mp3', import.meta.url).href;
 const BATTLE_MUSIC_URL = new URL('../sounds/batlle.mp3', import.meta.url).href;
 const BUTTON_CLICK_URL = new URL('../sounds/menubuttomclick.mp3', import.meta.url).href;
 const BATTLE_START_URL = new URL('../sounds/battlestart.mp3', import.meta.url).href;
+const MONEY_STORAGE_KEY = 'pokeadventure:money';
+const STARTING_MONEY = 3000;
 const GRASS_INDEX = 95; // Phaser preserves Tiled's global tile ID (GID).
 const ROUTE103_DEAD_END_PATH_TILES = new Set([2490, 2714, 2715, 2716]);
 // Compact Hoenn-style station placed above Route 103's existing eastbound trail.
@@ -298,6 +301,7 @@ class RouteScene extends Phaser.Scene {
   private savedOverworldPosition?: { x: number; y: number; width: number; height: number };
   private frontierInterior?: Phaser.GameObjects.Container;
   private stationArt?: Phaser.GameObjects.Container;
+  private plazaArt: Phaser.GameObjects.GameObject[] = [];
   private battleOpen = false;
   private pendingEncounter: PendingEncounter | null = null;
   private pendingBattleIntro: PendingEncounter | null = null;
@@ -357,8 +361,8 @@ class RouteScene extends Phaser.Scene {
       backgroundColor: '#203c32dd', padding: { x: 9, y: 7 },
     }).setOrigin(1, 0).setDepth(20).setScrollFactor(0);
     this.positionHudLabels();
-    // Start beside the house path, not on top of the fixed map-person marker.
-    this.createPlayer(10 * TILE + TILE / 2, 13 * TILE + TILE / 2);
+    // Start on the south path into Littleroot's new central plaza.
+    this.createPlayer(14 * TILE + TILE / 2, 17 * TILE + TILE / 2);
     this.setupTitleMenu();
 
     if (this.input.keyboard) {
@@ -830,6 +834,8 @@ class RouteScene extends Phaser.Scene {
   }
 
   private createLocationMap(locationId: LocationId) {
+    for (const object of this.plazaArt) object.destroy();
+    this.plazaArt = [];
     this.stationArt?.destroy(true);
     this.stationArt = undefined;
     this.labBeacon?.destroy(true);
@@ -879,8 +885,16 @@ class RouteScene extends Phaser.Scene {
         }
       }
     }
+    if (locationId === 'littleroot') {
+      this.removeLittlerootSideHomes();
+      for (const layer of this.mapLayersByGroup['2'] ?? []) {
+        if (layer.getTileAt(15, 13)?.index === 205) layer.removeTileAt(15, 13);
+      }
+      this.collisionLayer.removeTileAt(15, 13);
+    }
     if (locationId === STATION.location) this.createStation();
     if (locationId === 'littleroot') this.createLabBeacon();
+    if (locationId === 'littleroot') this.plazaArt = buildLittlerootPlaza(this, TILE, this.mapHeight);
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE);
     this.updateLocationLabel();
   }
@@ -943,6 +957,25 @@ class RouteScene extends Phaser.Scene {
         const collision = this.collisionLayer.getTileAt(fromX, fromY)?.index ?? 0;
         if (collision) this.collisionLayer.putTileAt(collision, toX, toY);
         else this.collisionLayer.removeTileAt(toX, toY);
+      }
+    }
+  }
+
+  private removeLittlerootSideHomes() {
+    const sideHomes = [
+      { left: 2, right: 7, top: 4, bottom: 8 },
+      { left: 12, right: 17, top: 4, bottom: 8 },
+    ];
+    for (const home of sideHomes) {
+      for (const group of ['2', '3', '4']) {
+        for (const layer of this.mapLayersByGroup[group] ?? []) {
+          for (let y = home.top; y <= home.bottom; y++) {
+            for (let x = home.left; x <= home.right; x++) layer.removeTileAt(x, y);
+          }
+        }
+      }
+      for (let y = home.top; y <= home.bottom; y++) {
+        for (let x = home.left; x <= home.right; x++) this.collisionLayer.removeTileAt(x, y);
       }
     }
   }
@@ -1251,6 +1284,7 @@ class RouteScene extends Phaser.Scene {
 
   private isBlocked(x: number, y: number) {
     if (this.trainers.some((t) => t.gridX === x && t.gridY === y)) return true;
+    if (this.location === 'littleroot' && isLittlerootPlazaBlocked(x, y)) return true;
     if (this.location === STATION.location) {
       const stationBuilding = x >= STATION.x && x < STATION.x + STATION.width
         && y >= STATION.y && y < STATION.y + STATION.height;
