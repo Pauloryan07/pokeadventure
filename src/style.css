@@ -895,13 +895,13 @@ kbd:last-child { min-width: 47px; font-size: 7px; }
   --ui-text: #f5f7ff;
   --ui-muted: #b7c9e7;
 }
-html, body { width: 100%; height: 100%; overflow: hidden; }
+html, body { width: 100%; height: 100%; min-height: 100%; overflow: hidden; }
 body { min-width: 320px; background: #07152f; font-family: Arial, Helvetica, sans-serif; image-rendering: pixelated; }
-.page-shell { width: 100%; height: 100dvh; margin: 0; padding: 0; zoom: 1; }
-.topbar, .page-footer, .frame-caption { display: none !important; }
+.page-shell { position: fixed; inset: 0; width: 100%; height: 100vh; height: 100dvh; max-width: none; margin: 0; padding: 0; overflow: hidden; zoom: 1; }
+.topbar, .page-footer, .frame-caption, .side-panel { display: none !important; }
 .game-layout, .game-frame { display: block; width: 100%; height: 100%; min-height: 0; margin: 0; }
 .game-frame { overflow: hidden; border: 0; border-radius: 0; box-shadow: none; background: #0b2850; }
-#game { width: 100%; height: 100%; aspect-ratio: auto; }
+#game { width: 100%; height: 100%; min-height: 0; aspect-ratio: auto; }
 
 /* Main menu */
 .title-screen {

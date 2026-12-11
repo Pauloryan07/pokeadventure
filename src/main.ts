@@ -28,8 +28,8 @@ import {
 } from './starters';
 import './style.css';
 import {
-  BADGES, CHARACTERS, drawCharacterPortrait, drawSprite, getCharacter, normalizeCharacterSheet,
-  randomName, resolveSprites, sanitizeName,
+  BADGES, CHARACTERS, drawCharacterPortrait, getCharacter, normalizeCharacterSheet,
+  randomName, removeSpriteSheetBackdrop, resolveSprites, sanitizeName,
   type Trainer,
 } from './trainer';
 
@@ -51,6 +51,8 @@ const GRASS_INDEX = 95; // Phaser preserves Tiled's global tile ID (GID).
 const PROFILE_AVATARS = Array.from({ length: 6 }, (_, index) =>
   `/assets/profile-avatars/avatar-${String(index + 1).padStart(2, '0')}.png`
 );
+const LITTLEROOT_REMOVED_PAD_TILES = new Set(['5,9', '14,9']);
+const LITTLEROOT_REMOVED_STATIC_SPRITE_TILES = new Set(['5,9']);
 const ROUTE103_DEAD_END_PATH_TILES = new Set([2490, 2714, 2715, 2716]);
 // Compact Hoenn-style station placed above Route 103's existing eastbound trail.
 const STATION = {
@@ -1315,10 +1317,35 @@ class RouteScene extends Phaser.Scene {
     });
   }
 
-  /** Converts the supplied lime-backed sheets to clean, animated 16×32 game textures. */
+  /** Removes keyed green backdrops while keeping clean 16×32 character frames. */
   private prepareCharacterSheets() {
     for (const character of CHARACTERS) {
-      if (!character.sheet) continue;
+      if (!character.sheet) {
+        if (character.id === 'brendan') continue;
+        for (const suffix of ['', '-running']) {
+          const key = `player-${character.id}${suffix}`;
+          if (!this.textures.exists(key)) continue;
+          const sourceTexture = this.textures.get(key);
+          const source = sourceTexture.getSourceImage() as HTMLImageElement;
+          const normalized = removeSpriteSheetBackdrop(source, character.id === 'lass');
+          if (!normalized) continue;
+          this.textures.remove(key);
+          const texture = this.textures.addCanvas(key, normalized);
+          if (!texture) continue;
+          const context = texture.getContext();
+          context.imageSmoothingEnabled = false;
+          context.drawImage(normalized, 0, 0);
+          const columns = Math.floor(normalized.width / 16);
+          const rows = Math.floor(normalized.height / 32);
+          for (let frame = 0; frame < columns * rows; frame++) {
+            const column = frame % columns;
+            const row = Math.floor(frame / columns);
+            texture.add(frame, 0, column * 16, row * 32, 16, 32);
+          }
+          texture.refresh();
+        }
+        continue;
+      }
       const sourceTexture = this.textures.get(`character-art-${character.id}`);
       const source = sourceTexture.getSourceImage() as HTMLImageElement;
       const normalized = normalizeCharacterSheet(character, source);
@@ -1555,14 +1582,29 @@ class RouteScene extends Phaser.Scene {
     }
     if (locationId === 'littleroot') {
       this.removeLittlerootSideHomes();
+      for (const layer of this.mapLayersByGroup['1'] ?? []) layer.setVisible(false);
+      for (const layer of this.mapLayersByGroup['3'] ?? []) {
+        for (let y = 0; y < this.mapHeight; y++) for (let x = 0; x < this.mapWidth; x++) {
+          const tile = layer.getTileAt(x, y);
+          if (tile?.index === 6325 && LITTLEROOT_REMOVED_STATIC_SPRITE_TILES.has(`${x},${y}`)) {
+            layer.removeTileAt(x, y);
+          }
+        }
+      }
       for (const layer of this.mapLayersByGroup['2'] ?? []) {
-        if (layer.getTileAt(15, 13)?.index === 205) layer.removeTileAt(15, 13);
+        for (let y = 0; y < this.mapHeight; y++) for (let x = 0; x < this.mapWidth; x++) {
+          const tile = layer.getTileAt(x, y);
+          const isCircledPad = tile?.index === 93 && LITTLEROOT_REMOVED_PAD_TILES.has(`${x},${y}`);
+          if (tile?.index === 659 || isCircledPad || (x === 15 && y === 13 && tile?.index === 205)) {
+            layer.removeTileAt(x, y);
+          }
+        }
       }
       this.collisionLayer.removeTileAt(15, 13);
     }
     if (locationId === STATION.location) this.createStation();
     if (locationId === 'littleroot') this.createLabBeacon();
-    if (locationId === 'littleroot') this.plazaArt = buildLittlerootPlaza(this, TILE, this.mapHeight);
+    if (locationId === 'littleroot') this.plazaArt = buildLittlerootPlaza(this, TILE, this.mapWidth, this.mapHeight);
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE);
     this.updateLocationLabel();
   }
