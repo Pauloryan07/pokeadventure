@@ -221,7 +221,7 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
 
     cb.announceMove(`${enemy.pokemon.nickname.toUpperCase()}: ${chosenMove.name.toUpperCase()}`);
     state.enemyAi.moveCooldowns[chosenMove.id] = moveCooldown;
-    state.enemyAi.basicCd = 0.75;
+    state.enemyAi.basicCd = 0.45;
     state.enemyAi.activeMoveId = null;
     return;
   }
@@ -257,7 +257,7 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
 
     cb.announceMove(`${enemy.pokemon.nickname.toUpperCase()}: ${chosenMove.name.toUpperCase()}`);
     state.enemyAi.moveCooldowns[chosenMove.id] = moveCooldown;
-    state.enemyAi.basicCd = 0.75;
+    state.enemyAi.basicCd = 0.45;
     state.enemyAi.activeMoveId = null;
     return;
   }
@@ -285,7 +285,7 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
     });
     cb.announceMove(`${enemy.pokemon.nickname.toUpperCase()}: ${chosenMove.name.toUpperCase()}`);
     state.enemyAi.moveCooldowns[chosenMove.id] = moveCooldown;
-    state.enemyAi.basicCd = 0.75;
+    state.enemyAi.basicCd = 0.45;
     state.enemyAi.activeMoveId = null;
     return;
   }
@@ -311,7 +311,7 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
     });
     cb.announceMove(`${enemy.pokemon.nickname.toUpperCase()}: ${chosenMove.name.toUpperCase()}`);
     state.enemyAi.moveCooldowns[chosenMove.id] = moveCooldown;
-    state.enemyAi.basicCd = 0.75;
+    state.enemyAi.basicCd = 0.45;
     state.enemyAi.activeMoveId = null;
   }
 }

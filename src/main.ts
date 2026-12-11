@@ -29,11 +29,11 @@ import {
   type PokecenterInteriorHandles,
 } from './pokecenterInterior';
 import {
-  buildOldaleApproach,
   LITTLEROOT_LAB_DOOR,
   prepareStartingMap,
   STARTING_PORTALS,
 } from './littlerootPlaza';
+import { stylizeHoennMap } from './overworldArt';
 import {
   ALL_STARTER_OPTIONS,
   STARTER_GENERATIONS,
@@ -53,7 +53,7 @@ const TILE = SOURCE_TILE * MAP_SCALE;
 const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 576;
 const OVERWORLD_CAMERA_DISTANCE = 0.8;
-const POKEMON_DISPLAY_SIZE = 86;
+const POKEMON_DISPLAY_SIZE = 62;
 const MAP_FADE_MS = 180;
 const LOADING_SCREEN_URL = '/anims/Poke%20Adventure%20%E2%80%93%20Tela%20de%20carregamento.html';
 const BACKGROUND_MUSIC_URL = new URL('../sounds/Chill & Relaxing Pokémon Music Mix.mp3', import.meta.url).href;
@@ -203,7 +203,13 @@ const WILD_BY_LOCATION: Record<string, number[]> = {
   route134: [278, 72, 370],
 };
 
-type Roamer = { speciesId: number; sprite: Phaser.GameObjects.Sprite; tiles: { x: number; y: number }[]; nextMove?: Phaser.Time.TimerEvent };
+type Roamer = {
+  speciesId: number;
+  container: Phaser.GameObjects.Container;
+  sprite: Phaser.GameObjects.Sprite;
+  tiles: { x: number; y: number }[];
+  nextMove?: Phaser.Time.TimerEvent;
+};
 
 type TrainerSpec = {
   id: string;
@@ -360,6 +366,7 @@ class RouteScene extends Phaser.Scene {
   private mapLayersByGroup: Record<string, Phaser.Tilemaps.TilemapLayer[]> = {};
   private collisionLayer!: Phaser.Tilemaps.TilemapLayer;
   private grassLayer?: Phaser.Tilemaps.TilemapLayer;
+  private tallGrassTiles = new Set<string>();
   private wildPokemon: Roamer[] = [];
   private trainers: ActiveTrainer[] = [];
   private locationLabel!: Phaser.GameObjects.Text;
@@ -392,7 +399,7 @@ class RouteScene extends Phaser.Scene {
 
   create() {
     this.battleOverlay = new BattleArena('battle-root');
-    this.cameras.main.setBackgroundColor('#70ae49');
+    this.cameras.main.setBackgroundColor('#3b8233');
     this.scale.on('resize', () => this.updateMapZoom());
     this.prepareCharacterSheets();
     this.createPlayerAnimations();
@@ -1638,6 +1645,7 @@ class RouteScene extends Phaser.Scene {
     this.mapLayers = [];
     this.mapLayersByGroup = {};
     this.grassLayer = undefined;
+    this.tallGrassTiles.clear();
     this.clearWildPokemon();
     this.clearTrainers();
     this.location = locationId;
@@ -1679,15 +1687,31 @@ class RouteScene extends Phaser.Scene {
         }
       }
     }
+    if (locationId === STATION.location) this.createStation();
     if (locationId === 'littleroot' || locationId === 'route101') {
-      const { art, grassLayer } = prepareStartingMap(
+      const { art, grassLayer, tallGrassCells } = prepareStartingMap(
         locationId, this, TILE, this.mapWidth, this.mapHeight, this.mapLayers, this.collisionLayer, GRASS_INDEX,
       );
       this.mapArt = art;
       this.grassLayer = grassLayer;
+      this.tallGrassTiles = tallGrassCells;
+    } else {
+      const { art, tallGrassCells } = stylizeHoennMap({
+        locationId,
+        scene: this,
+        tileSize: TILE,
+        mapWidth: this.mapWidth,
+        mapHeight: this.mapHeight,
+        layersByGroup: this.mapLayersByGroup,
+        collisionLayer: this.collisionLayer,
+        grassIndex: GRASS_INDEX,
+        extraDirtRects: locationId === 'oldale'
+          ? [{ x: 8, y: this.mapHeight - 2, w: 3, h: 2 }]
+          : undefined,
+      });
+      this.mapArt = art;
+      this.tallGrassTiles = tallGrassCells;
     }
-    if (locationId === 'oldale') this.mapArt = [buildOldaleApproach(this, TILE, this.mapWidth, this.mapHeight)];
-    if (locationId === STATION.location) this.createStation();
     if (locationId === 'littleroot') this.createLabBeacon();
     this.setOverworldCameraBounds();
     this.updateMapZoom();
@@ -1800,9 +1824,10 @@ class RouteScene extends Phaser.Scene {
     const platformY = (STATION.doorFrontY - STATION.y) * TILE;
     const trackY = (STATION.trackY - STATION.y) * TILE;
 
-    // Sandy approach lines up with the door and stays open across the tracks.
-    g.fillStyle(0xc9ad72).fillRect(localX(STATION.doorX) + 12, platformY, 24, (STATION.trackY - STATION.doorFrontY + 3) * TILE);
-    g.fillStyle(0xd9c68f).fillRect(localX(STATION.doorX) + 16, platformY, 16, (STATION.trackY - STATION.doorFrontY + 3) * TILE);
+    // Sandy approach harmonized with battle arena ROUTE_COLORS palette.
+    g.fillStyle(0x9d814b).fillRect(localX(STATION.doorX) + 9, platformY, 30, (STATION.trackY - STATION.doorFrontY + 3) * TILE);
+    g.fillStyle(0xd0ae6f).fillRect(localX(STATION.doorX) + 12, platformY, 24, (STATION.trackY - STATION.doorFrontY + 3) * TILE);
+    g.fillStyle(0xdfc383).fillRect(localX(STATION.doorX) + 16, platformY, 16, (STATION.trackY - STATION.doorFrontY + 3) * TILE);
 
     // Horizontal track, sleepers, and twin rails; the crossing at the door is walkable.
     const railX = localX(STATION.trackStartX);
@@ -1841,10 +1866,12 @@ class RouteScene extends Phaser.Scene {
     }).setOrigin(0.5));
     g.fillStyle(0x49392e).fillRect(signX + 22, platformY + 18, 5, 17);
 
-    // Small Hoenn-style station facade with a centered south-facing door.
+    // Small Hoenn-style station facade with ground contact shadow matching battle lighting.
     const buildingWidth = STATION.width * TILE;
     const buildingHeight = STATION.height * TILE;
-    g.fillStyle(0x243a3c).fillRect(-8, 37, buildingWidth + 16, buildingHeight - 29);
+    g.fillStyle(0x0a1a0e, 0.28).fillRect(-10, buildingHeight - 4, buildingWidth + 20, 14);
+    g.fillStyle(0x08140c, 0.34).fillRect(-6, buildingHeight - 2, buildingWidth + 12, 8);
+    g.fillStyle(0x16202a).fillRect(-8, 37, buildingWidth + 16, buildingHeight - 29);
     g.fillStyle(0x9b6246).fillRect(-4, 34, buildingWidth + 8, 52);
     g.fillStyle(0xb87950).fillRect(8, 39, buildingWidth - 16, 40);
     g.fillStyle(0x354c55).fillRect(4, 78, buildingWidth - 8, buildingHeight - 78);
@@ -1942,14 +1969,15 @@ class RouteScene extends Phaser.Scene {
   }
 
   private createPlayer(x: number, y: number) {
-    // Feet are the sprite anchor; the small shadow stays tucked against the ground.
-    const shadow = this.add.ellipse(0, -13, 18, 6, 0x243a29, 0.3);
+    // Feet are the sprite anchor; dual-layer ground shadow matches the battle arena standard.
+    const outerShadow = this.add.ellipse(1, -11, 28, 9, 0x0a1a0e, 0.22);
+    const innerShadow = this.add.ellipse(0, -11, 19, 6, 0x08140c, 0.36);
     const figure = this.add.sprite(0, 0, 'player-brendan', 0)
       .setDisplaySize(TILE, TILE * 2).setOrigin(0.5, 1);
     this.playerSprite = figure;
     this.gridX = Math.floor(x / TILE);
     this.gridY = Math.floor(y / TILE);
-    this.player = this.add.container(x, y + TILE / 2, [shadow, figure]).setDepth(5);
+    this.player = this.add.container(x, y + TILE / 2, [outerShadow, innerShadow, figure]).setDepth(5);
   }
 
   update() {
@@ -2053,7 +2081,7 @@ class RouteScene extends Phaser.Scene {
       if (!this.isMovementKeyDown()) this.stopPlayer();
       if (this.inBuildingInterior) return;
       const metWild = this.wildPokemon.find((wild) =>
-        Math.floor(wild.sprite.x / TILE) === this.gridX && Math.floor(wild.sprite.y / TILE) === this.gridY
+        Math.floor(wild.container.x / TILE) === this.gridX && Math.floor(wild.container.y / TILE) === this.gridY
       );
       if (metWild && this.hasStarter()) {
         this.openBattle(metWild.speciesId);
@@ -2171,7 +2199,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private isInGrass(x: number, y: number) {
-    return this.grassLayer?.getTileAt(x, y)?.index === GRASS_INDEX;
+    return this.tallGrassTiles.has(`${x},${y}`) || this.grassLayer?.getTileAt(x, y)?.index === GRASS_INDEX;
   }
 
   private changeLocation(location: LocationId, entry: Side, sourceAlong: number, sourceEdgeLength: number) {
@@ -2301,40 +2329,74 @@ class RouteScene extends Phaser.Scene {
       const canAnimate = this.anims.exists(animation) && (
         !(renderer instanceof Phaser.Renderer.WebGL.WebGLRenderer) || sheet.width <= renderer.getMaxTextureSize()
       );
-      const sprite = this.add.sprite(start.x * TILE + TILE / 2, start.y * TILE + TILE / 2,
-        canAnimate ? `pokemon-walk-${id}` : `pokemon-${id}`)
-        .setDisplaySize(POKEMON_DISPLAY_SIZE, POKEMON_DISPLAY_SIZE).setOrigin(0.5, 0.74).setDepth(2.5);
+      const wx = start.x * TILE + TILE / 2;
+      const wy = start.y * TILE + TILE * 0.72;
+      // Sombra dupla de solo + escala proporcional unificada ao padrão da arena de batalha
+      const outerShadow = this.add.ellipse(1, 3, 30, 10, 0x0a1a0e, 0.22);
+      const innerShadow = this.add.ellipse(0, 3, 21, 7, 0x08140c, 0.36);
+      const sprite = this.add.sprite(0, 5, canAnimate ? `pokemon-walk-${id}` : `pokemon-${id}`)
+        .setDisplaySize(POKEMON_DISPLAY_SIZE, POKEMON_DISPLAY_SIZE)
+        .setOrigin(0.5, 0.84);
       if (canAnimate) sprite.play(animation);
-      const roamer = { speciesId: id, sprite, tiles };
+      const container = this.add.container(wx, wy, [outerShadow, innerShadow, sprite])
+        .setDepth(4 + start.y / Math.max(1, this.mapHeight));
+      const roamer: Roamer = { speciesId: id, container, sprite, tiles };
       this.wildPokemon.push(roamer);
       this.wander(roamer);
     });
   }
 
   private wander(roamer: Roamer) {
-    if (!roamer.sprite.active || !roamer.tiles.length) return;
-    const currentX = Math.floor(roamer.sprite.x / TILE);
-    const currentY = Math.floor(roamer.sprite.y / TILE);
+    if (!roamer.container.active || !roamer.sprite.active || !roamer.tiles.length) return;
+    this.tweens.killTweensOf(roamer.sprite);
+    roamer.sprite.setDisplaySize(POKEMON_DISPLAY_SIZE, POKEMON_DISPLAY_SIZE).setY(5);
+
+    const currentX = Math.floor(roamer.container.x / TILE);
+    const currentY = Math.floor(roamer.container.y / TILE);
     const nearby = roamer.tiles.filter((tile) => Math.abs(tile.x - currentX) + Math.abs(tile.y - currentY) === 1);
     const destination = Phaser.Utils.Array.GetRandom(nearby.length ? nearby : roamer.tiles);
     const x = destination.x * TILE + TILE / 2;
-    const y = destination.y * TILE + TILE / 2;
-    roamer.sprite.setFlipX(x > roamer.sprite.x);
+    const y = destination.y * TILE + TILE * 0.72;
+    roamer.sprite.setFlipX(x > roamer.container.x);
     const duration = Phaser.Math.Between(1600, 2400);
+    const baseSX = roamer.sprite.scaleX;
+    const baseSY = roamer.sprite.scaleY;
+
+    // Squash-and-stretch + leve salto rítmico igual à animação RUN da batalha
     this.tweens.add({
       targets: roamer.sprite,
-      scaleX: roamer.sprite.scaleX * 1.04,
-      scaleY: roamer.sprite.scaleY * 0.94,
-      duration: 180,
+      scaleX: baseSX * 1.05,
+      scaleY: baseSY * 0.94,
+      y: 2,
+      duration: 185,
       yoyo: true,
-      repeat: Math.max(3, Math.floor(duration / 360) - 1),
+      repeat: Math.max(3, Math.floor(duration / 370) - 1),
       ease: 'Sine.inOut',
     });
     this.tweens.add({
-      targets: roamer.sprite, x, y,
+      targets: roamer.container,
+      x,
+      y,
       duration,
       ease: 'Sine.inOut',
+      onUpdate: () => {
+        if (!roamer.container.active) return;
+        roamer.container.setDepth(4 + (roamer.container.y / TILE) / Math.max(1, this.mapHeight));
+      },
       onComplete: () => {
+        if (!roamer.container.active || !roamer.sprite.active) return;
+        this.tweens.killTweensOf(roamer.sprite);
+        roamer.sprite.setDisplaySize(POKEMON_DISPLAY_SIZE, POKEMON_DISPLAY_SIZE).setY(5);
+        // Respiração orgânica estilo Emerald enquanto o Pokémon aguarda na grama
+        this.tweens.add({
+          targets: roamer.sprite,
+          scaleX: baseSX * 0.975,
+          scaleY: baseSY * 1.032,
+          duration: 520,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.inOut',
+        });
         roamer.nextMove = this.time.delayedCall(Phaser.Math.Between(1100, 2100), () => {
           roamer.nextMove = undefined;
           this.wander(roamer);
@@ -2346,14 +2408,16 @@ class RouteScene extends Phaser.Scene {
   private clearWildPokemon() {
     for (const wild of this.wildPokemon) {
       wild.nextMove?.remove();
+      this.tweens.killTweensOf(wild.container);
       this.tweens.killTweensOf(wild.sprite);
-      wild.sprite.destroy();
+      wild.container.destroy(true);
     }
     this.wildPokemon = [];
   }
 
   private clearTrainers() {
     for (const trainer of this.trainers) {
+      this.tweens.killTweensOf(trainer.container.list);
       trainer.container.destroy(true);
     }
     this.trainers = [];
@@ -2380,20 +2444,45 @@ class RouteScene extends Phaser.Scene {
     for (const spec of specs) {
       const pos = this.findNearestWalkable(spec.x, spec.y);
       const px = pos.x * TILE + TILE / 2;
-      const py = pos.y * TILE + TILE / 2;
-      const shadow = this.add.ellipse(0, 14, 24, 9, 0x243a29, 0.35);
-      const figure = this.add.sprite(0, -TILE / 2, 'player-brendan', 0)
+      const py = (pos.y + 1) * TILE;
+      const charDef = getCharacter(spec.character ?? 'youngster');
+      const textures = resolveSprites(this.textures, charDef);
+      const outerShadow = this.add.ellipse(1, -11, 28, 9, 0x0a1a0e, 0.22);
+      const innerShadow = this.add.ellipse(0, -11, 19, 6, 0x08140c, 0.36);
+      const figure = this.add.sprite(0, 0, textures.walk, charDef.frames.down[0])
         .setDisplaySize(TILE, TILE * 2)
-        .setTint(spec.tint);
-      const badgeBg = this.add.circle(0, -TILE - 12, 10, 0xdc2626, 0.95).setStrokeStyle(1.5, 0xffffff);
-      const badgeText = this.add.text(0, -TILE - 12, '!', {
+        .setOrigin(0.5, 1);
+      // Aplica tint apenas em fallback (quando usa o próprio spritesheet, preserva as cores originais da batalha)
+      if (textures.walk === 'player-brendan' && charDef.id !== 'brendan') {
+        figure.setTint(spec.tint);
+      }
+      const badgeBg = this.add.circle(0, -TILE * 2 + 2, 10, 0xdc2626, 0.96).setStrokeStyle(1.5, 0xfef3c7);
+      const badgeText = this.add.text(0, -TILE * 2 + 2, '!', {
         fontFamily: 'monospace',
-        fontSize: '15px',
+        fontSize: '14px',
         fontStyle: 'bold',
         color: '#ffffff',
       }).setOrigin(0.5);
-      const container = this.add.container(px, py, [shadow, figure, badgeBg, badgeText])
+      const container = this.add.container(px, py, [outerShadow, innerShadow, figure, badgeBg, badgeText])
         .setDepth(4 + pos.y / Math.max(1, this.mapHeight));
+
+      // Respiração sutil estilo batalha ancorada nos pés e flutuação do indicador '!'
+      this.tweens.add({
+        targets: figure,
+        scaleY: figure.scaleY * 1.025,
+        duration: 720,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.inOut',
+      });
+      this.tweens.add({
+        targets: [badgeBg, badgeText],
+        y: -TILE * 2 - 4,
+        duration: 620,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.inOut',
+      });
 
       this.trainers.push({
         ...spec,
@@ -2728,8 +2817,9 @@ class RouteScene extends Phaser.Scene {
     this.savedOverworldPosition = { x: this.gridX, y: this.gridY, width: this.mapWidth, height: this.mapHeight };
     for (const layer of this.mapLayers) layer.setVisible(false);
     for (const art of this.mapArt) art.setVisible(false);
-    for (const wild of this.wildPokemon) wild.sprite.setVisible(false);
+    for (const wild of this.wildPokemon) wild.container.setVisible(false);
     for (const trainer of this.trainers) trainer.container.setVisible(false);
+    this.stationArt?.setVisible(false);
     this.labBeacon?.setVisible(false);
 
     const isLab = title === 'LABORATÓRIO';
@@ -2846,8 +2936,9 @@ class RouteScene extends Phaser.Scene {
     this.savedOverworldPosition = undefined;
     for (const layer of this.mapLayers) if (layer !== this.collisionLayer) layer.setVisible(true);
     for (const art of this.mapArt) art.setVisible(true);
-    for (const wild of this.wildPokemon) wild.sprite.setVisible(true);
+    for (const wild of this.wildPokemon) wild.container.setVisible(true);
     for (const trainer of this.trainers) trainer.container.setVisible(true);
+    this.stationArt?.setVisible(true);
     this.labBeacon?.setVisible(true);
     this.setOverworldCameraBounds();
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
@@ -3953,7 +4044,9 @@ new Phaser.Game({
   width: VIEW_WIDTH,
   height: VIEW_HEIGHT,
   pixelArt: true,
-  backgroundColor: '#83ad69',
+  antialias: false,
+  roundPixels: true,
+  backgroundColor: '#3b8233',
   scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: [RouteScene],
 });

@@ -739,6 +739,7 @@ export const MOVES_DB: Record<string, MoveDefinition> = {
     category: 'physical',
     power: 60,
     accuracy: 100,
+    cooldown: 1.5,
     description: 'Desfere dois chutes rápidos consecutivos no oponente.',
   },
   'karate-chop': {
@@ -2278,10 +2279,10 @@ export function getMoveById(moveId: string): MoveDefinition | undefined {
 
 /**
  * Calcula o tempo de recarga (cooldown em segundos) proporcional à força (`power`) do ataque:
- * - Fracos/básicos (power 15–40): 1.5s a 2.5s
- * - Médios (power 50–75): 4.0s a 6.0s
- * - Fortes (power 80–95+): 8.0s a 10.0s (power 95+ = 10.0s)
- * - Status (category: 'status'): 3.0s a 5.0s conforme o impacto do efeito
+ * - Fracos/básicos (power 15–45): 0.6s a 1.5s (ex.: Ember/Scratch/Tackle power 40 -> 1.1s)
+ * - Médios (power 50–80): 2.0s a 4.5s (ex.: Bite -> 2.8s, Slash/Headbutt -> 3.7s)
+ * - Muito fortes (power > 80): 8.0s a 10.0s (power 95+ -> 10.0s)
+ * - Status (category: 'status'): 2.0s a 3.5s conforme o impacto do efeito
  */
 export function getMoveCooldown(move: MoveDefinition): number {
   if (typeof move.cooldown === 'number' && move.cooldown > 0) {
@@ -2290,42 +2291,38 @@ export function getMoveCooldown(move: MoveDefinition): number {
 
   if (move.category === 'status' || move.power <= 0) {
     const eff = move.effect;
-    if (!eff) return 3.0;
-    if (eff.kind === 'HEAL') return 5.0;
-    if (eff.kind === 'STATUS') return 4.5;
-    if (eff.kind === 'CRIT_UP' || Math.abs(eff.stages ?? 1) >= 2) return 4.0;
-    if (eff.kind === 'STAT_SELF') return 3.5;
-    return 3.0;
+    if (!eff) return 2.0;
+    if (eff.kind === 'HEAL') return 3.5;
+    if (eff.kind === 'STATUS') return 3.2;
+    if (eff.kind === 'CRIT_UP' || Math.abs(eff.stages ?? 1) >= 2) return 2.8;
+    if (eff.kind === 'STAT_SELF') return 2.4;
+    return 2.0;
   }
 
   const p = move.power;
   let seconds: number;
-  if (p <= 40) {
-    // 15..40 -> 1.5s..2.5s
-    const t = Math.max(0, Math.min(1, (p - 15) / 25));
-    seconds = 1.5 + t * 1.0;
+  if (p <= 45) {
+    // 15..45 -> 0.6s..1.3s (power 40 = 1.1s)
+    const t = Math.max(0, Math.min(1, (p - 15) / 30));
+    seconds = 0.6 + t * 0.65;
   } else if (p < 50) {
-    // 40..50 -> 2.5s..4.0s
-    const t = (p - 40) / 10;
-    seconds = 2.5 + t * 1.5;
-  } else if (p <= 75) {
-    // 50..75 -> 4.0s..6.0s
-    const t = (p - 50) / 25;
-    seconds = 4.0 + t * 2.0;
-  } else if (p < 80) {
-    // 75..80 -> 6.0s..8.0s
-    const t = (p - 75) / 5;
-    seconds = 6.0 + t * 2.0;
+    // Transição suave 45..50 -> 1.3s..2.0s
+    const t = (p - 45) / 5;
+    seconds = 1.3 + t * 0.7;
+  } else if (p <= 80) {
+    // 50..80 -> 2.0s..4.5s
+    const t = (p - 50) / 30;
+    seconds = 2.0 + t * 2.5;
   } else if (p < 95) {
-    // 80..95 -> 8.0s..10.0s
-    const t = (p - 80) / 15;
+    // 81..95 -> 8.0s..10.0s
+    const t = Math.max(0, Math.min(1, (p - 81) / 14));
     seconds = 8.0 + t * 2.0;
   } else {
     // 95+ -> 10.0s
     seconds = 10.0;
   }
 
-  return Math.min(10, Math.max(1.5, Number(seconds.toFixed(1))));
+  return Math.min(10, Math.max(0.6, Number(seconds.toFixed(1))));
 }
 
 export interface MoveRangeSpec {
@@ -2363,7 +2360,7 @@ export function getMoveRangeSpec(move: MoveDefinition): MoveRangeSpec {
       kind: 'MELEE',
       range,
       spread: Math.PI * 0.62,
-      lungeImpulse: LUNGE_PHYSICAL_MOVES.has(move.id) ? 260 : 0,
+      lungeImpulse: LUNGE_PHYSICAL_MOVES.has(move.id) ? 185 : 0,
     };
   }
   if (move.category === 'special') {

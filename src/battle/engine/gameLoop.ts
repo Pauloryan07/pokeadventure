@@ -43,6 +43,7 @@ import {
 import {
   clamp,
   computeActionDamageResult,
+  computeDashSpeed,
   computeMoveSpeed,
   hitTestProjectileFighter,
   hitTestProjectileObstacles,
@@ -67,9 +68,8 @@ import {
   TeamSide,
 } from './types';
 
-const DASH_COOLDOWN = 2.1;
-const DASH_DURATION = 0.2;
-const DASH_SPEED = 760;
+const DASH_COOLDOWN = 2.0;
+const DASH_DURATION = 0.19;
 
 const HIGH_CRIT_MOVE_IDS = new Set([
   'slash',
@@ -108,7 +108,7 @@ function createFighter(side: TeamSide, rawPokemon: PlayerPokemon, x: number, y: 
     hp,
     trailHp: hp,
     maxHp: Math.max(1, pokemon.max_hp),
-    moveSpeed: computeMoveSpeed(pokemon.speed),
+    moveSpeed: computeMoveSpeed(pokemon.speed, pokemon.species.base_speed),
     dashTimer: 0,
     dashDirX: side === 'PLAYER' ? 1 : -1,
     dashDirY: 0,
@@ -1030,7 +1030,7 @@ export class ArenaGameLoop {
     victor.maxHp = updated.max_hp;
     victor.hp = updated.current_hp;
     victor.trailHp = Math.max(victor.trailHp, victor.hp);
-    victor.moveSpeed = computeMoveSpeed(updated.speed);
+    victor.moveSpeed = computeMoveSpeed(updated.speed, updated.species.base_speed);
 
     const teamIdx = this.state.playerTeam.findIndex((m) => m.id === updated.id);
     if (teamIdx >= 0) {
@@ -1306,8 +1306,9 @@ export class ArenaGameLoop {
 
     if (p.dashTimer > 0) {
       p.dashTimer = Math.max(0, p.dashTimer - dt);
-      p.vx = p.dashDirX * DASH_SPEED;
-      p.vy = p.dashDirY * DASH_SPEED;
+      const dashSpeed = computeDashSpeed(p.moveSpeed);
+      p.vx = p.dashDirX * dashSpeed;
+      p.vy = p.dashDirY * dashSpeed;
       p.visualAngle = Math.atan2(p.dashDirY, p.dashDirX);
       this.dashAfterimageAccum += dt;
       if (this.dashAfterimageAccum >= 0.034) {
@@ -1387,7 +1388,7 @@ export class ArenaGameLoop {
       return;
     }
     const speed = Math.hypot(opp.vx, opp.vy);
-    const targetAngle = speed > 55 ? Math.atan2(opp.vy, opp.vx) : opp.facingAngle;
+    const targetAngle = speed > 26 ? Math.atan2(opp.vy, opp.vx) : opp.facingAngle;
     opp.visualAngle = normalizeAngle(
       opp.visualAngle + normalizeAngle(targetAngle - opp.visualAngle) * Math.min(1, dt * 12)
     );

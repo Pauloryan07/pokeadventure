@@ -65,7 +65,7 @@ export function updateFighterAnimation(
   if (a.hurtTimer > 0) a.hurtTimer = Math.max(0, a.hurtTimer - dt);
 
   const speed = Math.hypot(fighter.vx, fighter.vy);
-  const isMoving = speed > 22;
+  const isMoving = speed > 14;
   const smoothScale = Math.min(1, dt * 18);
 
   // Prioridade de transição de estados: FAINT > HURT > DASH > ATTACK > RUN > IDLE
@@ -132,10 +132,11 @@ export function updateFighterAnimation(
 
   if (isMoving) {
     a.state = 'RUN';
-    fighter.bobPhase += dt * 13.5;
+    const strideRate = 9.5 + clamp(speed / 190, 0, 1) * 5.0;
+    fighter.bobPhase += dt * strideRate;
     const wave = Math.sin(fighter.bobPhase);
     const hop = Math.abs(wave);
-    fighter.z += (hop * 4.8 - fighter.z) * Math.min(1, dt * 20);
+    fighter.z += (hop * 4.4 - fighter.z) * Math.min(1, dt * 20);
 
     // Compressão elástica sutil ao tocar o solo para manter pixel art limpa
     const landingSquash = 1 - hop;
@@ -147,13 +148,13 @@ export function updateFighterAnimation(
     a.offsetY *= Math.max(0, 1 - dt * 18);
 
     // Inclinação sutil na direção do movimento
-    const targetRot = clamp((fighter.vx / Math.max(120, fighter.moveSpeed)) * 0.11, -0.12, 0.12);
+    const targetRot = clamp((fighter.vx / Math.max(95, fighter.moveSpeed)) * 0.11, -0.12, 0.12);
     a.rotation += (targetRot - a.rotation) * Math.min(1, dt * 14);
 
     // Poeira/grama rítmica nos pés
     a.dustTimer -= dt;
     if (a.dustTimer <= 0) {
-      a.dustTimer = 0.15;
+      a.dustTimer = speed > 155 ? 0.16 : 0.21;
       const footX = fighter.x - (fighter.vx / Math.max(1, speed)) * 8;
       const footY = fighter.y + 4;
       onFootstepDust(footX, footY);

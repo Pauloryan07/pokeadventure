@@ -31,7 +31,8 @@ body {
 .status-dot { display: inline-block; width: 7px; height: 7px; margin: 0 6px 1px 0; background: var(--green); box-shadow: 1px 1px 0 #12293e; }
 .game-layout { display: grid; grid-template-columns: minmax(0, 1fr) 286px; gap: 15px; align-items: stretch; }
 .game-frame { position: relative; overflow: hidden; min-width: 0; border: 4px solid var(--ink); background: #4bb7f1; box-shadow: 0 0 0 3px #2e80d1, 7px 7px 0 #07152f, 0 20px 60px #0006; }
-#game { position: relative; width: 100%; aspect-ratio: 5 / 3; overflow: hidden; background: #74a765; }
+#game { position: relative; width: 100%; aspect-ratio: 5 / 3; overflow: hidden; background: #3b8233; }
+#game-viewport canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
 .party-indicator { position: absolute; z-index: 24; top: 51px; right: 13px; width: min(510px, 84vw); padding: 0; background: transparent; pointer-events: none; }
 .party-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
 .party-slot { position: relative; min-width: 0; min-height: 104px; }
