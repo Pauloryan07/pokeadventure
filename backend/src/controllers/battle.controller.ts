@@ -4,7 +4,6 @@ import { battleService } from '../services/battle.service.js';
 import { AppError } from '../utils/errors.js';
 
 const startBattleSchema = z.object({
-  playerTrainerId: z.number().int().positive().optional(),
   opponentType: z.enum(['WILD', 'TRAINER']).optional(),
   opponent_type: z.enum(['WILD', 'TRAINER']).optional(),
   opponentSpeciesId: z.number().int().positive().optional(),
@@ -66,8 +65,9 @@ const finishBattleSchema = z.object({
   summary: z.string().max(400).optional(),
 });
 
-function parseBattleId(raw: string): number {
-  const id = Number(raw);
+function parseBattleId(raw: string | string[]): number {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  const id = Number(value);
   if (!Number.isInteger(id) || id <= 0) {
     throw new AppError('ID de batalha inválido.', 400);
   }
@@ -79,7 +79,7 @@ export class BattleController {
     try {
       const parsed = startBattleSchema.parse(req.body ?? {});
       const state = await battleService.startBattle({
-        playerTrainerId: parsed.playerTrainerId,
+        playerTrainerId: req.auth!.trainerId,
         opponentType: parsed.opponentType ?? parsed.opponent_type,
         opponentSpeciesId: parsed.opponentSpeciesId ?? parsed.opponent_species_id,
         opponentName: parsed.opponentName ?? parsed.opponent_name,
@@ -95,7 +95,7 @@ export class BattleController {
   async getById(req: Request, res: Response, next: NextFunction) {
     try {
       const battleId = parseBattleId(req.params.id);
-      const state = await battleService.getBattleState(battleId);
+      const state = await battleService.getBattleState(battleId, req.auth!.trainerId);
       res.json(state);
     } catch (err) {
       next(err);
@@ -106,7 +106,7 @@ export class BattleController {
     try {
       const battleId = parseBattleId(req.params.id);
       const payload = turnSchema.parse(req.body);
-      const state = await battleService.executeTurn(battleId, payload);
+      const state = await battleService.executeTurn(battleId, payload, req.auth!.trainerId);
       res.json(state);
     } catch (err) {
       next(err);
@@ -117,7 +117,7 @@ export class BattleController {
     try {
       const battleId = parseBattleId(req.params.id);
       const { pokemonId } = z.object({ pokemonId: z.number().int().positive() }).parse(req.body);
-      const state = await battleService.executeTurn(battleId, { action: 'SWITCH', pokemonId });
+      const state = await battleService.executeTurn(battleId, { action: 'SWITCH', pokemonId }, req.auth!.trainerId);
       res.json(state);
     } catch (err) {
       next(err);
@@ -128,7 +128,7 @@ export class BattleController {
     try {
       const battleId = parseBattleId(req.params.id);
       const { itemId } = z.object({ itemId: z.number().int().positive() }).parse(req.body);
-      const state = await battleService.executeTurn(battleId, { action: 'ITEM', itemId });
+      const state = await battleService.executeTurn(battleId, { action: 'ITEM', itemId }, req.auth!.trainerId);
       res.json(state);
     } catch (err) {
       next(err);
@@ -138,7 +138,7 @@ export class BattleController {
   async run(req: Request, res: Response, next: NextFunction) {
     try {
       const battleId = parseBattleId(req.params.id);
-      const state = await battleService.executeTurn(battleId, { action: 'RUN' });
+      const state = await battleService.executeTurn(battleId, { action: 'RUN' }, req.auth!.trainerId);
       res.json(state);
     } catch (err) {
       next(err);
@@ -149,7 +149,7 @@ export class BattleController {
     try {
       const battleId = parseBattleId(req.params.id);
       const payload = finishBattleSchema.parse(req.body);
-      const state = await battleService.finishBattle(battleId, payload);
+      const state = await battleService.finishBattle(battleId, payload, req.auth!.trainerId);
       res.json(state);
     } catch (err) {
       next(err);

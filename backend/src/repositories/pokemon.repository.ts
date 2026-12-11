@@ -289,6 +289,16 @@ export class PokemonRepository {
     );
   }
 
+  async transferToTrainer(pokemonId: number, fromTrainerId: number, toTrainerId: number, slotPosition: number): Promise<boolean> {
+    const result = await execute(
+      `UPDATE player_pokemons
+       SET trainer_id = ?, slot_position = ?, is_active = 0, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND trainer_id = ?`,
+      [toTrainerId, slotPosition, pokemonId, fromTrainerId]
+    );
+    return result.changes > 0;
+  }
+
   async healTrainerTeam(trainerId: number): Promise<void> {
     await execute(
       `UPDATE player_pokemons SET current_hp = max_hp, updated_at = CURRENT_TIMESTAMP WHERE trainer_id = ?`,

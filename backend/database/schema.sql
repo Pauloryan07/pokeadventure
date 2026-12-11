@@ -4,6 +4,31 @@
 
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS game_accounts (
+  trainer_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  password_salt TEXT NOT NULL,
+  trainer_name TEXT,
+  character_id TEXT,
+  gender TEXT CHECK (gender IN ('M', 'F')),
+  profile_image TEXT,
+  money INTEGER NOT NULL DEFAULT 3000 CHECK (money >= 0),
+  discovered_pokemon TEXT NOT NULL DEFAULT '[]',
+  world_state TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  token_hash TEXT PRIMARY KEY,
+  trainer_id INTEGER NOT NULL REFERENCES game_accounts(trainer_id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_trainer ON auth_sessions(trainer_id);
+
 -- 1. Espécies de Pokémon (sincronizadas da PokéAPI)
 CREATE TABLE IF NOT EXISTS pokemon_species (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

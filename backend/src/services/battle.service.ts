@@ -176,17 +176,21 @@ export class BattleService {
       message: introMsg,
     });
 
-    return this.getBattleState(battle.id);
+    return this.getBattleState(battle.id, playerTrainerId);
   }
 
   async getBattleState(
     battleId: number,
+    trainerId?: number,
     turnEvents?: TurnEvent[],
     expRewards?: ExpRewardSummary[],
     pendingEvolutions?: PendingEvolution[]
   ): Promise<BattleStateDTO> {
     const battle = await battleRepository.findById(battleId);
     if (!battle) {
+      throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
+    }
+    if (trainerId !== undefined && battle.player_trainer_id !== trainerId) {
       throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
     }
 
@@ -231,11 +235,12 @@ export class BattleService {
     };
   }
 
-  async executeTurn(battleId: number, input: TurnActionInput): Promise<BattleStateDTO> {
+  async executeTurn(battleId: number, input: TurnActionInput, trainerId: number): Promise<BattleStateDTO> {
     const battle = await battleRepository.findById(battleId);
     if (!battle) {
       throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
     }
+    if (battle.player_trainer_id !== trainerId) throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
 
     if (battle.status !== 'ONGOING') {
       throw new AppError(`Esta batalha já foi encerrada (status: ${battle.status}).`, 400);
@@ -293,7 +298,7 @@ export class BattleService {
         opponentHpAfter: activeOpponent.current_hp,
       });
 
-      return this.getBattleState(battle.id, events, undefined, pendingEvolutions);
+      return this.getBattleState(battle.id, trainerId, events, undefined, pendingEvolutions);
     }
 
     const opponentMove = this.pickOpponentMove(moves);
@@ -508,7 +513,7 @@ export class BattleService {
             playerHpAfter: activePlayer.current_hp,
             opponentHpAfter: activeOpponent.current_hp,
           });
-          return this.getBattleState(battle.id, events, undefined, pendingEvolutions);
+          return this.getBattleState(battle.id, trainerId, events, undefined, pendingEvolutions);
         }
 
         await recordEvent({
@@ -599,12 +604,24 @@ export class BattleService {
         if (battle.opponent_type === 'TRAINER') {
           throw new AppError('Você não pode capturar o Pokémon de outro treinador!', 400);
         }
+        if (playerTeam.length >= 6) {
+          throw new AppError('Seu time está cheio. Libere um espaço antes de capturar outro Pokémon.', 400);
+        }
 
         await inventoryRepository.decrementQuantity(item.id);
         const hpRatio = activeOpponent.current_hp / Math.max(1, activeOpponent.max_hp);
         const catchChance = Math.min(0.95, (item.effect_value / 100) * (1.5 - hpRatio));
 
         if (Math.random() <= catchChance) {
+          const occupiedSlots = new Set(playerTeam.map((pokemon) => pokemon.slot_position));
+          const slotPosition = [1, 2, 3, 4, 5, 6].find((slot) => !occupiedSlots.has(slot)) ?? playerTeam.length + 1;
+          const transferred = await pokemonRepository.transferToTrainer(
+            activeOpponent.id,
+            battle.opponent_trainer_id,
+            battle.player_trainer_id,
+            slotPosition,
+          );
+          if (!transferred) throw new AppError('Não foi possível guardar o Pokémon capturado na sua equipe.', 500);
           await battleRepository.updateState(battle.id, { status: 'PLAYER_WON' });
           await recordEvent({
             actor: 'PLAYER',
@@ -615,7 +632,7 @@ export class BattleService {
             playerHpAfter: activePlayer.current_hp,
             opponentHpAfter: activeOpponent.current_hp,
           });
-          return this.getBattleState(battle.id, events, undefined, pendingEvolutions);
+          return this.getBattleState(battle.id, trainerId, events, undefined, pendingEvolutions);
         }
 
         await recordEvent({
@@ -670,7 +687,7 @@ export class BattleService {
       });
     }
 
-    return this.getBattleState(battle.id, events, undefined, pendingEvolutions);
+    return this.getBattleState(battle.id, trainerId, events, undefined, pendingEvolutions);
   }
 
   async finishBattle(
@@ -683,23 +700,34 @@ export class BattleService {
       defeatedOpponents?: Array<{ opponentPokemonId: number; victorPlayerPokemonId: number }>;
       durationSeconds?: number;
       summary?: string;
-    }
+    },
+    trainerId: number
   ): Promise<BattleStateDTO> {
     const battle = await battleRepository.findById(battleId);
     if (!battle) {
       throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
     }
+    if (battle.player_trainer_id !== trainerId) throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
+
+    const [playerPokemon, opponentPokemon] = await Promise.all([
+      pokemonRepository.findByTrainer(battle.player_trainer_id),
+      pokemonRepository.findByTrainer(battle.opponent_trainer_id),
+    ]);
+    const playerIds = new Set(playerPokemon.map((pokemon) => pokemon.id));
+    const opponentIds = new Set(opponentPokemon.map((pokemon) => pokemon.id));
 
     const wasOngoing = battle.status === 'ONGOING';
 
     if (input.playerTeamHp) {
       for (const entry of input.playerTeamHp) {
+        if (!playerIds.has(entry.id)) continue;
         await pokemonRepository.updateHp(entry.id, entry.currentHp);
       }
     }
 
     if (input.opponentTeamHp) {
       for (const entry of input.opponentTeamHp) {
+        if (!opponentIds.has(entry.id)) continue;
         await pokemonRepository.updateHp(entry.id, entry.currentHp);
       }
     }
@@ -842,7 +870,7 @@ export class BattleService {
       message: input.summary || defaultMsg,
     });
 
-    return this.getBattleState(battle.id, undefined, expRewards, pendingEvolutions);
+    return this.getBattleState(battle.id, trainerId, undefined, expRewards, pendingEvolutions);
   }
 
   private pickOpponentMove(moves: Move[]): Move {

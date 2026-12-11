@@ -6,7 +6,7 @@ async function bootstrap() {
   try {
     await ensureDatabaseReady();
   } catch (err) {
-    console.error('[DB] Erro ao inicializar banco SQLite local:', err);
+    console.error('[DB] Erro ao inicializar banco de dados:', err);
     process.exit(1);
   }
 

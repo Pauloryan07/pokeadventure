@@ -2,12 +2,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import initSqlJs, { Database, SqlValue } from 'sql.js';
+import { Pool } from 'pg';
 import { env } from './env.js';
 
 const require = createRequire(import.meta.url);
 
 let dbInstance: Database | null = null;
 let initPromise: Promise<Database> | null = null;
+const postgresPool = env.databaseUrl ? new Pool({ connectionString: env.databaseUrl }) : null;
+
+function toPostgresPlaceholders(sql: string): string {
+  let parameterIndex = 0;
+  return sql.replace(/\?/g, () => `$${++parameterIndex}`);
+}
+
+export function getPostgresPool(): Pool {
+  if (!postgresPool) {
+    throw new Error('DATABASE_URL não configurada. Informe a URL de conexão do Supabase no backend/.env.');
+  }
+  return postgresPool;
+}
 
 function ensureDirectoryExists(filePath: string) {
   const dir = path.dirname(filePath);
@@ -57,6 +71,11 @@ export async function queryAll<T = Record<string, unknown>>(
   sql: string,
   params: SqlValue[] = []
 ): Promise<T[]> {
+  if (postgresPool) {
+    const result = await postgresPool.query(toPostgresPlaceholders(sql), params);
+    return result.rows as T[];
+  }
+
   const db = await getDatabase();
   const stmt = db.prepare(sql);
   try {
@@ -85,6 +104,19 @@ export async function execute(
   sql: string,
   params: SqlValue[] = []
 ): Promise<{ insertId: number; changes: number }> {
+  if (postgresPool) {
+    const accountInsert = /^\s*INSERT\s+INTO\s+game_accounts\b/i.test(sql);
+    const returnsId = /^\s*INSERT\s+INTO\s+(player_pokemons|battles)\b/i.test(sql);
+    const sqlWithReturning = (returnsId || accountInsert) && !/\bRETURNING\b/i.test(sql)
+      ? `${sql.trim().replace(/;$/, '')} RETURNING ${accountInsert ? 'trainer_id AS id' : 'id'}`
+      : sql;
+    const result = await postgresPool.query(toPostgresPlaceholders(sqlWithReturning), params);
+    return {
+      insertId: Number(result.rows[0]?.id ?? 0),
+      changes: result.rowCount ?? 0,
+    };
+  }
+
   const db = await getDatabase();
   db.run(sql, params);
   const changes = db.getRowsModified();
@@ -102,6 +134,10 @@ export async function execScript(sql: string): Promise<void> {
 }
 
 export async function closeDatabase(): Promise<void> {
+  if (postgresPool) {
+    await postgresPool.end();
+  }
+
   if (dbInstance) {
     persistDatabase(dbInstance);
     dbInstance.close();

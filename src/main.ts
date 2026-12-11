@@ -1,7 +1,8 @@
 import Phaser from 'phaser';
 import { BattleArena } from './battle/engine/BattleArena';
-import { battleApi } from './battle/battleApi';
-import type { PlayerPokemon } from './battle/types';
+import { authApi, battleApi, getAuthToken, type AccountProfile } from './battle/battleApi';
+import { iniciarEncontro } from './battle/wildEncounterIntro';
+import type { BattleStatus, InventoryItem, PlayerPokemon } from './battle/types';
 import {
   buildLabInterior,
   getLabInteractionTarget,
@@ -18,6 +19,7 @@ import {
   POKECENTER_GRID,
   type PokecenterInteriorHandles,
 } from './pokecenterInterior';
+import { buildLittlerootPlaza, isLittlerootPlazaBlocked } from './littlerootPlaza';
 import {
   ALL_STARTER_OPTIONS,
   STARTER_GENERATIONS,
@@ -26,8 +28,8 @@ import {
 } from './starters';
 import './style.css';
 import {
-  BADGES, BAG_POCKETS, CHARACTERS, drawCharacterPortrait, getCharacter, loadTrainer, normalizeCharacterSheet,
-  randomId, randomName, resolveSprites, sanitizeName, saveTrainer,
+  BADGES, CHARACTERS, drawCharacterPortrait, getCharacter, normalizeCharacterSheet,
+  randomName, removeSpriteSheetBackdrop, resolveSprites, sanitizeName,
   type Trainer,
 } from './trainer';
 
@@ -42,9 +44,15 @@ const BATTLE_INTRO_URL = '/anims/Tela%20de%20versus%20pixel%20art.html';
 const BACKGROUND_MUSIC_URL = new URL('../sounds/Chill & Relaxing Pokémon Music Mix.mp3', import.meta.url).href;
 const INTRO_MUSIC_URL = new URL('../sounds/intro.mp3', import.meta.url).href;
 const BATTLE_MUSIC_URL = new URL('../sounds/batlle.mp3', import.meta.url).href;
+const WIN_MUSIC_URL = new URL('../sounds/winmusic.mp3', import.meta.url).href;
+const DEFEAT_MUSIC_URL = new URL('../sounds/defeatmusic.mp3', import.meta.url).href;
 const BUTTON_CLICK_URL = new URL('../sounds/menubuttomclick.mp3', import.meta.url).href;
-const BATTLE_START_URL = new URL('../sounds/battlestart.mp3', import.meta.url).href;
 const GRASS_INDEX = 95; // Phaser preserves Tiled's global tile ID (GID).
+const PROFILE_AVATARS = Array.from({ length: 6 }, (_, index) =>
+  `/assets/profile-avatars/avatar-${String(index + 1).padStart(2, '0')}.png`
+);
+const LITTLEROOT_REMOVED_PAD_TILES = new Set(['5,9', '14,9']);
+const LITTLEROOT_REMOVED_STATIC_SPRITE_TILES = new Set(['5,9']);
 const ROUTE103_DEAD_END_PATH_TILES = new Set([2490, 2714, 2715, 2716]);
 // Compact Hoenn-style station placed above Route 103's existing eastbound trail.
 const STATION = {
@@ -53,7 +61,6 @@ const STATION = {
   signX: 74, signY: 9, benchX: 59, benchY: 9,
 };
 const INTERIOR = { width: 10, height: 8 };
-const MONEY_STORAGE_KEY = 'pokeadventure:money';
 const STARTING_MONEY = 3000;
 const WATER_ROUTES = new Set(['route105', 'route106', 'route107', 'route108', 'route124', 'route125', 'route126', 'route127', 'route128', 'route129', 'route130', 'route131', 'route132', 'route133', 'route134']);
 
@@ -174,11 +181,12 @@ const WILD_BY_LOCATION: Record<string, number[]> = {
   route134: [278, 72, 370],
 };
 
-type Roamer = { sprite: Phaser.GameObjects.Sprite; tiles: { x: number; y: number }[] };
+type Roamer = { speciesId: number; sprite: Phaser.GameObjects.Sprite; tiles: { x: number; y: number }[] };
 
 type TrainerSpec = {
   id: string;
   name: string;
+  character?: string;
   x: number;
   y: number;
   challengeText: string;
@@ -193,13 +201,14 @@ type ActiveTrainer = TrainerSpec & {
 
 type PendingEncounter =
   | { type: 'WILD'; speciesId: number; speciesName: string; level: number }
-  | { type: 'TRAINER'; trainerName: string };
+  | { type: 'TRAINER'; trainerName: string; trainerCharacter?: string };
 
 const TRAINERS_BY_LOCATION: Partial<Record<LocationId, TrainerSpec[]>> = {
   littleroot: [
     {
       id: 'rival-littleroot',
       name: 'Rival May',
+      character: 'may',
       x: 11,
       y: 9,
       challengeText: 'Ei! Antes de sair de Littleroot, vamos testar nossas equipes em uma batalha Pokémon!',
@@ -210,6 +219,7 @@ const TRAINERS_BY_LOCATION: Partial<Record<LocationId, TrainerSpec[]>> = {
     {
       id: 'youngster-101',
       name: 'Jovem Calvin',
+      character: 'youngster',
       x: 10,
       y: 10,
       challengeText: 'Nossos olhares se cruzaram! Quando dois treinadores se encaram, é hora de batalhar!',
@@ -220,6 +230,7 @@ const TRAINERS_BY_LOCATION: Partial<Record<LocationId, TrainerSpec[]>> = {
     {
       id: 'bugcatcher-102',
       name: 'Caçador Rick',
+      character: 'youngster',
       x: 14,
       y: 10,
       challengeText: 'Meus Pokémon da Rota 102 estão prontos! Mostre do que você é capaz!',
@@ -230,6 +241,7 @@ const TRAINERS_BY_LOCATION: Partial<Record<LocationId, TrainerSpec[]>> = {
     {
       id: 'lass-103',
       name: 'Treinadora Tiana',
+      character: 'lass',
       x: 12,
       y: 11,
       challengeText: 'Treinei minha equipe a manhã inteira! Aceita um desafio de treinador?',
@@ -259,10 +271,13 @@ class RouteScene extends Phaser.Scene {
   private interiorOrigin = { x: 0, y: 0 };
   private inventoryOpen = false;
   private inventoryTab: InventoryTab = 'profile';
+  private returnToTitleAfterInventory = false;
+  private fullscreenFallback = false;
   private inventoryScreen?: HTMLElement;
   private inventoryContent?: HTMLElement;
   private partyGrid?: HTMLElement;
   private playerTeam: PlayerPokemon[] = [];
+  private inventoryItems: InventoryItem[] = [];
   private hasChosenStarter = false;
   private starterPokemonName: string | null = null;
   private starterModalOpen = false;
@@ -284,10 +299,19 @@ class RouteScene extends Phaser.Scene {
   private battleIntroScreen?: HTMLElement;
   private battleIntroFrame?: HTMLIFrameElement;
   private trainer?: Trainer;
+  private account?: AccountProfile;
+  private accountReady = false;
+  private introFinished = false;
+  private authRegisterMode = false;
+  private accountReturnScreen: 'customize' | 'title' = 'title';
+  private customizationReturnToAccount = false;
+  private pendingProfileImage: string | null | undefined;
+  private accountSaveTimer?: number;
   private money = STARTING_MONEY;
   private bgMusic?: HTMLAudioElement;
   private battleMusic?: HTMLAudioElement;
-  private battleStartSound?: HTMLAudioElement;
+  private winMusic?: HTMLAudioElement;
+  private defeatMusic?: HTMLAudioElement;
   private buttonClickSound?: HTMLAudioElement;
   private activeMusic?: HTMLAudioElement;
   private hoverAudioContext?: AudioContext;
@@ -300,10 +324,13 @@ class RouteScene extends Phaser.Scene {
   private savedOverworldPosition?: { x: number; y: number; width: number; height: number };
   private frontierInterior?: Phaser.GameObjects.Container;
   private stationArt?: Phaser.GameObjects.Container;
+  private plazaArt: Phaser.GameObjects.GameObject[] = [];
   private battleOpen = false;
   private pendingEncounter: PendingEncounter | null = null;
   private pendingBattleIntro: PendingEncounter | null = null;
-  private battleIntroTimeout?: number;
+  private battlePrepared = false;
+  private battlePreparationPromise?: Promise<boolean>;
+  private wildEncounterCancel?: { cancelar: () => void };
   private messageBox?: Phaser.GameObjects.Container;
   private lastEncounter = 0;
   private lastWildId?: number;
@@ -349,18 +376,18 @@ class RouteScene extends Phaser.Scene {
     this.createPlayerAnimations();
     this.createPokemonAnimations();
     this.createLocationMap('littleroot');
-    this.locationLabel = this.add.text(26, 22, '', {
-      fontFamily: 'monospace', fontSize: '20px', color: '#f3f3d8',
-      backgroundColor: '#203c32dd', padding: { x: 10, y: 7 },
+    this.locationLabel = this.add.text(18, 104, '', {
+      fontFamily: 'monospace', fontSize: '12px', color: '#f3f3d8',
+      backgroundColor: '#07152fe8', padding: { x: 8, y: 6 },
     }).setDepth(20).setScrollFactor(0);
     this.updateLocationLabel();
-    this.runStateLabel = this.add.text(VIEW_WIDTH - 168, 22, 'CORRIDA OFF', {
-      fontFamily: 'monospace', fontSize: '17px', color: '#f3f3d8',
-      backgroundColor: '#203c32dd', padding: { x: 9, y: 7 },
+    this.runStateLabel = this.add.text(VIEW_WIDTH - 18, 18, 'CORRIDA OFF', {
+      fontFamily: 'monospace', fontSize: '12px', color: '#f3f3d8',
+      backgroundColor: '#07152fe8', padding: { x: 8, y: 5 },
     }).setOrigin(1, 0).setDepth(20).setScrollFactor(0);
     this.positionHudLabels();
-    // Start beside the house path, not on top of the fixed map-person marker.
-    this.createPlayer(10 * TILE + TILE / 2, 13 * TILE + TILE / 2);
+    // Start on the south path into Littleroot's new central plaza.
+    this.createPlayer(14 * TILE + TILE / 2, 17 * TILE + TILE / 2);
     this.setupTitleMenu();
 
     if (this.input.keyboard) {
@@ -406,7 +433,7 @@ class RouteScene extends Phaser.Scene {
         if (!this.gameStarted) return;
         this.menuOpen = !this.menuOpen;
         this.titleScreen?.classList.toggle('is-hidden', !this.menuOpen);
-        if (this.startButton) this.startButton.textContent = 'VOLTAR AO JOGO';
+        this.setStartButtonLabel('VOLTAR AO JOGO');
       });
     }
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE);
@@ -430,17 +457,41 @@ class RouteScene extends Phaser.Scene {
       if (event.origin !== window.location.origin) return;
       if (event.source === openingFrame?.contentWindow && event.data?.type === 'pokeadventure:intro-finished') {
         openingFrame.contentWindow?.postMessage({ type: 'pokeadventure:stop-intro-music' }, window.location.origin);
+        openingFrame.src = 'about:blank';
         if (this.openingScreen) this.openingScreen.hidden = true;
-        this.titleScreen?.classList.remove('is-hidden');
+        this.introFinished = true;
         this.menuOpen = true;
         this.startBackgroundMusic();
+        if (this.accountReady) this.showAccountLanding();
+        else {
+          const authScreen = document.getElementById('auth-screen');
+          const status = document.getElementById('auth-status');
+          if (authScreen) authScreen.hidden = false;
+          if (status) status.textContent = 'Verificando sua sessão...';
+        }
       }
       if (event.source === this.loadingFrame?.contentWindow && event.data?.type === 'pokeadventure:loaded') {
         this.finishLoading();
       }
-      if (event.source === this.battleIntroFrame?.contentWindow && event.data?.type === 'pokeadventure:battle-intro-finished') {
-        this.finishBattleIntro();
+      if (event.source === this.battleIntroFrame?.contentWindow) {
+        if (event.data?.type === 'pokeadventure:battle-intro-ready') {
+          void this.preparePendingBattle().then((ready) => {
+            if (ready) {
+              this.battleIntroFrame?.contentWindow?.postMessage(
+                { type: 'pokeadventure:continue-battle-intro' }, window.location.origin
+              );
+            } else {
+              this.dismissBattleIntroAfterError();
+            }
+          });
+        } else if (event.data?.type === 'pokeadventure:battle-intro-finished') {
+          this.finishBattleIntro();
+        }
       }
+    });
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement) this.fullscreenFallback = false;
+      this.syncFullscreenControls();
     });
     this.startButton = document.getElementById('start-button') as HTMLButtonElement | null ?? undefined;
     const helpButton = document.getElementById('help-button') as HTMLButtonElement | null;
@@ -460,9 +511,6 @@ class RouteScene extends Phaser.Scene {
     document.getElementById('starter-close')?.addEventListener('click', () => this.closeStarterModal());
     document.getElementById('starter-cancel')?.addEventListener('click', () => this.closeStarterModal());
     document.getElementById('starter-confirm')?.addEventListener('click', () => void this.confirmStarterSelection());
-    void this.refreshPartyIndicator();
-    this.loadMoney();
-    this.trainer = loadTrainer();
     this.selectedCharacter = this.trainer?.character ?? 'brendan';
     this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
     this.updateTrainerDisplays();
@@ -470,7 +518,7 @@ class RouteScene extends Phaser.Scene {
     this.renderGenderOptions();
     this.renderCharacterGrid();
     document.getElementById('customize-button')?.addEventListener('click', () => this.openCustomization(false));
-    document.getElementById('trainer-chip')?.addEventListener('click', () => this.openCustomization(false));
+    document.getElementById('trainer-chip')?.addEventListener('click', () => this.openAccountScreen('title'));
     document.getElementById('random-name')?.addEventListener('click', () => {
       const input = document.getElementById('trainer-name') as HTMLInputElement | null;
       if (input) input.value = randomName();
@@ -486,12 +534,96 @@ class RouteScene extends Phaser.Scene {
           this.selectedCharacter = CHARACTERS.find((character) => character.gender === gender)?.id ?? this.selectedCharacter;
         }
         this.renderGenderOptions();
+        this.renderAccountGenderOptions();
         this.renderCharacterGrid();
+        this.renderAccountCharacterGrid();
         this.updateNamePreview();
+        this.updateAccountCharacterPreview();
+      });
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-customize-tab]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const tab = button.dataset.customizeTab;
+        if (tab === 'profile' || tab === 'character') this.setCustomizeTab(tab);
       });
     });
     document.getElementById('customize-cancel')?.addEventListener('click', () => this.closeCustomization());
-    document.getElementById('customize-confirm')?.addEventListener('click', () => this.confirmCustomization());
+    document.getElementById('customize-confirm')?.addEventListener('click', () => void this.confirmCustomization());
+    document.getElementById('customize-account')?.addEventListener('click', () => this.openAccountScreen('customize'));
+    document.getElementById('customize-randomize')?.addEventListener('click', () => {
+      const choices = CHARACTERS.filter((character) => character.gender === this.selectedGender);
+      const choice = Phaser.Utils.Array.GetRandom(choices);
+      if (!choice) return;
+      this.selectedCharacter = choice.id;
+      this.renderCharacterGrid();
+      this.renderAccountCharacterGrid();
+      this.updateNamePreview();
+      this.updateAccountCharacterPreview();
+    });
+    document.getElementById('auth-form')?.addEventListener('submit', (event) => void this.submitAuth(event));
+    document.querySelectorAll<HTMLButtonElement>('[data-auth-mode]').forEach((button) => {
+      button.addEventListener('click', () => this.setAuthMode(button.dataset.authMode === 'register'));
+    });
+    document.getElementById('account-save')?.addEventListener('click', () => void this.saveAccountSettings());
+    document.getElementById('account-logout')?.addEventListener('click', () => void this.signOut());
+    document.getElementById('account-back')?.addEventListener('click', () => this.closeAccountScreen());
+    document.getElementById('account-edit-trainer')?.addEventListener('click', () => this.editTrainerFromAccount());
+    document.querySelectorAll<HTMLButtonElement>('[data-focus-account-email]').forEach((button) => {
+      button.addEventListener('click', () => {
+        this.setAccountTab('profile');
+        (document.getElementById('account-new-email') as HTMLInputElement | null)?.focus();
+      });
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-account-tab]').forEach((button) => {
+      button.addEventListener('click', () => this.setAccountTab(button.dataset.accountTab === 'character' ? 'character' : 'profile'));
+    });
+    document.getElementById('account-character-name')?.addEventListener('input', () => this.updateAccountCharacterPreview());
+    document.querySelectorAll<HTMLButtonElement>('[data-account-gender]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const gender = button.dataset.accountGender;
+        if (gender !== 'M' && gender !== 'F') return;
+        this.selectedGender = gender;
+        if (getCharacter(this.selectedCharacter).gender !== gender) {
+          this.selectedCharacter = CHARACTERS.find((character) => character.gender === gender)?.id ?? this.selectedCharacter;
+        }
+        this.renderAccountGenderOptions();
+        this.renderCharacterGrid();
+        this.renderAccountCharacterGrid();
+        this.updateAccountCharacterPreview();
+      });
+    });
+    document.getElementById('account-character-random-name')?.addEventListener('click', () => {
+      const input = document.getElementById('account-character-name') as HTMLInputElement | null;
+      if (input) input.value = randomName();
+      this.updateAccountCharacterPreview();
+    });
+    document.getElementById('account-character-save')?.addEventListener('click', () => void this.confirmAccountCharacter());
+    const openSettings = () => {
+      this.inventoryTab = 'settings';
+      this.returnToTitleAfterInventory = Boolean(this.titleScreen && !this.titleScreen.classList.contains('is-hidden'));
+      this.titleScreen?.classList.add('is-hidden');
+      this.openInventory();
+    };
+    document.getElementById('menu-settings-button')?.addEventListener('click', openSettings);
+    document.getElementById('menu-settings-gear')?.addEventListener('click', openSettings);
+    document.getElementById('game-settings-button')?.addEventListener('click', openSettings);
+    document.querySelectorAll<HTMLButtonElement>('[data-fullscreen-toggle]').forEach((button) => {
+      button.addEventListener('click', () => void this.toggleFullscreen());
+    });
+    this.syncFullscreenControls();
+    document.querySelectorAll<HTMLButtonElement>('[data-hud-tab]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const tab = button.dataset.hudTab as InventoryTab | undefined;
+        if (!tab) return;
+        this.inventoryTab = tab;
+        this.openInventory();
+      });
+    });
+    document.getElementById('game-menu-button')?.addEventListener('click', () => {
+      this.menuOpen = true;
+      this.titleScreen?.classList.remove('is-hidden');
+      this.setStartButtonLabel('VOLTAR AO JOGO');
+    });
     document.querySelectorAll<HTMLButtonElement>('[data-inventory-tab]').forEach((button) => {
       button.addEventListener('click', () => {
         const tab = button.dataset.inventoryTab as InventoryTab | undefined;
@@ -501,6 +633,8 @@ class RouteScene extends Phaser.Scene {
       });
     });
     document.getElementById('inventory-close')?.addEventListener('click', () => this.closeInventory());
+    this.updateAccountControls();
+    void this.restoreAccount();
     if (!this.titleScreen || !this.startButton) return;
 
     this.startButton.addEventListener('click', () => {
@@ -520,6 +654,419 @@ class RouteScene extends Phaser.Scene {
     });
   }
 
+  private setStartButtonLabel(label: string) {
+    const text = this.startButton?.querySelector<HTMLElement>('.menu-text');
+    if (text) text.textContent = label;
+    else if (this.startButton) this.startButton.textContent = label;
+  }
+
+  private async restoreAccount() {
+    const token = getAuthToken();
+    if (!token) {
+      this.accountReady = true;
+      if (this.introFinished) this.showAccountLanding();
+      return;
+    }
+    try {
+      const { account } = await authApi.me();
+      this.applyAccount(account);
+      this.restoreWorldState(account.worldState);
+      await this.refreshPartyIndicator();
+      const status = document.getElementById('auth-status');
+      if (status) status.textContent = '';
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Não foi possível validar sua sessão.';
+      if (message.includes('(401)')) authApi.clearSession();
+      const status = document.getElementById('auth-status');
+      if (status) status.textContent = message.includes('(401)') ? 'Sua sessão expirou. Entre novamente.' : message;
+    } finally {
+      this.accountReady = true;
+      if (this.introFinished) this.showAccountLanding();
+    }
+  }
+
+  private applyAccount(account: AccountProfile) {
+    this.account = account;
+    this.money = account.money;
+    this.discoveredPokemon = new Set(account.discoveredPokemon);
+    this.trainer = account.trainer
+      ? { ...account.trainer, id: String(account.trainerId).slice(-5) }
+      : undefined;
+    this.selectedCharacter = this.trainer?.character ?? 'brendan';
+    this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
+    this.pendingProfileImage = undefined;
+    this.updateAccountControls();
+    this.loadMoney();
+    this.updateTrainerDisplays();
+    this.applyTrainerCharacter();
+    this.renderGenderOptions();
+    this.renderCharacterGrid();
+  }
+
+  private restoreWorldState(worldState: AccountProfile['worldState']) {
+    if (!this.player) return;
+    const validSavedLocation = worldState && Object.prototype.hasOwnProperty.call(LOCATIONS, worldState.location);
+    const location = validSavedLocation ? worldState.location as LocationId : 'littleroot';
+    const savedX = validSavedLocation ? worldState.x : 10;
+    const savedY = validSavedLocation ? worldState.y : 13;
+    const wasInBuilding = this.inBuildingInterior;
+    this.inBuildingInterior = false;
+    this.currentInteriorTitle = '';
+    this.frontierInterior?.destroy(true);
+    this.frontierInterior = undefined;
+    this.labHandles = undefined;
+    if (location !== this.location || wasInBuilding) this.createLocationMap(location);
+
+    const requested = {
+      x: Phaser.Math.Clamp(Math.trunc(savedX), 0, this.mapWidth - 1),
+      y: Phaser.Math.Clamp(Math.trunc(savedY), 0, this.mapHeight - 1),
+    };
+    let position = requested;
+    if (this.isBlocked(position.x, position.y)) {
+      let found: { x: number; y: number; distance: number } | undefined;
+      for (let radius = 1; radius <= 12 && !found; radius++) {
+        for (let y = Math.max(0, requested.y - radius); y <= Math.min(this.mapHeight - 1, requested.y + radius) && !found; y++) {
+          for (let x = Math.max(0, requested.x - radius); x <= Math.min(this.mapWidth - 1, requested.x + radius); x++) {
+            if (this.isBlocked(x, y)) continue;
+            const distance = Math.abs(x - requested.x) + Math.abs(y - requested.y);
+            if (!found || distance < found.distance) found = { x, y, distance };
+          }
+        }
+      }
+      position = found ? { x: found.x, y: found.y } : this.findEntryPoint('south');
+    }
+    this.gridX = position.x;
+    this.gridY = position.y;
+    this.player.setScrollFactor(1).setPosition(
+      this.gridX * TILE + TILE / 2,
+      (this.gridY + 1) * TILE,
+    ).setDepth(4 + this.gridY / Math.max(1, this.mapHeight));
+    this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+    this.lastEncounter = this.time.now;
+    this.clearWildPokemon();
+    this.clearTrainers();
+    this.refreshWildPokemon();
+    this.spawnTrainers();
+  }
+
+  private showAccountLanding() {
+    if (!this.account) {
+      this.menuOpen = true;
+      this.titleScreen?.classList.add('is-hidden');
+      const authScreen = document.getElementById('auth-screen');
+      if (authScreen) authScreen.hidden = false;
+      return;
+    }
+    const authScreen = document.getElementById('auth-screen');
+    if (authScreen) authScreen.hidden = true;
+    this.menuOpen = true;
+    this.titleScreen?.classList.remove('is-hidden');
+    if (!this.trainer) this.openCustomization(true);
+  }
+
+  private async submitAuth(event: Event) {
+    event.preventDefault();
+    const emailInput = document.getElementById('auth-email') as HTMLInputElement | null;
+    const passwordInput = document.getElementById('auth-password') as HTMLInputElement | null;
+    const button = document.getElementById('auth-submit') as HTMLButtonElement | null;
+    const status = document.getElementById('auth-status');
+    const email = emailInput?.value.trim().toLowerCase() ?? '';
+    const password = passwordInput?.value ?? '';
+    if (!email || !password) return;
+    if (button) button.disabled = true;
+    if (status) status.textContent = this.authRegisterMode ? 'Criando sua conta...' : 'Entrando...';
+    try {
+      const result = this.authRegisterMode
+        ? await authApi.register(email, password)
+        : await authApi.login(email, password);
+      this.applyAccount(result.account);
+      this.restoreWorldState(result.account.worldState);
+      await this.refreshPartyIndicator();
+      if (passwordInput) passwordInput.value = '';
+      const authScreen = document.getElementById('auth-screen');
+      if (authScreen) authScreen.hidden = true;
+      this.showAccountLanding();
+      if (status) status.textContent = '';
+    } catch (err) {
+      if (status) status.textContent = err instanceof Error ? err.message : 'Não foi possível acessar sua conta.';
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  private setAuthMode(register: boolean) {
+    this.authRegisterMode = register;
+    const title = document.getElementById('auth-title');
+    const submit = document.getElementById('auth-submit');
+    const password = document.getElementById('auth-password') as HTMLInputElement | null;
+    const hint = document.getElementById('auth-password-hint');
+    const eyebrow = document.querySelector<HTMLElement>('.auth-eyebrow');
+    const subtitle = document.querySelector<HTMLElement>('.auth-subtitle');
+    const status = document.getElementById('auth-status');
+    if (title) title.textContent = register ? 'Crie sua conta' : 'Entre na sua conta';
+    if (submit) submit.textContent = register ? 'CRIAR CONTA' : 'ENTRAR';
+    if (eyebrow) eyebrow.textContent = register ? 'SUA JORNADA COMEÇA AQUI' : 'BEM-VINDO DE VOLTA';
+    if (subtitle) subtitle.textContent = register
+      ? 'Cadastre seu e-mail e senha para salvar sua aventura.'
+      : 'Use seu e-mail e senha para acessar sua jornada.';
+    if (password) password.autocomplete = register ? 'new-password' : 'current-password';
+    if (hint) hint.hidden = !register;
+    document.querySelectorAll<HTMLButtonElement>('[data-auth-mode]').forEach((button) => {
+      const active = button.dataset.authMode === (register ? 'register' : 'login');
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-selected', String(active));
+    });
+    if (status) status.textContent = '';
+  }
+
+  private updateAccountControls() {
+    const email = document.getElementById('account-email');
+    if (email) email.textContent = this.account?.email ?? '—';
+    const trainerName = this.trainer?.name ?? 'TREINADOR';
+    const nameLabel = document.getElementById('account-trainer-name');
+    const nameValue = document.getElementById('account-name-value');
+    const classLabel = document.getElementById('account-trainer-class');
+    const idLabel = document.getElementById('account-id-value');
+    const teamCount = document.getElementById('account-team-count');
+    const dexCount = document.getElementById('account-dex-count');
+    const money = document.getElementById('account-money-value');
+    const location = document.getElementById('account-location-value');
+    if (nameLabel) nameLabel.textContent = trainerName.toUpperCase();
+    if (nameValue) nameValue.textContent = trainerName;
+    if (classLabel) classLabel.textContent = getCharacter(this.trainer?.character ?? this.selectedCharacter).tagline;
+    if (idLabel) idLabel.textContent = `#${this.account?.trainerId.toString().slice(-5) ?? '—'}`;
+    if (teamCount) teamCount.textContent = String(this.playerTeam.length);
+    if (dexCount) dexCount.textContent = String(this.discoveredPokemon.size);
+    if (money) money.textContent = new Intl.NumberFormat('pt-BR').format(this.money);
+    if (location) location.textContent = LOCATIONS[this.location]?.title ?? 'Hoenn';
+
+    const selectedAvatar = this.pendingProfileImage ?? this.account?.profileImage ?? PROFILE_AVATARS[0];
+    const largeAvatar = document.getElementById('account-avatar-large') as HTMLImageElement | null;
+    if (largeAvatar) largeAvatar.src = selectedAvatar;
+    const grid = document.getElementById('profile-avatar-grid');
+    if (grid) {
+      grid.replaceChildren();
+      PROFILE_AVATARS.forEach((avatarPath, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'profile-avatar-option';
+        button.classList.toggle('is-selected', selectedAvatar === avatarPath);
+        button.setAttribute('aria-label', `Selecionar foto ${index + 1}`);
+        button.setAttribute('aria-pressed', String(selectedAvatar === avatarPath));
+        const image = document.createElement('img');
+        image.src = avatarPath;
+        image.alt = '';
+        button.append(image);
+        button.addEventListener('click', () => {
+          this.pendingProfileImage = avatarPath;
+          const status = document.getElementById('account-status');
+          if (status) status.textContent = 'Foto selecionada. Salve para aplicar à sua conta.';
+          this.updateAccountControls();
+        });
+        grid.append(button);
+      });
+    }
+  }
+
+  private openAccountScreen(returnTo: 'customize' | 'title') {
+    if (!this.account) return;
+    this.accountReturnScreen = returnTo;
+    this.customizeScreen && (this.customizeScreen.hidden = true);
+    this.titleScreen?.classList.add('is-hidden');
+    const screen = document.getElementById('account-screen');
+    if (screen) screen.hidden = false;
+    this.updateAccountControls();
+    this.syncAccountCharacterEditor();
+    this.setAccountTab('profile');
+    this.menuOpen = true;
+  }
+
+  private closeAccountScreen() {
+    const screen = document.getElementById('account-screen');
+    if (screen) screen.hidden = true;
+    if (this.accountReturnScreen === 'customize') {
+      if (this.customizeScreen) this.customizeScreen.hidden = false;
+      this.titleScreen?.classList.add('is-hidden');
+    } else {
+      if (this.customizeScreen) this.customizeScreen.hidden = true;
+      this.titleScreen?.classList.remove('is-hidden');
+    }
+  }
+
+  private setAccountTab(tab: 'profile' | 'character') {
+    document.querySelectorAll<HTMLButtonElement>('[data-account-tab]').forEach((button) => {
+      const active = button.dataset.accountTab === tab;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-selected', String(active));
+    });
+    document.querySelectorAll<HTMLElement>('[data-account-page]').forEach((page) => {
+      page.hidden = page.dataset.accountPage !== tab;
+    });
+    const title = document.getElementById('account-header-title');
+    const subtitle = document.getElementById('account-header-subtitle');
+    const saveButton = document.getElementById('account-save') as HTMLButtonElement | null;
+    if (title) title.textContent = tab === 'profile' ? 'PERFIL' : 'PERSONAGEM';
+    if (subtitle) subtitle.textContent = tab === 'profile'
+      ? 'Gerencie suas configurações de conta'
+      : 'Escolha o treinador da sua aventura';
+    if (saveButton) saveButton.hidden = tab !== 'profile';
+    if (tab === 'character') this.updateAccountCharacterPreview();
+  }
+
+  private editTrainerFromAccount() {
+    this.setAccountTab('character');
+  }
+
+  private syncAccountCharacterEditor() {
+    const nameInput = document.getElementById('account-character-name') as HTMLInputElement | null;
+    if (nameInput) nameInput.value = this.trainer?.name ?? randomName();
+    this.selectedCharacter = this.trainer?.character ?? this.selectedCharacter;
+    this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
+    this.renderAccountGenderOptions();
+    this.renderAccountCharacterGrid();
+    this.updateAccountCharacterPreview();
+  }
+
+  private updateAccountCharacterPreview() {
+    const input = document.getElementById('account-character-name') as HTMLInputElement | null;
+    const name = sanitizeName(input?.value ?? this.trainer?.name ?? '');
+    const character = getCharacter(this.selectedCharacter);
+    const nameLabel = document.getElementById('account-character-preview-name');
+    const classLabel = document.getElementById('account-character-preview-class');
+    const preview = document.getElementById('account-trainer-preview') as HTMLCanvasElement | null;
+    if (nameLabel) nameLabel.textContent = name.toUpperCase() || 'TREINADOR';
+    if (classLabel) classLabel.textContent = character.tagline;
+    if (preview) this.drawCharacter(preview, character.id);
+  }
+
+  private async confirmAccountCharacter() {
+    if (!this.account) return;
+    const input = document.getElementById('account-character-name') as HTMLInputElement | null;
+    const name = sanitizeName(input?.value ?? '');
+    const status = document.getElementById('account-status');
+    if (!name) {
+      if (status) status.textContent = 'Digite um nome de treinador com até 10 caracteres.';
+      input?.focus();
+      return;
+    }
+    const button = document.getElementById('account-character-save') as HTMLButtonElement | null;
+    if (button) button.disabled = true;
+    if (status) status.textContent = 'Salvando personagem...';
+    try {
+      const { account } = await authApi.updateProfile({
+        trainer: {
+          name,
+          character: getCharacter(this.selectedCharacter).id,
+          gender: this.selectedGender,
+        },
+        money: this.money,
+        discoveredPokemon: [...this.discoveredPokemon],
+      });
+      this.applyAccount(account);
+      this.applyTrainerCharacter();
+      this.updateTrainerDisplays();
+      this.updateAccountControls();
+      if (status) status.textContent = 'Personagem salvo com sucesso.';
+    } catch (err) {
+      if (status) status.textContent = err instanceof Error ? err.message : 'Não foi possível salvar o personagem.';
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  private async saveAccountSettings() {
+    if (!this.account) return;
+    const currentPassword = (document.getElementById('account-current-password') as HTMLInputElement | null)?.value ?? '';
+    const requestedEmail = (document.getElementById('account-new-email') as HTMLInputElement | null)?.value.trim().toLowerCase() ?? '';
+    const newPassword = (document.getElementById('account-new-password') as HTMLInputElement | null)?.value ?? '';
+    const status = document.getElementById('account-status');
+    const payload: Parameters<typeof authApi.updateProfile>[0] = {};
+    if (requestedEmail && requestedEmail !== this.account.email) payload.email = requestedEmail;
+    if (newPassword) payload.newPassword = newPassword;
+    if (payload.email || payload.newPassword) payload.currentPassword = currentPassword;
+    if (this.pendingProfileImage !== undefined) payload.profileImage = this.pendingProfileImage;
+    if (Object.keys(payload).length === 0) {
+      if (status) status.textContent = 'Escolha uma alteração antes de salvar.';
+      return;
+    }
+    const saveButton = document.getElementById('account-save') as HTMLButtonElement | null;
+    if (saveButton) saveButton.disabled = true;
+    if (status) status.textContent = 'Salvando alterações...';
+    try {
+      const { account } = await authApi.updateProfile(payload);
+      this.applyAccount(account);
+      this.pendingProfileImage = undefined;
+      for (const id of ['account-current-password', 'account-new-email', 'account-new-password']) {
+        const input = document.getElementById(id) as HTMLInputElement | null;
+        if (input) input.value = '';
+      }
+      if (status) status.textContent = 'Conta atualizada com sucesso.';
+    } catch (err) {
+      if (status) status.textContent = err instanceof Error ? err.message : 'Não foi possível salvar as alterações.';
+    } finally {
+      if (saveButton) saveButton.disabled = false;
+    }
+  }
+
+  private async signOut() {
+    if (this.accountSaveTimer !== undefined) window.clearTimeout(this.accountSaveTimer);
+    this.accountSaveTimer = undefined;
+    await authApi.logout().catch(() => undefined);
+    this.account = undefined;
+    this.trainer = undefined;
+    this.pendingProfileImage = undefined;
+    this.playerTeam = [];
+    this.inventoryItems = [];
+    this.hasChosenStarter = false;
+    this.starterPokemonName = null;
+    this.discoveredPokemon.clear();
+    this.money = STARTING_MONEY;
+    this.updateAccountControls();
+    this.updateTrainerDisplays();
+    this.loadMoney();
+    if (this.customizeScreen) this.customizeScreen.hidden = true;
+    const accountScreen = document.getElementById('account-screen');
+    if (accountScreen) accountScreen.hidden = true;
+    this.titleScreen?.classList.add('is-hidden');
+    const authScreen = document.getElementById('auth-screen');
+    const status = document.getElementById('auth-status');
+    if (authScreen) authScreen.hidden = false;
+    if (status) status.textContent = 'Você saiu da conta. Entre para carregar sua aventura.';
+    const accountStatus = document.getElementById('account-status');
+    if (accountStatus) accountStatus.textContent = '';
+    this.menuOpen = true;
+  }
+
+  private async toggleFullscreen() {
+    if (document.fullscreenElement) {
+      try { await document.exitFullscreen(); } catch { /* O modo visual continua disponível. */ }
+      this.fullscreenFallback = false;
+    } else if (this.fullscreenFallback) {
+      this.fullscreenFallback = false;
+    } else {
+      try {
+        if (!document.documentElement.requestFullscreen) throw new Error('Fullscreen indisponível');
+        await document.documentElement.requestFullscreen();
+      } catch {
+        this.fullscreenFallback = true;
+      }
+    }
+    this.syncFullscreenControls();
+  }
+
+  private syncFullscreenControls() {
+    const active = Boolean(document.fullscreenElement) || this.fullscreenFallback;
+    document.body.classList.toggle('fullscreen-layout', active);
+    document.querySelectorAll<HTMLButtonElement>('[data-fullscreen-toggle]').forEach((button) => {
+      const label = active ? 'Sair da tela cheia' : 'Entrar em tela cheia';
+      button.setAttribute('aria-pressed', String(active));
+      button.setAttribute('aria-label', label);
+      button.title = label;
+      const text = button.querySelector<HTMLElement>('.fullscreen-label');
+      if (text) text.textContent = active ? 'Sair da tela cheia' : 'Tela cheia';
+    });
+  }
+
   private setupAudio() {
     this.bgMusic = new Audio(BACKGROUND_MUSIC_URL);
     this.bgMusic.loop = true;
@@ -527,11 +1074,17 @@ class RouteScene extends Phaser.Scene {
     this.battleMusic = new Audio(BATTLE_MUSIC_URL);
     this.battleMusic.loop = true;
     this.battleMusic.volume = 0.16;
-    this.battleStartSound = new Audio(BATTLE_START_URL);
-    this.battleStartSound.volume = 0.48;
+    this.winMusic = new Audio(WIN_MUSIC_URL);
+    this.winMusic.loop = false;
+    this.winMusic.volume = 0.42;
+    this.defeatMusic = new Audio(DEFEAT_MUSIC_URL);
+    this.defeatMusic.loop = false;
+    this.defeatMusic.volume = 0.42;
     try { this.musicMuted = localStorage.getItem('pokeadventure:music-muted') === 'true'; } catch { this.musicMuted = false; }
     this.bgMusic.muted = this.musicMuted;
     this.battleMusic.muted = this.musicMuted;
+    this.winMusic.muted = this.musicMuted;
+    this.defeatMusic.muted = this.musicMuted;
     this.buttonClickSound = new Audio(BUTTON_CLICK_URL);
     this.buttonClickSound.volume = 0.45;
     document.addEventListener('click', (event) => {
@@ -546,11 +1099,43 @@ class RouteScene extends Phaser.Scene {
   }
 
   private startBackgroundMusic() {
+    this.stopOutcomeMusic();
     this.playMusic(this.bgMusic);
   }
 
   private startBattleMusic() {
+    if (this.battleMusic) this.battleMusic.currentTime = 0;
     this.playMusic(this.battleMusic);
+  }
+
+  private pauseActiveMusic() {
+    this.activeMusic?.pause();
+    this.activeMusic = undefined;
+  }
+
+  private stopBattleMusic() {
+    if (this.battleMusic) {
+      this.battleMusic.pause();
+      this.battleMusic.currentTime = 0;
+    }
+    if (this.activeMusic === this.battleMusic) this.activeMusic = undefined;
+  }
+
+  private stopOutcomeMusic() {
+    for (const track of [this.winMusic, this.defeatMusic]) {
+      if (!track) continue;
+      track.pause();
+      track.currentTime = 0;
+      if (this.activeMusic === track) this.activeMusic = undefined;
+    }
+  }
+
+  private playBattleOutcomeMusic(status: BattleStatus) {
+    this.stopBattleMusic();
+    this.stopOutcomeMusic();
+    const track = status === 'PLAYER_WON' ? this.winMusic : status === 'OPPONENT_WON' ? this.defeatMusic : undefined;
+    if (!track) return;
+    this.playMusic(track);
   }
 
   private playMusic(track?: HTMLAudioElement) {
@@ -595,6 +1180,8 @@ class RouteScene extends Phaser.Scene {
     this.musicMuted = !this.musicMuted;
     if (this.bgMusic) this.bgMusic.muted = this.musicMuted;
     if (this.battleMusic) this.battleMusic.muted = this.musicMuted;
+    if (this.winMusic) this.winMusic.muted = this.musicMuted;
+    if (this.defeatMusic) this.defeatMusic.muted = this.musicMuted;
     (document.getElementById('opening-frame') as HTMLIFrameElement | null)?.contentWindow?.postMessage({ type: 'pokeadventure:set-intro-muted', muted: this.musicMuted }, window.location.origin);
     try { localStorage.setItem('pokeadventure:music-muted', String(this.musicMuted)); } catch { /* preferência temporária */ }
     if (this.musicMuted) this.activeMusic?.pause();
@@ -611,8 +1198,10 @@ class RouteScene extends Phaser.Scene {
   private finishLoading() {
     if (this.loadingScreen) this.loadingScreen.hidden = true;
     this.gameStarted = true;
+    const gameHud = document.getElementById('game-hud');
+    if (gameHud) gameHud.hidden = false;
     this.menuOpen = false;
-    if (this.startButton) this.startButton.textContent = 'VOLTAR AO JOGO';
+    this.setStartButtonLabel('VOLTAR AO JOGO');
     this.titleScreen?.classList.add('is-hidden');
     this.customizeScreen?.setAttribute('hidden', '');
   }
@@ -628,6 +1217,7 @@ class RouteScene extends Phaser.Scene {
     if (input) input.value = this.trainer?.name ?? randomName();
     this.selectedCharacter = this.trainer?.character ?? this.selectedCharacter;
     this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
+    this.setCustomizeTab('profile');
     this.renderGenderOptions();
     this.renderCharacterGrid();
     this.customizeScreen.hidden = false;
@@ -636,14 +1226,41 @@ class RouteScene extends Phaser.Scene {
     input?.focus();
   }
 
+  private setCustomizeTab(tab: 'profile' | 'character') {
+    document.querySelectorAll<HTMLButtonElement>('[data-customize-tab]').forEach((button) => {
+      const active = button.dataset.customizeTab === tab;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
+    });
+    document.querySelectorAll<HTMLElement>('[data-customize-page]').forEach((page) => {
+      page.hidden = page.dataset.customizePage !== tab;
+    });
+  }
+
   private closeCustomization() {
     if (this.customizeScreen) this.customizeScreen.hidden = true;
-    this.titleScreen?.classList.remove('is-hidden');
+    if (this.customizationReturnToAccount) {
+      this.customizationReturnToAccount = false;
+      const accountScreen = document.getElementById('account-screen');
+      if (accountScreen) accountScreen.hidden = false;
+      this.titleScreen?.classList.add('is-hidden');
+    } else {
+      this.titleScreen?.classList.remove('is-hidden');
+    }
     this.startAfterCustomize = false;
   }
 
   private renderCharacterGrid() {
-    const grid = document.getElementById('character-grid');
+    this.renderCharacterOptions('character-grid');
+  }
+
+  private renderAccountCharacterGrid() {
+    this.renderCharacterOptions('account-character-grid');
+  }
+
+  private renderCharacterOptions(gridId: string) {
+    const grid = document.getElementById(gridId);
     if (!grid) return;
     grid.replaceChildren();
     for (const character of CHARACTERS.filter((option) => option.gender === this.selectedGender)) {
@@ -664,8 +1281,11 @@ class RouteScene extends Phaser.Scene {
         this.selectedCharacter = character.id;
         this.selectedGender = character.gender;
         this.renderGenderOptions();
+        this.renderAccountGenderOptions();
         this.renderCharacterGrid();
+        this.renderAccountCharacterGrid();
         this.updateNamePreview();
+        this.updateAccountCharacterPreview();
       });
       grid.append(button);
       this.drawCharacter(canvas, character.id);
@@ -691,10 +1311,41 @@ class RouteScene extends Phaser.Scene {
     });
   }
 
-  /** Converts the supplied lime-backed sheets to clean, animated 16×32 game textures. */
+  private renderAccountGenderOptions() {
+    document.querySelectorAll<HTMLButtonElement>('[data-account-gender]').forEach((button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.accountGender === this.selectedGender));
+    });
+  }
+
+  /** Removes keyed green backdrops while keeping clean 16×32 character frames. */
   private prepareCharacterSheets() {
     for (const character of CHARACTERS) {
-      if (!character.sheet) continue;
+      if (!character.sheet) {
+        if (character.id === 'brendan') continue;
+        for (const suffix of ['', '-running']) {
+          const key = `player-${character.id}${suffix}`;
+          if (!this.textures.exists(key)) continue;
+          const sourceTexture = this.textures.get(key);
+          const source = sourceTexture.getSourceImage() as HTMLImageElement;
+          const normalized = removeSpriteSheetBackdrop(source, character.id === 'lass');
+          if (!normalized) continue;
+          this.textures.remove(key);
+          const texture = this.textures.addCanvas(key, normalized);
+          if (!texture) continue;
+          const context = texture.getContext();
+          context.imageSmoothingEnabled = false;
+          context.drawImage(normalized, 0, 0);
+          const columns = Math.floor(normalized.width / 16);
+          const rows = Math.floor(normalized.height / 32);
+          for (let frame = 0; frame < columns * rows; frame++) {
+            const column = frame % columns;
+            const row = Math.floor(frame / columns);
+            texture.add(frame, 0, column * 16, row * 32, 16, 32);
+          }
+          texture.refresh();
+        }
+        continue;
+      }
       const sourceTexture = this.textures.get(`character-art-${character.id}`);
       const source = sourceTexture.getSourceImage() as HTMLImageElement;
       const normalized = normalizeCharacterSheet(character, source);
@@ -730,7 +1381,7 @@ class RouteScene extends Phaser.Scene {
     if (preview) this.drawCharacter(preview, this.selectedCharacter);
   }
 
-  private confirmCustomization() {
+  private async confirmCustomization() {
     const input = document.getElementById('trainer-name') as HTMLInputElement | null;
     const name = sanitizeName(input?.value ?? '');
     const hint = document.getElementById('name-hint');
@@ -739,8 +1390,31 @@ class RouteScene extends Phaser.Scene {
       input?.focus();
       return;
     }
-    this.trainer = { name, character: getCharacter(this.selectedCharacter).id, gender: this.selectedGender, id: this.trainer?.id ?? randomId() };
-    saveTrainer(this.trainer);
+    if (!this.account) {
+      if (hint) hint.textContent = 'ENTRE NA SUA CONTA PARA SALVAR O TREINADOR';
+      return;
+    }
+    const confirmButton = document.getElementById('customize-confirm') as HTMLButtonElement | null;
+    if (confirmButton) { confirmButton.disabled = true; confirmButton.textContent = 'SALVANDO...'; }
+    const nextTrainer: Trainer = {
+      name,
+      character: getCharacter(this.selectedCharacter).id,
+      gender: this.selectedGender,
+      id: this.trainer?.id ?? String(this.account.trainerId).slice(-5),
+    };
+    try {
+      const { account } = await authApi.updateProfile({
+        trainer: { name: nextTrainer.name, character: nextTrainer.character, gender: nextTrainer.gender },
+        money: this.money,
+        discoveredPokemon: [...this.discoveredPokemon],
+      });
+      this.applyAccount(account);
+    } catch (err) {
+      if (hint) hint.textContent = err instanceof Error ? err.message : 'Não foi possível salvar o treinador.';
+      return;
+    } finally {
+      if (confirmButton) { confirmButton.disabled = false; confirmButton.textContent = 'CONFIRMAR'; }
+    }
     this.applyTrainerCharacter();
     this.updateTrainerDisplays();
     const start = this.startAfterCustomize;
@@ -766,8 +1440,28 @@ class RouteScene extends Phaser.Scene {
     const name = this.trainer?.name ?? '—';
     const label = document.getElementById('chip-name');
     if (label) label.textContent = name.toUpperCase();
+    const hudName = document.getElementById('hud-trainer-name');
+    if (hudName) hudName.textContent = this.trainer?.name ?? 'Jogador';
     const canvas = document.getElementById('chip-sprite') as HTMLCanvasElement | null;
-    if (canvas) this.drawCharacter(canvas, this.trainer?.character ?? this.selectedCharacter);
+    const chipAvatar = document.getElementById('chip-avatar') as HTMLImageElement | null;
+    if (canvas) {
+      canvas.hidden = Boolean(this.account?.profileImage);
+      if (!canvas.hidden) this.drawCharacter(canvas, this.trainer?.character ?? this.selectedCharacter);
+    }
+    if (chipAvatar) {
+      chipAvatar.hidden = !this.account?.profileImage;
+      if (this.account?.profileImage) chipAvatar.src = this.account.profileImage;
+    }
+    const hudCanvas = document.getElementById('hud-trainer-sprite') as HTMLCanvasElement | null;
+    const hudAvatar = document.getElementById('hud-trainer-avatar') as HTMLImageElement | null;
+    if (hudCanvas) {
+      hudCanvas.hidden = Boolean(this.account?.profileImage);
+      if (!hudCanvas.hidden) this.drawCharacter(hudCanvas, this.trainer?.character ?? this.selectedCharacter);
+    }
+    if (hudAvatar) {
+      hudAvatar.hidden = !this.account?.profileImage;
+      if (this.account?.profileImage) hudAvatar.src = this.account.profileImage;
+    }
   }
 
   private hasStarter(): boolean {
@@ -776,11 +1470,13 @@ class RouteScene extends Phaser.Scene {
 
   private async refreshPartyIndicator() {
     try {
-      const [team, starterStatus] = await Promise.all([
+      const [team, starterStatus, inventory] = await Promise.all([
         battleApi.getTeam(),
         battleApi.getStarterStatus().catch(() => null),
+        battleApi.getInventory().catch(() => []),
       ]);
       this.playerTeam = team.sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
+      this.inventoryItems = inventory;
       if (starterStatus) {
         this.hasChosenStarter = starterStatus.hasChosenStarter || this.playerTeam.length > 0;
         this.starterPokemonName =
@@ -792,6 +1488,7 @@ class RouteScene extends Phaser.Scene {
     } catch {
       // Mantém as seis bolas vazias enquanto o serviço de batalha estiver indisponível.
       this.playerTeam = [];
+      this.inventoryItems = [];
     }
     this.updateLabBeaconVisual();
     this.labHandles?.updateStarterTakenVisual(this.hasStarter());
@@ -832,6 +1529,8 @@ class RouteScene extends Phaser.Scene {
   }
 
   private createLocationMap(locationId: LocationId) {
+    for (const object of this.plazaArt) object.destroy();
+    this.plazaArt = [];
     this.stationArt?.destroy(true);
     this.stationArt = undefined;
     this.labBeacon?.destroy(true);
@@ -881,10 +1580,32 @@ class RouteScene extends Phaser.Scene {
         }
       }
     }
+    if (locationId === 'littleroot') {
+      this.removeLittlerootSideHomes();
+      for (const layer of this.mapLayersByGroup['1'] ?? []) layer.setVisible(false);
+      for (const layer of this.mapLayersByGroup['3'] ?? []) {
+        for (let y = 0; y < this.mapHeight; y++) for (let x = 0; x < this.mapWidth; x++) {
+          const tile = layer.getTileAt(x, y);
+          if (tile?.index === 6325 && LITTLEROOT_REMOVED_STATIC_SPRITE_TILES.has(`${x},${y}`)) {
+            layer.removeTileAt(x, y);
+          }
+        }
+      }
+      for (const layer of this.mapLayersByGroup['2'] ?? []) {
+        for (let y = 0; y < this.mapHeight; y++) for (let x = 0; x < this.mapWidth; x++) {
+          const tile = layer.getTileAt(x, y);
+          const isCircledPad = tile?.index === 93 && LITTLEROOT_REMOVED_PAD_TILES.has(`${x},${y}`);
+          if (tile?.index === 659 || isCircledPad || (x === 15 && y === 13 && tile?.index === 205)) {
+            layer.removeTileAt(x, y);
+          }
+        }
+      }
+      this.collisionLayer.removeTileAt(15, 13);
+    }
     if (locationId === STATION.location) this.createStation();
     if (locationId === 'littleroot') this.createLabBeacon();
+    if (locationId === 'littleroot') this.plazaArt = buildLittlerootPlaza(this, TILE, this.mapWidth, this.mapHeight);
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE);
-    this.updateMapZoom();
     this.updateLocationLabel();
   }
 
@@ -904,29 +1625,44 @@ class RouteScene extends Phaser.Scene {
       y: centerY + (screenY - centerY) / zoom,
     });
     if (this.locationLabel) {
-      const p = point(24, 24);
+      const p = point(18, this.scale.width <= 600 ? 74 : 104);
       this.locationLabel.setPosition(p.x, p.y);
     }
     if (this.runStateLabel) {
-      const p = point(this.scale.width - 24, 24);
+      const p = point(this.scale.width - 18, 18);
       this.runStateLabel.setPosition(p.x, p.y);
     }
   }
 
   private loadMoney() {
-    try {
-      const savedMoney = localStorage.getItem(MONEY_STORAGE_KEY);
-      if (savedMoney !== null) {
-        const value = Number.parseInt(savedMoney, 10);
-        this.money = Number.isFinite(value) && value >= 0 ? value : STARTING_MONEY;
-      } else {
-        localStorage.setItem(MONEY_STORAGE_KEY, String(this.money));
-      }
-    } catch {
-      this.money = STARTING_MONEY;
-    }
     const label = document.getElementById('money-value');
     if (label) label.textContent = new Intl.NumberFormat('pt-BR').format(this.money);
+  }
+
+  private rememberPokemon(pokedexNumber: number) {
+    if (this.discoveredPokemon.has(pokedexNumber)) return;
+    this.discoveredPokemon.add(pokedexNumber);
+    this.scheduleAccountProgressSave();
+  }
+
+  private scheduleAccountProgressSave() {
+    if (!this.account) return;
+    if (this.accountSaveTimer !== undefined) return;
+    this.accountSaveTimer = window.setTimeout(() => {
+      this.accountSaveTimer = undefined;
+      const worldState = this.inBuildingInterior ? this.account?.worldState ?? undefined : {
+        location: this.location,
+        x: this.gridX,
+        y: this.gridY,
+      };
+      void authApi.updateProfile({
+        money: this.money,
+        discoveredPokemon: [...this.discoveredPokemon],
+        worldState,
+      }).then(({ account }) => {
+        if (this.account?.trainerId === account.trainerId) this.account = account;
+      }).catch((err) => console.warn('[Conta] Não foi possível salvar o progresso da Pokédex:', err));
+    }, 2500);
   }
 
   private replaceOldaleRightMartWithHouse() {
@@ -946,6 +1682,25 @@ class RouteScene extends Phaser.Scene {
         const collision = this.collisionLayer.getTileAt(fromX, fromY)?.index ?? 0;
         if (collision) this.collisionLayer.putTileAt(collision, toX, toY);
         else this.collisionLayer.removeTileAt(toX, toY);
+      }
+    }
+  }
+
+  private removeLittlerootSideHomes() {
+    const sideHomes = [
+      { left: 2, right: 7, top: 4, bottom: 8 },
+      { left: 12, right: 17, top: 4, bottom: 8 },
+    ];
+    for (const home of sideHomes) {
+      for (const group of ['2', '3', '4']) {
+        for (const layer of this.mapLayersByGroup[group] ?? []) {
+          for (let y = home.top; y <= home.bottom; y++) {
+            for (let x = home.left; x <= home.right; x++) layer.removeTileAt(x, y);
+          }
+        }
+      }
+      for (let y = home.top; y <= home.bottom; y++) {
+        for (let x = home.left; x <= home.right; x++) this.collisionLayer.removeTileAt(x, y);
       }
     }
   }
@@ -1075,7 +1830,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private updateLocationLabel() {
-    if (this.locationLabel) this.locationLabel.setText(`HOENN  ·  ${LOCATIONS[this.location].title.toUpperCase()}`);
+    if (this.locationLabel) this.locationLabel.setText(LOCATIONS[this.location].title.toUpperCase());
   }
 
   private createPokemonAnimations() {
@@ -1216,10 +1971,18 @@ class RouteScene extends Phaser.Scene {
     this.tweens.add({ targets: this.player, x: nx, y: ny, duration: running ? 150 : 248, ease: 'Linear', onComplete: () => {
       this.gridX = nextGridX;
       this.gridY = nextGridY;
+        if (!this.inBuildingInterior) this.scheduleAccountProgressSave();
       this.moving = false;
       this.player.setDepth(this.inBuildingInterior ? 8 : 4 + this.gridY / Math.max(1, this.mapHeight));
       if (!this.isMovementKeyDown()) this.stopPlayer();
       if (this.inBuildingInterior) return;
+      const metWild = this.wildPokemon.find((wild) =>
+        Math.floor(wild.sprite.x / TILE) === this.gridX && Math.floor(wild.sprite.y / TILE) === this.gridY
+      );
+      if (metWild && this.hasStarter()) {
+        this.openBattle(metWild.speciesId);
+        return;
+      }
       if (this.isInGrass(this.gridX, this.gridY) && WILD_BY_LOCATION[this.location]?.length) {
         if (!this.hasStarter()) {
           if (this.time.now - this.lastNoStarterNotice > 3200) {
@@ -1254,6 +2017,7 @@ class RouteScene extends Phaser.Scene {
 
   private isBlocked(x: number, y: number) {
     if (this.trainers.some((t) => t.gridX === x && t.gridY === y)) return true;
+    if (this.location === 'littleroot' && isLittlerootPlazaBlocked(x, y)) return true;
     if (this.location === STATION.location) {
       const stationBuilding = x >= STATION.x && x < STATION.x + STATION.width
         && y >= STATION.y && y < STATION.y + STATION.height;
@@ -1307,6 +2071,18 @@ class RouteScene extends Phaser.Scene {
     this.playerSprite.setFrame(idleFrame);
   }
 
+  private resetMovementKeys() {
+    if (this.cursors) {
+      this.cursors.left.reset();
+      this.cursors.right.reset();
+      this.cursors.up.reset();
+      this.cursors.down.reset();
+    }
+    if (this.keys) {
+      for (const name of ['A', 'D', 'W', 'S']) this.keys[name]?.reset();
+    }
+  }
+
   private isMovementKeyDown() {
     return this.cursors.left.isDown || this.cursors.right.isDown || this.cursors.up.isDown || this.cursors.down.isDown
       || this.keys.A.isDown || this.keys.D.isDown || this.keys.W.isDown || this.keys.S.isDown;
@@ -1328,6 +2104,7 @@ class RouteScene extends Phaser.Scene {
     this.lastEncounter = this.time.now;
     this.refreshWildPokemon();
     this.spawnTrainers();
+    this.scheduleAccountProgressSave();
   }
 
   private findEntryPoint(side: Side, sourceAlong?: number, sourceEdgeLength?: number) {
@@ -1410,7 +2187,7 @@ class RouteScene extends Phaser.Scene {
       const sprite = this.add.sprite(start.x * TILE + TILE / 2, start.y * TILE + TILE / 2, `pokemon-walk-${id}`)
         .setDisplaySize(POKEMON_DISPLAY_SIZE, POKEMON_DISPLAY_SIZE).setOrigin(0.5, 0.74).setDepth(2.5)
         .play(`pokemon-walk-cycle-${id}`);
-      const roamer = { sprite, tiles };
+      const roamer = { speciesId: id, sprite, tiles };
       this.wildPokemon.push(roamer);
       this.wander(roamer);
     });
@@ -1510,32 +2287,25 @@ class RouteScene extends Phaser.Scene {
   }
 
   private interact() {
-    if (!this.gameStarted || this.menuOpen || this.starterModalOpen || this.pokecenterHealing || this.battleOverlay.isOpen()) return;
+    if (!this.gameStarted || this.menuOpen || this.starterModalOpen || this.battleOpen || this.battleOverlay.isOpen()) return;
     if (this.healConfirmBox) {
       this.resolveHealConfirmChoice();
       return;
     }
+    if (this.pokecenterHealing) return;
     // Space can arrive midway through a run tween; cancel it and show the idle frame.
     this.stopPlayer();
     if (this.inventoryOpen) { this.closeInventory(); return; }
 
-    // Confirma encontros selvagens e desafios de treinadores do fluxo novo de batalha.
-    if (this.battleOpen && this.pendingEncounter?.type === 'WILD') {
-      const encounter = this.pendingEncounter;
-      this.pendingEncounter = null;
-      this.children.getByName('battle-overlay')?.destroy(true);
-      this.launchRealBattle(encounter);
-      return;
-    }
-
     if (this.messageBox) {
       this.messageBox.destroy(true);
       this.messageBox = undefined;
+      document.getElementById('game')?.classList.remove('has-message');
 
       if (this.pendingEncounter?.type === 'TRAINER') {
         const encounter = this.pendingEncounter;
         this.pendingEncounter = null;
-        this.launchRealBattle(encounter);
+        void this.startTrainerBattleIntro(encounter);
       }
       return;
     }
@@ -1550,25 +2320,17 @@ class RouteScene extends Phaser.Scene {
           );
           return;
         }
-        this.pendingEncounter = { type: 'TRAINER', trainerName: trainer.name };
-        const { width: viewWidth, height: viewHeight } = this.getHudViewport();
-        const panelWidth = Math.min(900, viewWidth - 40);
-        const centerX = this.scale.width / 2;
-        const centerY = this.scale.height / 2;
-        const panelLeft = centerX - panelWidth / 2;
-        const panelBottom = centerY + (this.scale.height - 24 - centerY) / Math.max(0.01, this.cameras.main.zoom);
-        const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
-        box.add(this.add.rectangle(centerX, panelBottom - 46, panelWidth, 92, 0x17252a, 0.96).setStrokeStyle(2, 0xfca5a5));
-        box.add(this.add.text(panelLeft + 40, panelBottom - 76, `TREINADOR · ${trainer.name.toUpperCase()}`, {
-          fontFamily: 'monospace', fontSize: '18px', color: '#fca5a5',
-        }));
-        box.add(this.add.text(panelLeft + 40, panelBottom - 56, trainer.challengeText, {
-          fontFamily: 'sans-serif', fontSize: '25px', color: '#f2f0dc', wordWrap: { width: panelWidth - 120 },
-        }));
-        box.add(this.add.text(panelLeft + panelWidth - 145, panelBottom - 20, 'ESPAÇO · BATALHAR ›', {
-          fontFamily: 'monospace', fontSize: '16px', color: '#fca5a5',
-        }));
-        this.messageBox = box;
+        this.pendingEncounter = {
+          type: 'TRAINER',
+          trainerName: trainer.name,
+          trainerCharacter: trainer.character ?? 'youngster',
+        };
+        this.showMessage(`TREINADOR · ${trainer.name.toUpperCase()}`, trainer.challengeText, {
+          prompt: 'ESPAÇO · BATALHAR ›',
+          titleColor: '#fca5a5',
+          promptColor: '#fca5a5',
+          borderColor: 0xfca5a5,
+        });
         return;
       }
     }
@@ -1695,24 +2457,46 @@ class RouteScene extends Phaser.Scene {
     this.showMessage(LOCATIONS[this.location].title.toUpperCase(), 'Explore as trilhas, atravesse as saídas nas bordas e procure Pokémon na grama alta.');
   }
 
-  private showMessage(title: string, message: string) {
-    const { width: viewWidth, height: viewHeight } = this.getHudViewport();
-    const panelWidth = Math.min(900, viewWidth - 40);
+  private showMessage(
+    title: string,
+    message: string,
+    options: { prompt?: string; titleColor?: string; promptColor?: string; borderColor?: number } = {},
+  ) {
+    const { width: viewWidth } = this.getHudViewport();
+    const zoom = Math.max(1, this.cameras.main.zoom);
+    const uiUnit = 1 / zoom;
+    const panelWidth = Math.max(280, Math.min(900, viewWidth - 40));
     const centerX = this.scale.width / 2;
     const centerY = this.scale.height / 2;
     const panelLeft = centerX - panelWidth / 2;
     const panelBottom = centerY + (this.scale.height - 24 - centerY) / Math.max(0.01, this.cameras.main.zoom);
     const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
-    box.add(this.add.rectangle(centerX, panelBottom - 41, panelWidth, 82, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
-    box.add(this.add.text(panelLeft + 40, panelBottom - 68, title, { fontFamily: 'monospace', fontSize: '18px', color: '#b6e58c' }));
-    box.add(this.add.text(panelLeft + 40, panelBottom - 49, message, {
+    const paddingX = 18 * uiUnit;
+    const paddingY = 10 * uiUnit;
+    const titleText = this.add.text(0, 0, title, {
+      fontFamily: 'monospace', fontSize: `${10 * uiUnit}px`, color: options.titleColor ?? '#b6e58c',
+    });
+    const messageText = this.add.text(0, 0, message, {
       fontFamily: 'sans-serif',
-      fontSize: '26px',
+      fontSize: `${13 * uiUnit}px`,
       color: '#f2f0dc',
-      wordWrap: { width: panelWidth - 110 },
-    }));
-    box.add(this.add.text(panelLeft + panelWidth - 112, panelBottom - 20, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '16px', color: '#a6c2a4' }));
+      wordWrap: { width: panelWidth - paddingX * 2 },
+      lineSpacing: 1 * uiUnit,
+    });
+    const promptText = this.add.text(0, 0, options.prompt ?? 'ESPAÇO  ›', {
+      fontFamily: 'monospace', fontSize: `${9 * uiUnit}px`, color: options.promptColor ?? '#a6c2a4',
+    });
+    const spacing = 4 * uiUnit;
+    const panelHeight = paddingY * 2 + titleText.height + spacing + messageText.height + spacing + promptText.height;
+    const panelTop = panelBottom - panelHeight;
+    box.add(this.add.rectangle(centerX, panelTop + panelHeight / 2, panelWidth, panelHeight, 0x17252a, 0.96)
+      .setStrokeStyle(2 * uiUnit, options.borderColor ?? 0x90b889));
+    titleText.setPosition(panelLeft + paddingX, panelTop + paddingY);
+    messageText.setPosition(panelLeft + paddingX, panelTop + paddingY + titleText.height + spacing);
+    promptText.setPosition(panelLeft + panelWidth - paddingX - promptText.width, panelBottom - paddingY - promptText.height);
+    box.add([titleText, messageText, promptText]);
     this.messageBox = box;
+    document.getElementById('game')?.classList.add('has-message');
   }
 
   private getHudViewport() {
@@ -1883,7 +2667,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private drawEmptyInterior(room: Phaser.GameObjects.Container, g: Phaser.GameObjects.Graphics) {
-    g.fillStyle(0x17252a).fillRect(0, 0, this.scale.width, this.scale.height);
+    g.fillStyle(0x17252a).fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
     const x = this.interiorOrigin.x, y = this.interiorOrigin.y;
     const width = INTERIOR.width * TILE, height = INTERIOR.height * TILE;
     // House interior is 10×8 tiles, centered, with the exit mat in the bottom wall.
@@ -1942,7 +2726,6 @@ class RouteScene extends Phaser.Scene {
     for (const trainer of this.trainers) trainer.container.setVisible(true);
     this.labBeacon?.setVisible(true);
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE).startFollow(this.player, true, 0.12, 0.12);
-    this.updateMapZoom();
     this.updateLocationLabel();
   }
 
@@ -2263,7 +3046,7 @@ class RouteScene extends Phaser.Scene {
       this.hasChosenStarter = true;
       this.starterPokemonName = res.pokemon.nickname;
       this.playerTeam = res.team.sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
-      this.discoveredPokemon.add(res.pokemon.species.pokedex_number);
+      this.rememberPokemon(res.pokemon.species.pokedex_number);
       this.starterChoosing = false;
       this.closeStarterModal();
       await this.refreshPartyIndicator();
@@ -2284,6 +3067,8 @@ class RouteScene extends Phaser.Scene {
 
   private openInventory() {
     if (!this.inventoryScreen) return;
+    this.resetMovementKeys();
+    this.stopPlayer();
     this.inventoryOpen = true;
     this.inventoryScreen.hidden = false;
     const location = document.getElementById('inventory-location');
@@ -2313,9 +3098,23 @@ class RouteScene extends Phaser.Scene {
       content.append(element);
     };
     if (this.inventoryTab === 'profile') {
-      heading(`TREINADOR · ${this.trainer?.name.toUpperCase() ?? 'SEM PERFIL'}`);
-      line(`VISUAL: ${getCharacter(this.trainer?.character ?? this.selectedCharacter).name}`);
-      line(`ID: ${this.trainer?.id ?? '—'}`);
+      const trainerName = this.trainer?.name ?? 'SEM PERFIL';
+      heading(`TREINADOR · ${trainerName.toUpperCase()}`);
+      const trainerCard = document.createElement('div');
+      trainerCard.className = 'inventory-trainer-card';
+      const avatar = document.createElement('img');
+      avatar.className = 'inventory-trainer-avatar';
+      avatar.src = this.account?.profileImage || PROFILE_AVATARS[0];
+      avatar.alt = `Foto de perfil de ${trainerName}`;
+      const trainerInfo = document.createElement('div');
+      trainerInfo.className = 'inventory-trainer-info';
+      const trainerVisual = document.createElement('strong');
+      trainerVisual.textContent = `VISUAL · ${getCharacter(this.trainer?.character ?? this.selectedCharacter).name}`;
+      const trainerId = document.createElement('span');
+      trainerId.textContent = `ID · ${this.trainer?.id ?? '—'}`;
+      trainerInfo.append(trainerVisual, trainerId);
+      trainerCard.append(avatar, trainerInfo);
+      content.append(trainerCard);
       heading('INSÍGNIAS · 0 / 8');
       const badges = document.createElement('div');
       badges.className = 'badge-grid';
@@ -2332,21 +3131,87 @@ class RouteScene extends Phaser.Scene {
         line('Seu time ainda está vazio.');
         line('Encontre Pokémon nas áreas de grama alta para iniciar sua equipe.');
       } else {
+        const teamGrid = document.createElement('div');
+        teamGrid.className = 'inventory-team-grid';
         this.playerTeam.forEach((pokemon) => {
           const row = document.createElement('div');
-          row.className = 'inventory-pokemon-row';
+          row.className = 'inventory-pokemon-row inventory-team-card';
           const sprite = document.createElement('img');
-          sprite.src = pokemon.species.sprite_icon_url;
+          sprite.src = pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url;
           sprite.alt = '';
-          const details = document.createElement('span');
-          details.textContent = `${pokemon.nickname} · Nv. ${pokemon.level} · HP ${pokemon.current_hp}/${pokemon.max_hp}${pokemon.is_active ? ' · EM USO' : ''}`;
-          row.append(sprite, details);
-          content.append(row);
+          sprite.loading = 'lazy';
+
+          const info = document.createElement('div');
+          info.className = 'inventory-pokemon-info';
+          const title = document.createElement('div');
+          title.className = 'inventory-pokemon-title';
+          const name = document.createElement('strong');
+          name.textContent = pokemon.nickname;
+          const level = document.createElement('span');
+          level.textContent = `Nv. ${pokemon.level}`;
+          title.append(name, level);
+
+          const maxHp = Math.max(1, pokemon.max_hp);
+          const currentHp = Math.max(0, Math.min(maxHp, pokemon.current_hp));
+          const hpPercent = Math.round((currentHp / maxHp) * 100);
+          const hpRow = document.createElement('div');
+          hpRow.className = 'inventory-team-hp-row';
+          const hpLabel = document.createElement('span');
+          hpLabel.textContent = 'HP';
+          const hpValue = document.createElement('strong');
+          hpValue.textContent = `${currentHp} / ${maxHp}`;
+          hpRow.append(hpLabel, hpValue);
+          const hpTrack = document.createElement('div');
+          hpTrack.className = `inventory-team-hp-track${hpPercent <= 20 ? ' is-low' : hpPercent <= 50 ? ' is-mid' : ''}`;
+          hpTrack.setAttribute('role', 'progressbar');
+          hpTrack.setAttribute('aria-label', `Vida de ${pokemon.nickname}`);
+          hpTrack.setAttribute('aria-valuemin', '0');
+          hpTrack.setAttribute('aria-valuemax', String(maxHp));
+          hpTrack.setAttribute('aria-valuenow', String(currentHp));
+          const hpFill = document.createElement('span');
+          hpFill.style.width = `${hpPercent}%`;
+          hpTrack.append(hpFill);
+
+          const statusRow = document.createElement('div');
+          statusRow.className = 'inventory-pokemon-status-row';
+          const condition = pokemon.status_condition?.trim();
+          const state = document.createElement('span');
+          state.className = `inventory-pokemon-state${currentHp <= 0 ? ' is-fainted' : ''}`;
+          state.textContent = currentHp <= 0 ? 'DERROTADO' : pokemon.is_active ? 'EM USO' : 'NO TIME';
+          statusRow.append(state);
+          if (condition) {
+            const conditionLabel: Record<string, string> = {
+              BURN: 'QUEIMADO', BURNED: 'QUEIMADO', POISON: 'ENVENENADO', POISONED: 'ENVENENADO',
+              PARALYSIS: 'PARALISADO', PARALYZED: 'PARALISADO', SLEEP: 'DORMINDO', ASLEEP: 'DORMINDO',
+              FREEZE: 'CONGELADO', FROZEN: 'CONGELADO', TOXIC: 'TOXICADO',
+            };
+            const normalizedCondition = condition.toUpperCase();
+            const negativeStatus = document.createElement('span');
+            negativeStatus.className = 'inventory-pokemon-state is-negative';
+            negativeStatus.textContent = conditionLabel[normalizedCondition] ?? normalizedCondition.replace(/[_-]+/g, ' ');
+            statusRow.append(negativeStatus);
+          } else if (currentHp > 0) {
+            const healthy = document.createElement('span');
+            healthy.className = 'inventory-pokemon-state is-healthy';
+            healthy.textContent = 'SEM STATUS NEGATIVO';
+            statusRow.append(healthy);
+          }
+
+          info.append(title, hpRow, hpTrack, statusRow);
+          row.append(sprite, info);
+          teamGrid.append(row);
         });
+        content.append(teamGrid);
       }
     } else if (this.inventoryTab === 'bag') {
       heading('ITENS');
-      BAG_POCKETS.forEach((pocket) => {
+      const pockets = [
+        { name: 'POKÉ BOLAS', icon: 'ball', items: this.inventoryItems.filter((item) => item.category === 'POKEBALL') },
+        { name: 'ITENS', icon: 'potion', items: this.inventoryItems.filter((item) => item.category === 'POTION' || item.category === 'STATUS') },
+        { name: 'ITENS-CHAVE', icon: 'key', items: [] as InventoryItem[] },
+        { name: 'TMs E HMs', icon: 'disc', items: [] as InventoryItem[] },
+      ];
+      pockets.forEach((pocket) => {
         const row = document.createElement('div');
         row.className = 'inventory-item-row';
         const icon = document.createElement('span');
@@ -2357,7 +3222,7 @@ class RouteScene extends Phaser.Scene {
         pocketName.textContent = pocket.name;
         const contents = document.createElement('span');
         contents.textContent = pocket.items.length
-          ? pocket.items.map((item) => `${item.name} × ${item.qty}`).join(' · ')
+          ? pocket.items.map((item) => `${item.name} × ${item.quantity}`).join(' · ')
           : 'Nenhum item';
         label.append(pocketName, contents);
         row.append(icon, label);
@@ -2405,12 +3270,19 @@ class RouteScene extends Phaser.Scene {
   }
 
   private closeInventory() {
+    this.resetMovementKeys();
+    this.stopPlayer();
     this.inventoryOpen = false;
     if (this.inventoryScreen) this.inventoryScreen.hidden = true;
+    if (this.returnToTitleAfterInventory) {
+      this.returnToTitleAfterInventory = false;
+      this.menuOpen = true;
+      this.titleScreen?.classList.remove('is-hidden');
+    }
   }
 
-  private openBattle() {
-    if (!this.hasStarter()) return;
+  private openBattle(speciesId?: number) {
+    if (!this.hasStarter() || this.battleOpen) return;
     const species = WILD_BY_LOCATION[this.location] ?? [];
     if (!species.length) return;
     this.lastEncounter = this.time.now;
@@ -2419,9 +3291,11 @@ class RouteScene extends Phaser.Scene {
     this.stopPlayer();
 
     const available = species.filter((id) => id !== this.lastWildId && this.textures.exists(`pokemon-${id}`));
-    const encounterId = Phaser.Utils.Array.GetRandom(available.length ? available : species);
+    const encounterId = speciesId && species.includes(speciesId) && this.textures.exists(`pokemon-${speciesId}`)
+      ? speciesId
+      : Phaser.Utils.Array.GetRandom(available.length ? available : species);
     this.lastWildId = encounterId;
-    this.discoveredPokemon.add(encounterId);
+    this.rememberPokemon(encounterId);
     const name = SPECIES[encounterId] ?? `Pokémon #${encounterId}`;
     // Encontros selvagens nos matinhos iniciais variam entre Level 5 e Level 15
     const level = Phaser.Math.Between(5, 15);
@@ -2433,25 +3307,112 @@ class RouteScene extends Phaser.Scene {
       level,
     };
 
-    const { width: viewWidth, height: viewHeight } = this.getHudViewport();
-    const uiScale = 1.3 * Math.min(1, viewWidth / 900, viewHeight / 500);
-    const panelWidth = 572 * uiScale;
-    const panelHeight = 318 * uiScale;
-    const centerX = this.scale.width / 2;
-    const centerY = this.scale.height / 2;
-    const left = centerX - panelWidth / 2;
-    const top = centerY - panelHeight / 2;
-    const overlay = this.add.container(0, 0).setDepth(30).setName('battle-overlay').setScrollFactor(0);
-    overlay.add(this.add.rectangle(centerX, centerY, viewWidth, viewHeight, 0x101a23, 0.88));
-    overlay.add(this.add.rectangle(centerX, centerY, panelWidth, panelHeight, 0x23343a).setStrokeStyle(2, 0xb6ce99));
-    overlay.add(this.add.text(left + 46 * uiScale, top + 35 * uiScale, 'UM DESAFIO SELVAGEM!', { fontFamily: 'monospace', fontSize: `${19 * uiScale / 1.3}px`, color: '#c4e69b' }));
-    if (this.textures.exists(`pokemon-${encounterId}`)) overlay.add(this.add.image(left + panelWidth - 96 * uiScale, top + 130 * uiScale, `pokemon-${encounterId}`).setDisplaySize(112 * uiScale, 112 * uiScale));
-    overlay.add(this.add.text(left + panelWidth - 205 * uiScale, top + 190 * uiScale, `${name.toUpperCase()}  Nv. ${level}`, { fontFamily: 'monospace', fontSize: `${19 * uiScale / 1.3}px`, color: '#eff1d9' }));
-    overlay.add(this.add.text(left + 56 * uiScale, top + panelHeight - 72 * uiScale, `Um ${name} selvagem apareceu!`, { fontFamily: 'sans-serif', fontSize: `${26 * uiScale / 1.3}px`, color: '#f5f1db' }));
-    overlay.add(this.add.text(left + 56 * uiScale, top + panelHeight - 22 * uiScale, 'ESPAÇO  ·  CONTINUAR', { fontFamily: 'monospace', fontSize: `${17 * uiScale / 1.3}px`, color: '#b6e58c' }));
+    if (this.input.keyboard) {
+      this.input.keyboard.resetKeys();
+      this.input.keyboard.enabled = false;
+    }
+    this.pauseActiveMusic();
+    this.wildEncounterCancel?.cancelar();
+    const encounter: PendingEncounter = this.pendingEncounter;
+    this.wildEncounterCancel = iniciarEncontro({
+      nome: name,
+      spriteUrl: `/assets/pokemon/${encounterId}.png`,
+      nomeDoJogador: this.trainer?.name ?? 'Treinador',
+      nomeDoRival: name,
+      onPrepararBatalha: () => this.launchRealBattle(encounter, true),
+      onBatalhar: () => {
+        this.wildEncounterCancel = undefined;
+        this.finishBattleIntro();
+      },
+      onCorrer: () => {
+        this.wildEncounterCancel = undefined;
+        this.battleOpen = false;
+        this.pendingEncounter = null;
+        this.lastEncounter = this.time.now;
+        document.getElementById('party-indicator')?.classList.remove('is-hidden');
+        void this.refreshPartyIndicator();
+        if (this.input.keyboard) {
+          this.input.keyboard.enabled = true;
+          this.input.keyboard.resetKeys();
+        }
+        this.startBackgroundMusic();
+      },
+    });
   }
 
-  private launchRealBattle(encounter: PendingEncounter) {
+  private async startTrainerBattleIntro(encounter: Extract<PendingEncounter, { type: 'TRAINER' }>) {
+    if (!this.hasStarter() || this.battleOpen) return;
+    this.battleOpen = true;
+    this.pendingEncounter = encounter;
+    this.lastEncounter = this.time.now;
+    this.stopPlayer();
+    document.getElementById('party-indicator')?.classList.add('is-hidden');
+    if (this.input.keyboard) {
+      this.input.keyboard.resetKeys();
+      this.input.keyboard.enabled = false;
+    }
+    this.pauseActiveMusic();
+    this.wildEncounterCancel?.cancelar();
+    this.battlePrepared = false;
+    this.battlePreparationPromise = undefined;
+
+    const spriteUrl = await this.getTrainerPortraitUrl(encounter.trainerCharacter ?? 'youngster');
+    this.wildEncounterCancel = iniciarEncontro({
+      kind: 'TRAINER',
+      nome: encounter.trainerName,
+      spriteUrl,
+      message: `${encounter.trainerName} te desafiou para uma batalha!`,
+      nomeDoJogador: this.trainer?.name ?? 'Treinador',
+      nomeDoRival: encounter.trainerName,
+      onPrepararBatalha: () => this.launchRealBattle(encounter, true),
+      onBatalhar: () => {
+        this.wildEncounterCancel = undefined;
+        this.finishBattleIntro();
+      },
+      onCorrer: () => {
+        this.wildEncounterCancel = undefined;
+        this.battleOpen = false;
+        this.pendingEncounter = null;
+        this.pendingBattleIntro = null;
+        this.battlePrepared = false;
+        this.battlePreparationPromise = undefined;
+        this.lastEncounter = this.time.now;
+        document.getElementById('party-indicator')?.classList.remove('is-hidden');
+        void this.refreshPartyIndicator();
+        if (this.input.keyboard) {
+          this.input.keyboard.enabled = true;
+          this.input.keyboard.resetKeys();
+        }
+        this.startBackgroundMusic();
+      },
+    });
+  }
+
+  private getTrainerPortraitUrl(characterId: string): Promise<string> {
+    const character = getCharacter(characterId);
+    return new Promise((resolve) => {
+      const draw = (image: HTMLImageElement, fallback = false) => {
+        const canvas = document.createElement('canvas');
+        try {
+          drawCharacterPortrait(canvas, image, fallback ? getCharacter('brendan') : character);
+          resolve(canvas.toDataURL('image/png'));
+        } catch {
+          resolve('/assets/brendan-walking-alpha.png');
+        }
+      };
+      const image = new Image();
+      image.onload = () => draw(image);
+      image.onerror = () => {
+        const fallback = new Image();
+        fallback.onload = () => draw(fallback, true);
+        fallback.onerror = () => resolve('/assets/brendan-walking-alpha.png');
+        fallback.src = getCharacter('brendan').walkFile;
+      };
+      image.src = character.walkFile;
+    });
+  }
+
+  private async launchRealBattle(encounter: PendingEncounter, skipIntro = false): Promise<boolean> {
     if (!this.hasStarter()) {
       this.battleOpen = false;
       this.pendingEncounter = null;
@@ -2459,7 +3420,7 @@ class RouteScene extends Phaser.Scene {
         'SEM POKÉMON NO TIME',
         'Visite o Laboratório do cientista Carlos Henrique em Littleroot para escolher seu primeiro Pokémon!'
       );
-      return;
+      return false;
     }
     this.battleOpen = true;
     this.stopPlayer();
@@ -2470,15 +3431,13 @@ class RouteScene extends Phaser.Scene {
       this.input.keyboard.enabled = false;
     }
 
-    this.activeMusic?.pause();
-    this.battleStartSound?.pause();
-    if (this.battleStartSound) {
-      this.battleStartSound.currentTime = 0;
-      void this.battleStartSound.play().catch(() => { /* O efeito não bloqueia a transição. */ });
-    }
+    this.pauseActiveMusic();
+    this.battlePrepared = false;
+    this.battlePreparationPromise = undefined;
+    document.getElementById('party-indicator')?.classList.add('is-hidden');
 
     this.pendingBattleIntro = encounter;
-    if (this.battleIntroScreen && this.battleIntroFrame) {
+    if (!skipIntro && this.battleIntroScreen && this.battleIntroFrame) {
       const introUrl = new URL(BATTLE_INTRO_URL, window.location.href);
       introUrl.searchParams.set('embed', '1');
       introUrl.searchParams.set('a', this.trainer?.name ?? 'Treinador');
@@ -2486,46 +3445,51 @@ class RouteScene extends Phaser.Scene {
       introUrl.searchParams.set('session', String(Date.now()));
       this.battleIntroScreen.hidden = false;
       this.battleIntroFrame.src = introUrl.pathname + introUrl.search;
-      window.clearTimeout(this.battleIntroTimeout);
-      this.battleIntroTimeout = window.setTimeout(() => this.finishBattleIntro(), 8200);
-      return;
+      return true;
     }
-    this.finishBattleIntro();
+    if (!skipIntro) {
+      const ready = await this.preparePendingBattle();
+      if (ready) this.finishBattleIntro();
+      return ready;
+    }
+    return this.preparePendingBattle();
   }
 
-  private finishBattleIntro() {
-    if (!this.battleOpen || !this.pendingBattleIntro) return;
-    window.clearTimeout(this.battleIntroTimeout);
-    this.battleIntroTimeout = undefined;
-    if (this.battleIntroScreen) this.battleIntroScreen.hidden = true;
-    if (this.battleIntroFrame) this.battleIntroFrame.src = 'about:blank';
+  private preparePendingBattle(): Promise<boolean> {
+    if (!this.battleOpen || !this.pendingBattleIntro) return Promise.resolve(false);
+    if (this.battlePrepared) return Promise.resolve(true);
+    if (this.battlePreparationPromise) return this.battlePreparationPromise;
+
     const encounter = this.pendingBattleIntro;
-    this.pendingBattleIntro = null;
-    this.startBattleMusic();
+    const params = encounter.type === 'WILD'
+      ? {
+          opponentType: 'WILD' as const,
+          opponentSpeciesId: encounter.speciesId,
+          opponentName: encounter.speciesName,
+          opponentLevel: encounter.level,
+          location: this.location,
+        }
+      : {
+          opponentType: 'TRAINER' as const,
+          trainerName: encounter.trainerName,
+          location: this.location,
+        };
 
-    const params =
-      encounter.type === 'WILD'
-        ? {
-            opponentType: 'WILD' as const,
-            opponentSpeciesId: encounter.speciesId,
-            opponentName: encounter.speciesName,
-            opponentLevel: encounter.level,
-            location: this.location,
-          }
-        : {
-            opponentType: 'TRAINER' as const,
-            trainerName: encounter.trainerName,
-            location: this.location,
-          };
-
-    void this.battleOverlay.open(params, (result) => {
+    const preparation = this.battleOverlay.open(params, (result) => {
+      this.battlePrepared = false;
+      this.battlePreparationPromise = undefined;
       this.battleOpen = false;
+      this.pendingBattleIntro = null;
+      if (this.battleIntroScreen) this.battleIntroScreen.hidden = true;
+      if (this.battleIntroFrame) this.battleIntroFrame.src = 'about:blank';
+      this.wildEncounterCancel?.cancelar();
+      this.wildEncounterCancel = undefined;
       document.getElementById('party-indicator')?.classList.remove('is-hidden');
       this.pendingEncounter = null;
       this.lastEncounter = this.time.now;
       if (result.evolvedPokedexNumbers) {
         for (const dexNum of result.evolvedPokedexNumbers) {
-          this.discoveredPokemon.add(dexNum);
+          this.rememberPokemon(dexNum);
         }
       }
       void this.refreshPartyIndicator();
@@ -2536,7 +3500,39 @@ class RouteScene extends Phaser.Scene {
         this.input.keyboard.enabled = true;
         this.input.keyboard.resetKeys();
       }
+    }, {
+      hiddenUntilReveal: true,
+      onBattleStart: () => {
+        this.startBattleMusic();
+      },
+      onBattleEnd: (status) => this.playBattleOutcomeMusic(status),
+    }).then((ready) => {
+      this.battlePrepared = ready;
+      return ready;
     });
+    this.battlePreparationPromise = preparation;
+    void preparation.then(() => {
+      if (this.battlePreparationPromise === preparation) this.battlePreparationPromise = undefined;
+    });
+    return preparation;
+  }
+
+  private finishBattleIntro() {
+    if (!this.battleOpen || !this.pendingBattleIntro || !this.battlePrepared) return;
+    if (this.battleIntroScreen) this.battleIntroScreen.hidden = true;
+    if (this.battleIntroFrame) this.battleIntroFrame.src = 'about:blank';
+    this.pendingBattleIntro = null;
+    this.battleOverlay.reveal();
+  }
+
+  private dismissBattleIntroAfterError() {
+    if (this.battleIntroScreen) this.battleIntroScreen.hidden = true;
+    if (this.battleIntroFrame) this.battleIntroFrame.src = 'about:blank';
+    this.pendingBattleIntro = null;
+    this.battlePrepared = false;
+    this.battlePreparationPromise = undefined;
+    this.wildEncounterCancel?.cancelar();
+    this.wildEncounterCancel = undefined;
   }
 }
 

@@ -134,7 +134,7 @@ export class ArenaRenderer {
     this.pushSlot('TRAINER_PLAYER', playerTrainerY, playerTrainerX, playerTrainerY, null, null, null);
 
     if (state.opponentType === 'TRAINER') {
-      const oppTrainerX = state.bounds.right + 44;
+      const oppTrainerX = state.bounds.right + 56;
       const oppTrainerY = state.bounds.top + state.bounds.height * 0.48;
       this.pushSlot('TRAINER_OPPONENT', oppTrainerY, oppTrainerX, oppTrainerY, null, null, null);
     }
@@ -164,10 +164,10 @@ export class ArenaRenderer {
       const slot = this.renderPool[i];
       switch (slot.kind) {
         case 'TRAINER_PLAYER':
-          this.drawTrainerSprite(ctx, slot.x, slot.y, 'PLAYER', state.elapsed, state.playerTrainerReact);
+          this.drawTrainer(ctx, slot.x, slot.y, 'PLAYER', state.elapsed, state.playerTrainerReact);
           break;
         case 'TRAINER_OPPONENT':
-          this.drawTrainerSprite(ctx, slot.x, slot.y, 'OPPONENT', state.elapsed, state.opponentTrainerReact);
+          this.drawTrainer(ctx, slot.x, slot.y, 'OPPONENT', state.elapsed, state.opponentTrainerReact);
           break;
         case 'OBSTACLE':
           this.drawObstacle(ctx, slot.obstacle!, state);
@@ -251,7 +251,7 @@ export class ArenaRenderer {
     ctx.restore();
   }
 
-  private drawTrainerSprite(
+  private drawTrainer(
     ctx: CanvasRenderingContext2D,
     x: number,
     y: number,
@@ -628,7 +628,6 @@ export class ArenaRenderer {
       ctx.ellipse(0, -14, 13, 12, 0, 0, Math.PI * 2);
       ctx.fill();
     }
-
     ctx.restore();
 
     // 5. Mini barra de HP acima do Pokémon (com rastro de dano)
@@ -674,7 +673,6 @@ export class ArenaRenderer {
         ctx.arc(t.x, t.y, t.radius * progress, t.angle - t.spread * 0.5, t.angle + t.spread * 0.5);
         ctx.closePath();
         ctx.fill();
-        ctx.stroke();
       }
     }
   }
@@ -686,7 +684,10 @@ export class ArenaRenderer {
       const alpha = Math.max(0, fx.life / fx.maxLife);
       ctx.globalAlpha = alpha;
       if (fx.kind === 'CONE') {
-        ctx.fillStyle = fx.color;
+        const grad = ctx.createRadialGradient(fx.x, fx.y, 12, fx.x, fx.y, fx.radius);
+        grad.addColorStop(0, fx.color);
+        grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.moveTo(fx.x, fx.y);
         ctx.arc(fx.x, fx.y, fx.radius, fx.angle - fx.spread * 0.5, fx.angle + fx.spread * 0.5);
@@ -715,16 +716,22 @@ export class ArenaRenderer {
     const r = proj.radius;
     ctx.fillStyle = 'rgba(8, 22, 12, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(proj.x, proj.y + 6, r * 0.9, r * 0.45, 0, 0, Math.PI * 2);
+    ctx.ellipse(proj.x, proj.y + 8, proj.radius * 0.9, proj.radius * 0.42, 0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#0e1715';
     ctx.fillRect(proj.x - r - 2, proj.y - proj.z - r - 2, (r + 2) * 2, (r + 2) * 2);
     ctx.fillStyle = proj.color;
-    ctx.fillRect(proj.x - r, proj.y - proj.z - r, r * 2, r * 2);
-    const core = Math.max(2, r * 0.45);
+    ctx.beginPath();
+    ctx.arc(proj.x, proj.y - proj.z, proj.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Núcleo claro
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(proj.x - core, proj.y - proj.z - core, core * 2, core * 2);
+    ctx.beginPath();
+    ctx.arc(proj.x, proj.y - proj.z, proj.radius * 0.46, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   private drawParticles(ctx: CanvasRenderingContext2D, state: ArenaState): void {
@@ -842,5 +849,22 @@ export class ArenaRenderer {
 
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(x - 1, y - 1, 2, 2);
+  }
+
+  private roundRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number
+  ): void {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
   }
 }

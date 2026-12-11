@@ -1,7 +1,7 @@
 {
   "name": "pokeadventure-battle-backend",
   "version": "1.0.0",
-  "description": "Backend do Sistema de Batalha Pokémon por turnos com Express, TypeScript e SQLite local",
+  "description": "API de batalha Pokémon por turnos com Supabase Postgres ou SQLite local",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,6 +16,7 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "pg": "^8.23.1",
     "sql.js": "^1.13.0",
     "zod": "^3.24.2"
   },
@@ -23,6 +24,7 @@
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/node": "^22.13.1",
+    "@types/pg": "^8.23.1",
     "@types/sql.js": "^1.4.9",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3"

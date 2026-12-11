@@ -11,6 +11,23 @@ npm run dev
 
 Abra a URL mostrada pelo Vite (normalmente `http://localhost:5173`).
 
+## Backend de batalha com Supabase
+
+O backend de batalha fica em `backend/`. Para usar o banco Postgres do Supabase, copie `backend/.env.example` para `backend/.env`, configure `DATABASE_URL` com a connection string do projeto e rode:
+
+```bash
+cd backend
+npm install
+npm run db:migrate
+npm run dev
+```
+
+Com `DATABASE_URL` configurada, o backend usa o Supabase; sem ela, continua usando o SQLite local. A connection string contém a senha do banco e deve ficar apenas em `backend/.env`, que é ignorado pelo Git.
+
+## Contas e salvamento
+
+O jogo agora pede cadastro ou login com e-mail e senha. O backend aplica as migrações de contas ao iniciar; equipe, Pokémon capturados, itens, treinador, foto de perfil, dinheiro, Pokédex e posição no mapa ficam associados à conta autenticada. Para compartilhar o salvamento entre dispositivos, mantenha `DATABASE_URL` apontando para o mesmo projeto Supabase em que o backend está rodando.
+
 ## Controles
 
 - Setas ou WASD: mover

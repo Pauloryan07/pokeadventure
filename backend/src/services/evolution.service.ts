@@ -298,10 +298,11 @@ export class EvolutionService {
    */
   async confirmEvolution(
     pokemonId: number,
-    targetPokedexNumber?: number
+    targetPokedexNumber?: number,
+    trainerId?: number
   ): Promise<EvolutionConfirmResult> {
     const pokemon = await pokemonRepository.findById(pokemonId);
-    if (!pokemon) {
+    if (!pokemon || (trainerId !== undefined && pokemon.trainer_id !== trainerId)) {
       throw new AppError(`Pokémon #${pokemonId} não encontrado.`, 404);
     }
 

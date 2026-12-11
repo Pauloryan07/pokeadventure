@@ -40,6 +40,7 @@ body{display:flex;flex-direction:column;align-items:center;justify-content:cente
 #s.go #vs{animation:slam .3s 1.9s steps(4) forwards}
 #s.go #fl{animation:flash .4s 1.9s steps(4)}
 #s.go .shake{animation:shake .4s 2.2s steps(2)}
+#s.paused *{animation-play-state:paused!important}
 #s.out .shake{animation:none}
 /* saída */
 #s.out .nl,#s.out .nr,#s.out .tag{animation:blink .6s steps(1) forwards}
@@ -114,12 +115,24 @@ document.querySelector('.l').style.clipPath=stairs(true);
 document.querySelector('.r').style.clipPath=stairs(false);
 for(let i=0;i<240;i++){const c=document.createElement('i');c.style.setProperty('--d',(1.9+Math.random()*0.7).toFixed(2)+'s');g.appendChild(c)}
 let t;
+function exitVersus() {
+  clearTimeout(t);
+  s.className='go out';
+  if(embedded)t=setTimeout(()=>parent.postMessage({type:'pokeadventure:battle-intro-finished'},location.origin),2750);
+}
+window.addEventListener('message',e=>{
+  if(!embedded||e.origin!==location.origin||e.source!==parent)return;
+  if(e.data?.type==='pokeadventure:continue-battle-intro')exitVersus();
+});
 function play(){
   clearTimeout(t);
   document.getElementById('a').textContent=embedded?(params.get('a')||'Treinador'):(document.getElementById('ia').value||'Voce');
   document.getElementById('b').textContent=embedded?(params.get('b')||'Rival'):(document.getElementById('ib').value||'Rival');
   s.className='';void s.offsetWidth;s.className='go';
-t=setTimeout(()=>{s.className='go out';if(embedded)setTimeout(()=>parent.postMessage({type:'pokeadventure:battle-intro-finished'},location.origin),2750)},4700);
+  t=setTimeout(()=>{
+    if(embedded){s.classList.add('paused');parent.postMessage({type:'pokeadventure:battle-intro-ready'},location.origin)}
+    else exitVersus();
+  },4700);
 }
 form.onsubmit=e=>{e.preventDefault();play()};
 play();

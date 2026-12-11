@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import { battleController } from '../controllers/battle.controller.js';
+import { requireAuth } from '../middlewares/auth.middleware.js';
 
 export const battleRouter = Router();
+
+battleRouter.use(requireAuth);
 
 battleRouter.post('/start', (req, res, next) => battleController.start(req, res, next));
 battleRouter.get('/:id', (req, res, next) => battleController.getById(req, res, next));

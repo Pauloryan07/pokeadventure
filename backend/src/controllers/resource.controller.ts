@@ -12,7 +12,6 @@ import { AppError } from '../utils/errors.js';
 import { calculatePokemonStats, expForLevel, STARTER_LEVEL } from '../utils/stats.js';
 
 const chooseStarterSchema = z.object({
-  trainerId: z.number().int().positive().optional(),
   pokedexNumber: z.number().int().positive(),
 });
 
@@ -41,7 +40,7 @@ export class ResourceController {
 
   async getTeam(req: Request, res: Response, next: NextFunction) {
     try {
-      const trainerId = Number(req.query.trainerId || 1);
+      const trainerId = req.auth!.trainerId;
       const team = await pokemonRepository.findByTrainer(trainerId);
       res.json(team);
     } catch (err) {
@@ -51,7 +50,7 @@ export class ResourceController {
 
   async healTeam(req: Request, res: Response, next: NextFunction) {
     try {
-      const trainerId = Number(req.body?.trainerId || 1);
+      const trainerId = req.auth!.trainerId;
       await pokemonRepository.healTrainerTeam(trainerId);
       const team = await pokemonRepository.findByTrainer(trainerId);
       res.json({ message: 'Equipe curada completamente no Centro Pokémon!', team });
@@ -62,7 +61,7 @@ export class ResourceController {
 
   async getInventory(req: Request, res: Response, next: NextFunction) {
     try {
-      const trainerId = Number(req.query.trainerId || 1);
+      const trainerId = req.auth!.trainerId;
       const items = await inventoryRepository.findByTrainer(trainerId);
       res.json(items);
     } catch (err) {
@@ -72,7 +71,7 @@ export class ResourceController {
 
   async getStarterStatus(req: Request, res: Response, next: NextFunction) {
     try {
-      const trainerId = Number(req.query.trainerId || 1);
+      const trainerId = req.auth!.trainerId;
       const [progress, team] = await Promise.all([
         trainerProgressRepository.ensureRow(trainerId),
         pokemonRepository.findByTrainer(trainerId),
@@ -96,7 +95,7 @@ export class ResourceController {
   async chooseStarter(req: Request, res: Response, next: NextFunction) {
     try {
       const parsed = chooseStarterSchema.parse(req.body ?? {});
-      const trainerId = parsed.trainerId ?? 1;
+      const trainerId = req.auth!.trainerId;
       const starterSpec = STARTER_BY_POKEDEX.get(parsed.pokedexNumber);
 
       if (!starterSpec) {
@@ -159,7 +158,7 @@ export class ResourceController {
 
   async getPendingEvolutions(req: Request, res: Response, next: NextFunction) {
     try {
-      const trainerId = Number(req.query.trainerId || 1);
+      const trainerId = req.auth!.trainerId;
       const pendingEvolutions = await evolutionService.checkTeamPendingEvolutions(trainerId);
       res.json({ pendingEvolutions });
     } catch (err) {
@@ -189,7 +188,8 @@ export class ResourceController {
       const parsed = evolvePokemonSchema.parse(req.body ?? {});
       const result = await evolutionService.confirmEvolution(
         pokemonId,
-        parsed.targetPokedexNumber
+        parsed.targetPokedexNumber,
+        req.auth!.trainerId
       );
       const team = await pokemonRepository.findByTrainer(result.evolvedPokemon.trainer_id);
       res.json({
