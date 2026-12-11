@@ -68,6 +68,75 @@ const PROFILE_AVATARS = Array.from({ length: 6 }, (_, index) =>
 );
 const animatedPokemonSpriteUrl = (pokedexNumber: number) =>
   `https://archives.bulbagarden.net/wiki/Special:FilePath/Ani${String(pokedexNumber).padStart(3, '0')}MS.png`;
+const staticPokemonSpriteUrl = (pokedexNumber: number) =>
+  `/assets/pokemon/${pokedexNumber}.png`;
+const staticPokemonSpriteFallbackUrl = (pokedexNumber: number) =>
+  `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${pokedexNumber}.png`;
+const itemSpriteUrl = (name: string) => {
+  const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const aliases: Record<string, string> = {
+    pocao: 'potion', 'super-pocao': 'super-potion', 'hiper-pocao': 'hyper-potion',
+    pokebola: 'poke-ball', 'grande-bola': 'great-ball', 'ultra-bola': 'ultra-ball',
+  };
+  return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${aliases[slug] ?? slug}.png`;
+};
+const tmHmKind = (item: InventoryItem): 'TM' | 'HM' | null => {
+  const category = String(item.category).toUpperCase();
+  if (category === 'TM' || category === 'HM') return category;
+  const match = `${category} ${item.name}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .match(/\b(TM|HM)\s*[-#_]?\s*\d*\b/i);
+  return match ? (match[1].toUpperCase() as 'TM' | 'HM') : null;
+};
+const createInventoryItemCard = (item: InventoryItem) => {
+  const row = document.createElement('article');
+  row.className = 'inventory-item-row';
+  const sprite = document.createElement('span');
+  sprite.className = 'inventory-item-sprite';
+  sprite.setAttribute('aria-hidden', 'true');
+  const fallback = document.createElement('span');
+  fallback.className = 'inventory-item-sprite-fallback';
+  fallback.textContent = item.category === 'POKEBALL' ? '◓' : '✚';
+  const image = document.createElement('img');
+  image.className = 'inventory-item-sprite-image';
+  image.src = itemSpriteUrl(item.name);
+  image.alt = '';
+  image.loading = 'lazy';
+  image.addEventListener('load', () => fallback.remove(), { once: true });
+  image.addEventListener('error', () => image.remove(), { once: true });
+  sprite.append(fallback, image);
+
+  const details = document.createElement('div');
+  details.className = 'inventory-item-copy';
+  const name = document.createElement('strong');
+  name.textContent = item.name;
+  const description = document.createElement('span');
+  description.textContent = item.description || (item.effect_value ? `Efeito: ${item.effect_value}` : 'Guardado na mochila');
+  details.append(name, description);
+
+  const quantity = document.createElement('span');
+  quantity.className = 'inventory-item-quantity';
+  quantity.textContent = `× ${item.quantity}`;
+  row.append(sprite, details, quantity);
+  return row;
+};
+const createDexSprite = (pokedexNumber: number) => {
+  const frame = document.createElement('div');
+  frame.className = 'inventory-dex-sprite';
+  const image = document.createElement('img');
+  image.alt = '';
+  image.draggable = false;
+  image.src = staticPokemonSpriteUrl(pokedexNumber);
+  image.addEventListener('error', () => {
+    if (image.dataset.fallbackApplied) image.remove();
+    else {
+      image.dataset.fallbackApplied = 'true';
+      image.src = staticPokemonSpriteFallbackUrl(pokedexNumber);
+    }
+  });
+  frame.append(image);
+  return frame;
+};
 const LITTLEROOT_REMOVED_PAD_TILES = new Set(['5,9', '14,9']);
 const LITTLEROOT_REMOVED_STATIC_SPRITE_TILES = new Set(['5,9']);
 const ROUTE103_DEAD_END_PATH_TILES = new Set([2490, 2714, 2715, 2716]);
@@ -105,7 +174,7 @@ const LOCATIONS: Record<string, { file: string; title: string }> = {
 };
 
 type LocationId = keyof typeof LOCATIONS & string;
-type InventoryTab = 'profile' | 'team' | 'bag' | 'dex' | 'map' | 'settings';
+type InventoryTab = 'profile' | 'team' | 'bag' | 'dex' | 'tmhm' | 'map' | 'settings';
 type Side = 'north' | 'south' | 'east' | 'west';
 type Exit = { location: LocationId; entry: Side };
 const EXITS: Record<string, Partial<Record<Side, Exit>>> = {};
@@ -324,7 +393,6 @@ class RouteScene extends Phaser.Scene {
   private pokecenterHealing = false;
   private labBeacon?: Phaser.GameObjects.Container;
   private lastNoStarterNotice = 0;
-  private customizeScreen?: HTMLElement;
   private openingScreen?: HTMLElement;
   private loadingScreen?: HTMLElement;
   private loadingFrame?: HTMLIFrameElement;
@@ -333,8 +401,7 @@ class RouteScene extends Phaser.Scene {
   private accountReady = false;
   private introFinished = false;
   private authRegisterMode = false;
-  private accountReturnScreen: 'customize' | 'title' | 'game' = 'title';
-  private customizationReturnToAccount = false;
+  private accountReturnScreen: 'title' | 'game' = 'title';
   private pendingProfileImage: string | null | undefined;
   private accountSaveTimer?: number;
   private money = STARTING_MONEY;
@@ -349,7 +416,7 @@ class RouteScene extends Phaser.Scene {
   private musicMuted = false;
   private selectedCharacter = 'brendan';
   private selectedGender: 'M' | 'F' = 'M';
-  private startAfterCustomize = false;
+  private startAfterProfile = false;
   private discoveredPokemon = new Set<number>();
   private savedOverworldPosition?: { x: number; y: number; width: number; height: number };
   private frontierInterior?: Phaser.GameObjects.Container;
@@ -376,7 +443,6 @@ class RouteScene extends Phaser.Scene {
 
   preload() {
     this.load.image('hoenn-overworld', '/assets/gracidea/tileset.png');
-    this.load.image('pokemon-icon', '/assets/branding/pokeadventure-icon.png');
     for (const [id, location] of Object.entries(LOCATIONS)) {
       this.load.tilemapTiledJSON(`map-${id}`, `/assets/gracidea/hoenn/${location.file}.json`);
     }
@@ -420,7 +486,7 @@ class RouteScene extends Phaser.Scene {
 
     if (this.input.keyboard) {
       this.cursors = this.input.keyboard.createCursorKeys();
-      // Do not capture typing keys from the trainer-name field.
+      // Do not capture typing keys from the trainer profile form.
       this.keys = this.input.keyboard.addKeys('W,A,S,D,SPACE', false) as Record<string, Phaser.Input.Keyboard.Key>;
       this.input.keyboard.on('keyup', () => {
         if (this.waitForMovementRelease && !this.isMovementKeyDown()) this.waitForMovementRelease = false;
@@ -450,7 +516,7 @@ class RouteScene extends Phaser.Scene {
       });
       for (const key of ['LEFT', 'RIGHT', 'Q', 'E']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
         if (!this.inventoryOpen || this.isTextEntry(event.target)) return;
-        const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'map', 'settings'];
+        const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'tmhm', 'map', 'settings'];
         const step = key === 'LEFT' || key === 'Q' ? -1 : 1;
         this.inventoryTab = tabs[(tabs.indexOf(this.inventoryTab) + step + tabs.length) % tabs.length];
         this.renderInventoryTab();
@@ -461,7 +527,6 @@ class RouteScene extends Phaser.Scene {
         if (this.starterModalOpen) { this.closeStarterModal(); return; }
         if (this.inventoryOpen) { this.closeInventory(); return; }
         if (document.getElementById('account-screen')?.hidden === false) { this.closeAccountScreen(); return; }
-        if (this.customizeScreen && !this.customizeScreen.hidden) { this.closeCustomization(); return; }
         if (!this.gameStarted) return;
         this.menuOpen = !this.menuOpen;
         this.titleScreen?.classList.toggle('is-hidden', !this.menuOpen);
@@ -511,7 +576,6 @@ class RouteScene extends Phaser.Scene {
     this.startButton = document.getElementById('start-button') as HTMLButtonElement | null ?? undefined;
     const helpButton = document.getElementById('help-button') as HTMLButtonElement | null;
     const helpPanel = document.getElementById('menu-help');
-    this.customizeScreen = document.getElementById('customize-screen') ?? undefined;
     this.inventoryScreen = document.getElementById('inventory-screen') ?? undefined;
     this.inventoryContent = document.getElementById('inventory-content') ?? undefined;
     this.partyGrid = document.getElementById('party-grid') ?? undefined;
@@ -530,56 +594,13 @@ class RouteScene extends Phaser.Scene {
     this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
     this.updateTrainerDisplays();
     this.applyTrainerCharacter();
-    this.renderGenderOptions();
-    this.renderCharacterGrid();
-    document.getElementById('customize-button')?.addEventListener('click', () => this.openCustomization(false));
+    document.getElementById('trainer-profile-button')?.addEventListener('click', () => this.openTrainerProfile(false));
     document.getElementById('trainer-chip')?.addEventListener('click', () => this.openAccountScreen('title'));
     document.getElementById('game-profile-button')?.addEventListener('click', () => {
       if (this.changingMap || this.menuOpen || this.inventoryOpen || this.battleOpen || this.starterModalOpen) return;
       this.resetMovementKeys();
       this.stopPlayer();
       this.openAccountScreen('game');
-    });
-    document.getElementById('random-name')?.addEventListener('click', () => {
-      const input = document.getElementById('trainer-name') as HTMLInputElement | null;
-      if (input) input.value = randomName();
-      this.updateNamePreview();
-    });
-    document.getElementById('trainer-name')?.addEventListener('input', () => this.updateNamePreview());
-    document.querySelectorAll<HTMLButtonElement>('[data-gender]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const gender = button.dataset.gender;
-        if (gender !== 'M' && gender !== 'F') return;
-        this.selectedGender = gender;
-        if (getCharacter(this.selectedCharacter).gender !== gender) {
-          this.selectedCharacter = CHARACTERS.find((character) => character.gender === gender)?.id ?? this.selectedCharacter;
-        }
-        this.renderGenderOptions();
-        this.renderAccountGenderOptions();
-        this.renderCharacterGrid();
-        this.renderAccountCharacterGrid();
-        this.updateNamePreview();
-        this.updateAccountCharacterPreview();
-      });
-    });
-    document.querySelectorAll<HTMLButtonElement>('[data-customize-tab]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const tab = button.dataset.customizeTab;
-        if (tab === 'profile' || tab === 'character') this.setCustomizeTab(tab);
-      });
-    });
-    document.getElementById('customize-cancel')?.addEventListener('click', () => this.closeCustomization());
-    document.getElementById('customize-confirm')?.addEventListener('click', () => void this.confirmCustomization());
-    document.getElementById('customize-account')?.addEventListener('click', () => this.openAccountScreen('customize'));
-    document.getElementById('customize-randomize')?.addEventListener('click', () => {
-      const choices = CHARACTERS.filter((character) => character.gender === this.selectedGender);
-      const choice = Phaser.Utils.Array.GetRandom(choices);
-      if (!choice) return;
-      this.selectedCharacter = choice.id;
-      this.renderCharacterGrid();
-      this.renderAccountCharacterGrid();
-      this.updateNamePreview();
-      this.updateAccountCharacterPreview();
     });
     document.getElementById('auth-form')?.addEventListener('submit', (event) => void this.submitAuth(event));
     document.querySelectorAll<HTMLButtonElement>('[data-auth-mode]').forEach((button) => {
@@ -612,7 +633,6 @@ class RouteScene extends Phaser.Scene {
           this.selectedCharacter = CHARACTERS.find((character) => character.gender === gender)?.id ?? this.selectedCharacter;
         }
         this.renderAccountGenderOptions();
-        this.renderCharacterGrid();
         this.renderAccountCharacterGrid();
         this.updateAccountCharacterPreview();
       });
@@ -671,7 +691,7 @@ class RouteScene extends Phaser.Scene {
         this.titleScreen!.classList.add('is-hidden');
         return;
       }
-      if (!this.trainer) { this.openCustomization(true); return; }
+      if (!this.trainer) { this.openTrainerProfile(true); return; }
       this.beginGame();
     });
     helpButton?.addEventListener('click', () => {
@@ -726,8 +746,8 @@ class RouteScene extends Phaser.Scene {
     this.loadMoney();
     this.updateTrainerDisplays();
     this.applyTrainerCharacter();
-    this.renderGenderOptions();
-    this.renderCharacterGrid();
+    this.renderAccountGenderOptions();
+    this.renderAccountCharacterGrid();
   }
 
   private restoreWorldState(worldState: AccountProfile['worldState']) {
@@ -786,7 +806,7 @@ class RouteScene extends Phaser.Scene {
     if (authScreen) authScreen.hidden = true;
     this.menuOpen = true;
     this.titleScreen?.classList.remove('is-hidden');
-    if (!this.trainer) this.openCustomization(true);
+    if (!this.trainer) this.openTrainerProfile(true);
   }
 
   private async submitAuth(event: Event) {
@@ -960,10 +980,9 @@ class RouteScene extends Phaser.Scene {
     }
   }
 
-  private openAccountScreen(returnTo: 'customize' | 'title' | 'game') {
+  private openAccountScreen(returnTo: 'title' | 'game') {
     if (!this.account) return;
     this.accountReturnScreen = returnTo;
-    this.customizeScreen && (this.customizeScreen.hidden = true);
     this.titleScreen?.classList.add('is-hidden');
     const screen = document.getElementById('account-screen');
     if (screen) screen.hidden = false;
@@ -976,15 +995,12 @@ class RouteScene extends Phaser.Scene {
   private closeAccountScreen() {
     const screen = document.getElementById('account-screen');
     if (screen) screen.hidden = true;
+    this.startAfterProfile = false;
     if (this.accountReturnScreen === 'game') {
       this.resetMovementKeys();
       this.menuOpen = false;
       document.getElementById('game-profile-button')?.focus();
-    } else if (this.accountReturnScreen === 'customize') {
-      if (this.customizeScreen) this.customizeScreen.hidden = false;
-      this.titleScreen?.classList.add('is-hidden');
     } else {
-      if (this.customizeScreen) this.customizeScreen.hidden = true;
       this.titleScreen?.classList.remove('is-hidden');
     }
   }
@@ -1011,6 +1027,18 @@ class RouteScene extends Phaser.Scene {
 
   private editTrainerFromAccount() {
     this.setAccountTab('character');
+  }
+
+  private openTrainerProfile(startAfter: boolean) {
+    if (!this.account) return;
+    this.startAfterProfile = startAfter;
+    this.openAccountScreen('title');
+    this.setAccountTab(this.trainer ? 'profile' : 'character');
+    const saveCharacter = document.getElementById('account-character-save') as HTMLButtonElement | null;
+    if (saveCharacter) saveCharacter.textContent = !this.trainer && startAfter
+      ? 'CRIAR TREINADOR E COMEÇAR'
+      : 'SALVAR PERSONAGEM';
+    if (!this.trainer) (document.getElementById('account-character-name') as HTMLInputElement | null)?.focus();
   }
 
   private syncAccountCharacterEditor() {
@@ -1068,6 +1096,11 @@ class RouteScene extends Phaser.Scene {
     } finally {
       if (button) button.disabled = false;
     }
+    if (this.startAfterProfile) {
+      this.closeAccountScreen();
+      this.startBackgroundMusic();
+      this.beginGame();
+    }
   }
 
   private async saveAccountSettings() {
@@ -1120,7 +1153,6 @@ class RouteScene extends Phaser.Scene {
     this.updateAccountControls();
     this.updateTrainerDisplays();
     this.loadMoney();
-    if (this.customizeScreen) this.customizeScreen.hidden = true;
     const accountScreen = document.getElementById('account-screen');
     if (accountScreen) accountScreen.hidden = true;
     this.titleScreen?.classList.add('is-hidden');
@@ -1299,56 +1331,10 @@ class RouteScene extends Phaser.Scene {
     this.menuOpen = false;
     this.setStartButtonLabel('VOLTAR AO JOGO');
     this.titleScreen?.classList.add('is-hidden');
-    this.customizeScreen?.setAttribute('hidden', '');
   }
 
   private isTextEntry(target: EventTarget | null) {
     return target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable);
-  }
-
-  private openCustomization(startAfter: boolean) {
-    if (!this.customizeScreen) return;
-    this.startAfterCustomize = startAfter;
-    const input = document.getElementById('trainer-name') as HTMLInputElement | null;
-    if (input) input.value = this.trainer?.name ?? randomName();
-    this.selectedCharacter = this.trainer?.character ?? this.selectedCharacter;
-    this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
-    this.setCustomizeTab('profile');
-    this.renderGenderOptions();
-    this.renderCharacterGrid();
-    this.customizeScreen.hidden = false;
-    this.titleScreen?.classList.add('is-hidden');
-    this.updateNamePreview();
-    input?.focus();
-  }
-
-  private setCustomizeTab(tab: 'profile' | 'character') {
-    document.querySelectorAll<HTMLButtonElement>('[data-customize-tab]').forEach((button) => {
-      const active = button.dataset.customizeTab === tab;
-      button.classList.toggle('is-active', active);
-      button.setAttribute('aria-selected', String(active));
-      button.tabIndex = active ? 0 : -1;
-    });
-    document.querySelectorAll<HTMLElement>('[data-customize-page]').forEach((page) => {
-      page.hidden = page.dataset.customizePage !== tab;
-    });
-  }
-
-  private closeCustomization() {
-    if (this.customizeScreen) this.customizeScreen.hidden = true;
-    if (this.customizationReturnToAccount) {
-      this.customizationReturnToAccount = false;
-      const accountScreen = document.getElementById('account-screen');
-      if (accountScreen) accountScreen.hidden = false;
-      this.titleScreen?.classList.add('is-hidden');
-    } else {
-      this.titleScreen?.classList.remove('is-hidden');
-    }
-    this.startAfterCustomize = false;
-  }
-
-  private renderCharacterGrid() {
-    this.renderCharacterOptions('character-grid');
   }
 
   private renderAccountCharacterGrid() {
@@ -1376,11 +1362,8 @@ class RouteScene extends Phaser.Scene {
       button.addEventListener('click', () => {
         this.selectedCharacter = character.id;
         this.selectedGender = character.gender;
-        this.renderGenderOptions();
         this.renderAccountGenderOptions();
-        this.renderCharacterGrid();
         this.renderAccountCharacterGrid();
-        this.updateNamePreview();
         this.updateAccountCharacterPreview();
       });
       grid.append(button);
@@ -1399,12 +1382,6 @@ class RouteScene extends Phaser.Scene {
       fallback.src = '/assets/brendan-walking-alpha.png';
     };
     image.src = character.walkFile;
-  }
-
-  private renderGenderOptions() {
-    document.querySelectorAll<HTMLButtonElement>('[data-gender]').forEach((button) => {
-      button.setAttribute('aria-pressed', String(button.dataset.gender === this.selectedGender));
-    });
   }
 
   private renderAccountGenderOptions() {
@@ -1461,63 +1438,6 @@ class RouteScene extends Phaser.Scene {
         }
         texture.refresh();
       }
-    }
-  }
-
-  private updateNamePreview() {
-    const input = document.getElementById('trainer-name') as HTMLInputElement | null;
-    const safeName = sanitizeName(input?.value ?? '');
-    const previewName = document.getElementById('preview-name');
-    const previewClass = document.getElementById('preview-class');
-    const hint = document.getElementById('name-hint');
-    if (previewName) previewName.textContent = safeName.toUpperCase() || 'TREINADOR';
-    if (previewClass) previewClass.textContent = getCharacter(this.selectedCharacter).tagline;
-    if (hint) hint.textContent = safeName ? `${safeName.length} / 10 CARACTERES` : 'DIGITE UM NOME';
-    const preview = document.getElementById('trainer-preview') as HTMLCanvasElement | null;
-    if (preview) this.drawCharacter(preview, this.selectedCharacter);
-  }
-
-  private async confirmCustomization() {
-    const input = document.getElementById('trainer-name') as HTMLInputElement | null;
-    const name = sanitizeName(input?.value ?? '');
-    const hint = document.getElementById('name-hint');
-    if (!name) {
-      if (hint) hint.textContent = 'DIGITE UM NOME DE 1 A 10 CARACTERES';
-      input?.focus();
-      return;
-    }
-    if (!this.account) {
-      if (hint) hint.textContent = 'ENTRE NA SUA CONTA PARA SALVAR O TREINADOR';
-      return;
-    }
-    const confirmButton = document.getElementById('customize-confirm') as HTMLButtonElement | null;
-    if (confirmButton) { confirmButton.disabled = true; confirmButton.textContent = 'SALVANDO...'; }
-    const nextTrainer: Trainer = {
-      name,
-      character: getCharacter(this.selectedCharacter).id,
-      gender: this.selectedGender,
-      id: this.trainer?.id ?? String(this.account.trainerId).slice(-5),
-    };
-    try {
-      const { account } = await authApi.updateProfile({
-        trainer: { name: nextTrainer.name, character: nextTrainer.character, gender: nextTrainer.gender },
-        money: this.money,
-        discoveredPokemon: [...this.discoveredPokemon],
-      });
-      this.applyAccount(account);
-    } catch (err) {
-      if (hint) hint.textContent = err instanceof Error ? err.message : 'Não foi possível salvar o treinador.';
-      return;
-    } finally {
-      if (confirmButton) { confirmButton.disabled = false; confirmButton.textContent = 'CONFIRMAR'; }
-    }
-    this.applyTrainerCharacter();
-    this.updateTrainerDisplays();
-    const start = this.startAfterCustomize;
-    this.closeCustomization();
-    if (start) {
-      this.startBackgroundMusic();
-      this.beginGame();
     }
   }
 
@@ -1589,7 +1509,7 @@ class RouteScene extends Phaser.Scene {
         this.starterPokemonName = this.playerTeam[0]?.nickname ?? null;
       }
     } catch {
-      // Mantém as seis bolas vazias enquanto o serviço de batalha estiver indisponível.
+      // Mantém o time vazio enquanto o serviço de batalha estiver indisponível.
       this.playerTeam = [];
       this.inventoryItems = [];
     }
@@ -1597,34 +1517,32 @@ class RouteScene extends Phaser.Scene {
     this.labHandles?.updateStarterTakenVisual(this.hasStarter());
     if (!this.partyGrid) return;
 
+    const partyIndicator = document.getElementById('party-indicator');
+    partyIndicator?.classList.toggle('is-empty', this.playerTeam.length === 0);
     this.partyGrid.replaceChildren();
-    for (let index = 0; index < 6; index++) {
-      const pokemon = this.playerTeam[index];
+    for (const pokemon of this.playerTeam) {
       const slot = document.createElement('div');
-      slot.className = `party-slot${pokemon?.is_active ? ' is-active' : ''}${pokemon ? ' is-filled' : ''}`;
+      slot.className = `party-slot${pokemon.is_active ? ' is-active' : ''}`;
       slot.setAttribute('role', 'listitem');
-      slot.setAttribute('aria-label', pokemon ? `${pokemon.nickname} (HP ${pokemon.current_hp}/${pokemon.max_hp})${pokemon.is_active ? ', Pokémon ativo' : ''}` : `Espaço vazio ${index + 1}`);
-      if (pokemon) {
-        slot.title = `${pokemon.nickname} · Lv.${pokemon.level} · HP ${pokemon.current_hp}/${pokemon.max_hp}`;
-      }
+      slot.setAttribute('aria-label', `${pokemon.nickname} (HP ${pokemon.current_hp}/${pokemon.max_hp})${pokemon.is_active ? ', Pokémon ativo' : ''}`);
+      slot.title = `${pokemon.nickname} · Nv. ${pokemon.level} · HP ${pokemon.current_hp}/${pokemon.max_hp}`;
 
-      const ball = document.createElement('span');
-      ball.className = 'party-ball';
-      ball.setAttribute('aria-hidden', 'true');
-      if (pokemon && pokemon.current_hp <= 0) ball.style.opacity = '0.4';
-      const center = document.createElement('span');
-      center.className = 'party-ball-center';
-      ball.append(center);
-      slot.append(ball);
+      const sprite = document.createElement('img');
+      sprite.className = 'party-sprite';
+      sprite.src = pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url;
+      sprite.alt = pokemon.nickname;
+      sprite.onerror = () => sprite.remove();
+      slot.append(sprite);
 
-      if (pokemon) {
-        const sprite = document.createElement('img');
-        sprite.className = 'party-sprite';
-        sprite.src = pokemon.species.sprite_icon_url;
-        sprite.alt = '';
-        sprite.onerror = () => sprite.remove();
-        slot.append(sprite);
-      }
+      const maxHp = Math.max(1, pokemon.max_hp);
+      const hpPercent = Math.round(Math.max(0, Math.min(maxHp, pokemon.current_hp)) / maxHp * 100);
+      const hpTrack = document.createElement('span');
+      hpTrack.className = `party-hp-track${hpPercent <= 20 ? ' is-low' : hpPercent <= 50 ? ' is-mid' : ''}`;
+      hpTrack.setAttribute('aria-hidden', 'true');
+      const hpFill = document.createElement('span');
+      hpFill.style.width = `${hpPercent}%`;
+      hpTrack.append(hpFill);
+      slot.append(hpTrack);
 
       this.partyGrid.append(slot);
     }
@@ -3299,6 +3217,7 @@ class RouteScene extends Phaser.Scene {
   private renderInventoryTab() {
     const content = this.inventoryContent;
     if (!content) return;
+    content.dataset.view = this.inventoryTab;
     content.replaceChildren();
     document.querySelectorAll<HTMLButtonElement>('[data-inventory-tab]').forEach((button) => {
       const active = button.dataset.inventoryTab === this.inventoryTab;
