@@ -14,7 +14,8 @@ export type CharacterDef = {
 };
 
 const BRENDAN_FRAMES = { down: [0, 3, 4], up: [1, 5, 6], side: [2, 7, 8] };
-const NPC_FRAMES = { down: [0, 1, 2], up: [3, 4, 5], side: [6, 7, 8] };
+// The other Hoenn sheets use the same idle / two-step walk layout as Brendan.
+const NPC_FRAMES = BRENDAN_FRAMES;
 
 export const CHARACTERS: CharacterDef[] = [
   { id: 'brendan', name: 'Brendan', tagline: 'Treinador de Hoenn', gender: 'M', walkFile: '/assets/brendan-walking-alpha.png', runFile: '/assets/brendan-running-alpha.png', frames: BRENDAN_FRAMES },
@@ -96,20 +97,27 @@ export function drawSprite(canvas: HTMLCanvasElement, image: CanvasImageSource, 
   }
 }
 
-/** Remove only lime pixels connected to the frame edge so green clothing stays intact. */
-function clearConnectedLime(ctx: CanvasRenderingContext2D, width: number, height: number) {
+/** Remove connected backdrop shades and exact key-color holes inside the sprite. */
+function clearConnectedGreen(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  clearExactKeyColor = false,
+) {
   const pixels = ctx.getImageData(0, 0, width, height);
   const data = pixels.data;
   const visited = new Uint8Array(width * height);
   const queue = new Int32Array(width * height);
   let head = 0, tail = 0;
-  const isLime = (index: number) => {
+  const isGreenBackdrop = (index: number) => {
     const offset = index * 4;
     const [r, g, b] = [data[offset], data[offset + 1], data[offset + 2]];
-    return g > 205 && r > 85 && r < 205 && b > 45 && b < 165 && g - r > 45 && g - b > 55;
+    const lime = g > 205 && r > 85 && r < 205 && b > 45 && b < 165 && g - r > 45 && g - b > 55;
+    const mint = g > 170 && r > 65 && r < 170 && b > 85 && b < 190 && g - r > 35 && g - b > 12;
+    return lime || mint;
   };
   const add = (index: number) => {
-    if (!visited[index] && isLime(index)) { visited[index] = 1; queue[tail++] = index; }
+    if (!visited[index] && isGreenBackdrop(index)) { visited[index] = 1; queue[tail++] = index; }
   };
   for (let x = 0; x < width; x++) { add(x); add((height - 1) * width + x); }
   for (let y = 0; y < height; y++) { add(y * width); add(y * width + width - 1); }
@@ -121,6 +129,16 @@ function clearConnectedLime(ctx: CanvasRenderingContext2D, width: number, height
     if (x + 1 < width) add(index + 1);
     if (y > 0) add(index - width);
     if (y + 1 < height) add(index + width);
+  }
+  // This exact chroma-key color also leaked into enclosed hair pixels, so it
+  // must be removed even when the flood fill cannot reach it from the frame edge.
+  if (clearExactKeyColor) {
+    for (let index = 0; index < width * height; index++) {
+      const offset = index * 4;
+      if (data[offset] === 0x73 && data[offset + 1] === 0xc5 && data[offset + 2] === 0xa4) {
+        data[offset + 3] = 0;
+      }
+    }
   }
   ctx.putImageData(pixels, 0, 0);
 }
@@ -135,6 +153,7 @@ function drawFittedSheetCell(
   target: CanvasRenderingContext2D,
   targetX: number,
   targetY: number,
+  clearExactKeyColor = false,
 ) {
   const sourceWidth = image.naturalWidth / columns;
   const sourceHeight = image.naturalHeight / rows;
@@ -146,7 +165,7 @@ function drawFittedSheetCell(
   if (!rawContext) return;
   rawContext.imageSmoothingEnabled = false;
   rawContext.drawImage(image, column * sourceWidth, row * sourceHeight, sourceWidth, sourceHeight, 0, 0, rawWidth, rawHeight);
-  clearConnectedLime(rawContext, rawWidth, rawHeight);
+  clearConnectedGreen(rawContext, rawWidth, rawHeight, clearExactKeyColor);
   const pixels = rawContext.getImageData(0, 0, rawWidth, rawHeight).data;
   let minX = rawWidth, minY = rawHeight, maxX = -1, maxY = -1;
   for (let y = 0; y < rawHeight; y++) for (let x = 0; x < rawWidth; x++) {
@@ -173,10 +192,27 @@ export function drawCharacterPortrait(canvas: HTMLCanvasElement, image: HTMLImag
   ctx.clearRect(0, 0, width, height);
   if (character.sheet) {
     const { columns, rows, downRow } = character.sheet;
-    drawFittedSheetCell(image, columns, rows, 0, downRow, ctx, 0, 0);
+    drawFittedSheetCell(image, columns, rows, 0, downRow, ctx, 0, 0, character.id === 'lass');
   } else {
     drawSprite(canvas, image);
+    if (character.id !== 'brendan') clearConnectedGreen(ctx, width, height, character.id === 'lass');
   }
+}
+
+/** Copies a supplied sprite sheet and removes its connected mint/lime backdrop. */
+export function removeSpriteSheetBackdrop(
+  image: HTMLImageElement,
+  clearExactKeyColor = false,
+): HTMLCanvasElement | undefined {
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return undefined;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(image, 0, 0);
+  clearConnectedGreen(ctx, canvas.width, canvas.height, clearExactKeyColor);
+  return canvas;
 }
 
 /** Normalize the uploaded sheets to the game's 16×32 frame size and remove their green backdrop. */
@@ -191,7 +227,17 @@ export function normalizeCharacterSheet(character: CharacterDef, image: HTMLImag
   if (!outputContext) return undefined;
   outputContext.imageSmoothingEnabled = false;
   for (let row = 0; row < sheet.rows; row++) for (let column = 0; column < sheet.columns; column++) {
-    drawFittedSheetCell(image, sheet.columns, sheet.rows, column, row, outputContext, column * width, row * height);
+    drawFittedSheetCell(
+      image,
+      sheet.columns,
+      sheet.rows,
+      column,
+      row,
+      outputContext,
+      column * width,
+      row * height,
+      character.id === 'lass',
+    );
   }
   return output;
 }
