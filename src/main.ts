@@ -395,7 +395,7 @@ class RouteScene extends Phaser.Scene {
     this.runStateLabel = this.add.text(VIEW_WIDTH - 18, 18, 'CORRIDA OFF', {
       fontFamily: 'monospace', fontSize: '12px', color: '#f3f3d8',
       backgroundColor: '#172724', padding: { x: 8, y: 5 },
-    }).setOrigin(1, 0).setDepth(20).setScrollFactor(0);
+    }).setOrigin(1, 0).setDepth(20).setScrollFactor(0).setVisible(false);
     this.positionHudLabels();
     this.createPlayer(13 * TILE + TILE / 2, 18 * TILE + TILE / 2);
     this.setupTitleMenu();

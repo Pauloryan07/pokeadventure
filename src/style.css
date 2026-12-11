@@ -2483,3 +2483,365 @@ body { background: #090808; color: var(--ui-text); }
   .auth-showcase { display: none; }
   .auth-form-panel { padding: 24px 20px; }
 }
+
+/* Moldura horizontal 5:3 e identidade visual plana em preto e vermelho. */
+:root {
+  --ui-night: #090909;
+  --ui-panel: #121212;
+  --ui-panel-light: #1b1b1b;
+  --ui-line: #603638;
+  --ui-pink: #c3262d;
+  --ui-pink-light: #df454b;
+  --ui-text: #f1eee8;
+  --ui-muted: #b6b0a6;
+  --blue: #111;
+  --blue-light: #a62225;
+  --cream: #151515;
+  --ink: #090909;
+}
+html, body {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: #080808;
+}
+body { min-width: 320px; min-height: 0; color: #f1eee8; }
+.page-shell {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 72px minmax(0, 1fr) 30px;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  zoom: 1;
+  background: #080808;
+}
+.topbar {
+  display: flex !important;
+  min-height: 0;
+  height: 72px;
+  margin: 0;
+  padding: 8px 16px;
+  border-bottom: 3px solid #a62225;
+  background: #111;
+}
+.topbar-tag {
+  border: 1px solid #a62225;
+  background: #191919;
+  box-shadow: 2px 2px 0 #030303;
+  color: #eee9df;
+}
+.game-layout {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+  background: #080808;
+}
+.game-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: #080808;
+  box-shadow: none;
+}
+#game {
+  position: relative;
+  flex: 0 1 auto;
+  width: auto;
+  height: calc(100% - 32px);
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+  aspect-ratio: 5 / 3;
+  overflow: hidden;
+  background: #080808;
+}
+#game-viewport { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; }
+#game-viewport canvas { display: block; width: 100% !important; height: 100% !important; image-rendering: pixelated; }
+.frame-caption {
+  display: flex !important;
+  flex: 0 0 32px;
+  align-self: stretch;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  padding: 0 12px;
+  border-top: 2px solid #a62225;
+  background: #111;
+  color: #eee9df;
+}
+.frame-caption span:last-child { color: #d6bd70; }
+.page-footer {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 10px;
+  border-top: 1px solid #4b2828;
+  background: #0d0d0d;
+  color: #c8c2b8;
+}
+.side-panel { display: none !important; }
+.control-hints { display: none !important; }
+
+/* Menu antigo: logo e coluna à esquerda, perfil e novidades à direita. */
+.title-screen {
+  display: block;
+  isolation: auto;
+  padding: 0;
+  background: #0003;
+  background-image: none !important;
+}
+.title-screen::before, .title-screen::after, .title-screen > .cloud { display: none !important; }
+.menu-display {
+  position: absolute;
+  top: 5%;
+  left: 4%;
+  display: block;
+  width: min(48%, 610px);
+  height: 31%;
+}
+.menu-display::before, .menu-display::after, .menu-emblem, .menu-emblem::before, .menu-emblem::after { display: none !important; }
+.title-screen .title-logo {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: left center;
+  filter: drop-shadow(0 4px 0 #080808);
+}
+.title-screen .menu-card {
+  position: absolute;
+  top: 36%;
+  right: auto;
+  left: 5%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: min(46%, 500px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.menu-row { display: contents; }
+.title-screen .menu-btn, .title-screen .menu-btn.alt {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: clamp(44px, 7vh, 56px);
+  padding: 0 14px;
+  border: 2px solid #777;
+  border-radius: 7px;
+  background: #efeee9;
+  box-shadow: 0 3px 0 #050505;
+  color: #171717;
+  font: 800 clamp(12px, 1.5vw, 21px) Arial, Helvetica, sans-serif;
+  letter-spacing: .02em;
+  text-shadow: none;
+}
+.title-screen .menu-btn.primary {
+  border-color: #ff7a7a;
+  background: #d9272e;
+  box-shadow: 0 4px 0 #750e16;
+  color: #fff;
+}
+.title-screen .menu-btn:hover, .title-screen .menu-btn:focus-visible {
+  outline: 2px solid #d6bd70;
+  outline-offset: 2px;
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+.title-screen .menu-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #050505; }
+.menu-symbol, .title-screen .menu-btn.primary .menu-symbol {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  border: 1px solid #aaa;
+  background: #e5e3de;
+  color: #161616;
+  font-size: 19px;
+  text-shadow: none;
+}
+.title-screen .menu-btn.primary .menu-symbol { border-color: #ffaaa8; background: #a51d25; color: #fff; }
+.menu-profile-group {
+  top: 4%;
+  right: 4%;
+  bottom: auto;
+  gap: 10px;
+}
+.menu-profile-group .trainer-chip {
+  border: 2px solid #ddd;
+  border-radius: 8px;
+  background: #111;
+  box-shadow: 0 3px 0 #050505;
+}
+.menu-profile-group .trainer-chip strong, .menu-profile-group .trainer-chip em,
+.menu-profile-group .trainer-chip small { color: #f1eee8; }
+.menu-settings-gear, .menu-fullscreen-toggle {
+  border: 2px solid #ddd;
+  border-radius: 8px;
+  background: #111;
+  box-shadow: 0 3px 0 #050505;
+  color: #f1eee8;
+}
+.menu-news {
+  top: 25%;
+  right: 4.5%;
+  width: min(29%, 340px);
+  border: 2px solid #ddd;
+  border-radius: 8px;
+  background: #111;
+  box-shadow: 0 4px 0 #050505;
+  color: #f1eee8;
+}
+.menu-news header { border-bottom: 1px solid #7a2528; background: #171717; }
+.menu-news header span { color: #d6bd70; }
+.menu-news p, .menu-news p strong { color: #f1eee8; }
+.title-screen .menu-footer { display: none !important; }
+
+/* Painéis e botões claros o suficiente, sem degradês no acesso, conta e inventário. */
+#auth-screen *, #customize-screen *, #account-screen *, #inventory-screen * { background-image: none !important; }
+#auth-screen, #customize-screen, #account-screen, #inventory-screen { background: #080808; color: #f1eee8; }
+#auth-screen .auth-panel, #customize-screen .cust-panel, #account-screen .account-panel,
+#inventory-screen .inv-panel {
+  border-color: #693032;
+  border-radius: 5px;
+  background: #111;
+  box-shadow: 0 8px 28px #000b;
+  color: #f1eee8;
+}
+#auth-screen .auth-showcase, #auth-screen .auth-form-panel, #customize-screen .cust-header,
+#customize-screen .cust-control-card, #customize-screen .cust-character-card,
+#customize-screen .preview-card, #customize-screen .cust-preview-tip,
+#account-screen .account-header, #account-screen .account-card,
+#account-screen .account-sidebar, #account-screen .account-footer,
+#inventory-screen .inv-header, #inventory-screen .inv-tabs, #inventory-screen .inv-content {
+  background-color: #151515;
+  color: #f1eee8;
+}
+#customize-screen .cust-header, #account-screen .account-header, #inventory-screen .inv-header {
+  border-bottom-color: #8f272a;
+}
+#auth-screen .auth-label, #customize-screen .field-label, #customize-screen .cust-section-title,
+#account-screen .account-section-heading, #inventory-screen .inventory-section-title { color: #dfc66f; }
+#auth-screen input, #customize-screen input, #account-screen input {
+  border-color: #5a3a3a;
+  background: #090909;
+  color: #f1eee8;
+}
+#auth-screen .auth-tab, #customize-screen .cust-tab, #customize-screen .gender-option,
+#customize-screen .character-option, #account-screen .account-nav-button,
+#inventory-screen .inv-tab, #inventory-screen .inv-close {
+  border-color: #573536;
+  background: #1a1a1a;
+  box-shadow: none;
+  color: #eee9df;
+}
+#account-screen button, #customize-screen button, #inventory-screen button {
+  border-radius: 4px;
+  border-color: #573536;
+  background-color: #1a1a1a;
+  color: #eee9df;
+}
+#auth-screen .auth-tab.is-active, #customize-screen .cust-tab.is-active,
+#customize-screen .gender-option[aria-pressed="true"],
+#customize-screen .character-option[aria-checked="true"],
+#account-screen .account-nav-button.is-active,
+#inventory-screen .inv-tab.active, #inventory-screen .inv-tab[aria-selected="true"] {
+  border-color: #d23a3e;
+  background: #7f1d22;
+  color: #fff;
+}
+#auth-screen .auth-submit, #customize-screen .cust-confirm,
+#customize-screen .cust-randomize, #account-screen .account-save,
+#account-screen .profile-image-upload, #account-screen .account-edit-button {
+  border-color: #e34b50;
+  background: #c3262d;
+  box-shadow: 0 3px 0 #711116;
+  color: #fff;
+}
+#inventory-screen .inventory-item-row, #inventory-screen .inventory-pokemon-row,
+#inventory-screen .inventory-trainer-card, #inventory-screen .account-card,
+#inventory-screen .account-stat, #inventory-screen .inv-content {
+  border-color: #414141;
+  background-color: #1c1c1c;
+  color: #eee9df;
+}
+#inventory-screen .inventory-line, #account-screen .account-security-intro,
+#account-screen .account-security-note { color: #c8c2b8; }
+.game-player-card, .party-indicator, .money-indicator, .game-quick-menu button {
+  border-color: #6b3938;
+  background-color: #101010;
+  background-image: none !important;
+  color: #f1eee8;
+}
+.game-quick-menu button > span { background: #a92229; color: #fff; }
+.money-indicator { border-color: #5c4a24; }
+.money-coin { background: #c5a23e; }
+
+body.fullscreen-layout {
+  grid-template-rows: minmax(0, 1fr);
+  width: 100%; height: 100dvh; overflow: hidden;
+}
+body.fullscreen-layout .page-shell { grid-template-rows: minmax(0, 1fr); width: 100%; height: 100dvh; margin: 0; padding: 0; }
+body.fullscreen-layout .topbar, body.fullscreen-layout .page-footer, body.fullscreen-layout .frame-caption { display: none !important; }
+body.fullscreen-layout .game-layout, body.fullscreen-layout .game-frame { width: 100%; height: 100%; margin: 0; }
+body.fullscreen-layout .game-frame { border: 0; box-shadow: none; }
+body.fullscreen-layout #game { height: 100%; }
+
+@media (max-width: 700px) {
+  .page-shell { grid-template-rows: 58px minmax(0, 1fr) 26px; }
+  .topbar { height: 58px; padding: 5px 9px; }
+  .title-screen .menu-card { left: 4%; top: 34%; width: 50%; gap: 6px; }
+  .title-screen .menu-btn, .title-screen .menu-btn.alt { min-height: 40px; padding: 0 8px; font-size: clamp(10px, 2.2vw, 15px); }
+  .menu-display { top: 7%; left: 4%; width: 45%; height: 22%; }
+  .menu-profile-group { top: 3%; right: 3%; gap: 5px; }
+  .menu-profile-group .trainer-chip { width: min(37vw, 180px); padding: 5px; }
+  .menu-profile-group .trainer-chip canvas { width: 24px; height: 36px; }
+  .menu-profile-group .trainer-chip em, .menu-profile-group .trainer-chip small { font-size: 8px; }
+  .menu-profile-group .trainer-chip strong { font-size: 11px; }
+  .menu-settings-gear, .menu-fullscreen-toggle { width: 38px; }
+  .menu-news { top: auto; right: 3%; bottom: 5%; width: 42%; }
+  .menu-news header { padding: 6px 8px; font-size: 13px; }
+  .menu-news > div { min-height: 0; padding: 7px 8px; }
+  .menu-news p { font-size: 11px; }
+  .menu-news img { width: 36px; height: 36px; }
+  .frame-caption { flex-basis: 28px; min-height: 28px; font-size: 9px; }
+  .page-footer { height: 26px; min-height: 26px; font-size: 8px; }
+  #game { height: calc(100% - 28px); }
+  .inv-panel { width: 96%; height: 94%; }
+}
+@media (max-height: 600px) {
+  .page-shell { grid-template-rows: 48px minmax(0, 1fr) 24px; }
+  .topbar { height: 48px; padding-block: 3px; }
+  .frame-caption { flex-basis: 25px; min-height: 25px; }
+  .page-footer { height: 24px; min-height: 24px; }
+  #game { height: calc(100% - 25px); }
+  .title-screen .menu-card { top: 37%; gap: 4px; }
+  .title-screen .menu-btn, .title-screen .menu-btn.alt { min-height: 34px; }
+}
