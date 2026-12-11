@@ -51,6 +51,8 @@ const GRASS_INDEX = 95; // Phaser preserves Tiled's global tile ID (GID).
 const PROFILE_AVATARS = Array.from({ length: 6 }, (_, index) =>
   `/assets/profile-avatars/avatar-${String(index + 1).padStart(2, '0')}.png`
 );
+const animatedPokemonSpriteUrl = (pokedexNumber: number) =>
+  `https://archives.bulbagarden.net/wiki/Special:FilePath/Ani${String(pokedexNumber).padStart(3, '0')}MS.png`;
 const LITTLEROOT_REMOVED_PAD_TILES = new Set(['5,9', '14,9']);
 const LITTLEROOT_REMOVED_STATIC_SPRITE_TILES = new Set(['5,9']);
 const ROUTE103_DEAD_END_PATH_TILES = new Set([2490, 2714, 2715, 2716]);
@@ -565,6 +567,10 @@ class RouteScene extends Phaser.Scene {
       button.addEventListener('click', () => this.setAuthMode(button.dataset.authMode === 'register'));
     });
     document.getElementById('account-save')?.addEventListener('click', () => void this.saveAccountSettings());
+    document.getElementById('profile-image-upload')?.addEventListener('click', () => {
+      (document.getElementById('profile-image-file') as HTMLInputElement | null)?.click();
+    });
+    document.getElementById('profile-image-file')?.addEventListener('change', (event) => void this.uploadProfileImage(event));
     document.getElementById('account-logout')?.addEventListener('click', () => void this.signOut());
     document.getElementById('account-back')?.addEventListener('click', () => this.closeAccountScreen());
     document.getElementById('account-edit-trainer')?.addEventListener('click', () => this.editTrainerFromAccount());
@@ -846,6 +852,23 @@ class RouteScene extends Phaser.Scene {
     const grid = document.getElementById('profile-avatar-grid');
     if (grid) {
       grid.replaceChildren();
+      if (selectedAvatar.startsWith('data:image/')) {
+        const customButton = document.createElement('button');
+        customButton.type = 'button';
+        customButton.className = 'profile-avatar-option profile-avatar-uploaded is-selected';
+        customButton.setAttribute('aria-label', 'Sua foto enviada');
+        customButton.setAttribute('aria-pressed', 'true');
+        const customImage = document.createElement('img');
+        customImage.src = selectedAvatar;
+        customImage.alt = '';
+        customButton.append(customImage);
+        customButton.addEventListener('click', () => {
+          this.pendingProfileImage = selectedAvatar;
+          const status = document.getElementById('account-status');
+          if (status) status.textContent = 'Sua foto está selecionada. Salve para aplicar à sua conta.';
+        });
+        grid.append(customButton);
+      }
       PROFILE_AVATARS.forEach((avatarPath, index) => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -865,6 +888,62 @@ class RouteScene extends Phaser.Scene {
         });
         grid.append(button);
       });
+    }
+  }
+
+  private async uploadProfileImage(event: Event) {
+    const input = event.currentTarget as HTMLInputElement | null;
+    const file = input?.files?.[0];
+    const status = document.getElementById('account-status');
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      if (status) status.textContent = 'Escolha uma imagem PNG, JPG ou WebP.';
+      input.value = '';
+      return;
+    }
+    if (file.size > 12_000_000) {
+      if (status) status.textContent = 'A imagem precisa ter menos de 12 MB.';
+      input.value = '';
+      return;
+    }
+
+    if (status) status.textContent = 'Preparando sua foto...';
+    try {
+      const image = await createImageBitmap(file);
+      const size = 256;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Não foi possível processar a imagem.');
+      const scale = Math.max(size / image.width, size / image.height);
+      const sourceWidth = size / scale;
+      const sourceHeight = size / scale;
+      context.drawImage(
+        image,
+        (image.width - sourceWidth) / 2,
+        (image.height - sourceHeight) / 2,
+        sourceWidth,
+        sourceHeight,
+        0,
+        0,
+        size,
+        size
+      );
+      image.close();
+
+      let profileImage = canvas.toDataURL('image/webp', 0.82);
+      if (!profileImage.startsWith('data:image/webp;')) profileImage = canvas.toDataURL('image/jpeg', 0.82);
+      if (profileImage.length > 850_000) profileImage = canvas.toDataURL('image/jpeg', 0.64);
+      if (profileImage.length > 900_000) throw new Error('A imagem ficou grande demais. Escolha uma foto mais simples.');
+
+      this.pendingProfileImage = profileImage;
+      this.updateAccountControls();
+      if (status) status.textContent = 'Foto selecionada. Salve as alterações para usar no jogo.';
+    } catch (err) {
+      if (status) status.textContent = err instanceof Error ? err.message : 'Não foi possível abrir essa imagem.';
+    } finally {
+      if (input) input.value = '';
     }
   }
 
@@ -3317,6 +3396,9 @@ class RouteScene extends Phaser.Scene {
     this.wildEncounterCancel = iniciarEncontro({
       nome: name,
       spriteUrl: `/assets/pokemon/${encounterId}.png`,
+      opponentSpriteUrl: animatedPokemonSpriteUrl(encounterId),
+      fallbackSpriteUrl: `/assets/pokemon/${encounterId}.png`,
+      playerAvatarUrl: this.account?.profileImage ?? PROFILE_AVATARS[0],
       nomeDoJogador: this.trainer?.name ?? 'Treinador',
       nomeDoRival: name,
       onPrepararBatalha: () => this.launchRealBattle(encounter, true),
@@ -3361,6 +3443,8 @@ class RouteScene extends Phaser.Scene {
       kind: 'TRAINER',
       nome: encounter.trainerName,
       spriteUrl,
+      playerAvatarUrl: this.account?.profileImage ?? PROFILE_AVATARS[0],
+      opponentAvatarUrl: spriteUrl,
       message: `${encounter.trainerName} te desafiou para uma batalha!`,
       nomeDoJogador: this.trainer?.name ?? 'Treinador',
       nomeDoRival: encounter.trainerName,
