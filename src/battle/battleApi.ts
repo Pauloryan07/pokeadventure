@@ -1,7 +1,29 @@
-import { BattleStateDTO, PlayerPokemon, StartBattleParams } from './types';
+import { BattleStateDTO, InventoryItem, PlayerPokemon, StartBattleParams } from './types';
 
 const CONFIGURED_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 const DIRECT_BACKEND_FALLBACK = 'http://localhost:3001';
+const AUTH_TOKEN_KEY = 'pokeadventure:session-token';
+
+export type AccountProfile = {
+  trainerId: number;
+  email: string;
+  trainer: { name: string; character: string; gender: 'M' | 'F' } | null;
+  profileImage: string | null;
+  money: number;
+  discoveredPokemon: number[];
+  worldState: { location: string; x: number; y: number } | null;
+};
+
+export function getAuthToken(): string | null {
+  try { return localStorage.getItem(AUTH_TOKEN_KEY); } catch { return null; }
+}
+
+function saveAuthToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+    else localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch { /* A sessão continua válida na memória do servidor durante esta página. */ }
+}
 
 async function parseErrorDetail(res: Response): Promise<{ isJson: boolean; message: string | null }> {
   const contentType = res.headers.get('content-type') || '';
@@ -15,11 +37,12 @@ async function parseErrorDetail(res: Response): Promise<{ isJson: boolean; messa
 async function doFetch(url: string, options?: RequestInit): Promise<Response> {
   try {
     return await fetch(url, {
+      ...options,
       headers: {
         'Content-Type': 'application/json',
+        ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}),
         ...(options?.headers || {}),
       },
-      ...options,
     });
   } catch {
     throw new Error(
@@ -52,21 +75,24 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const battleApi = {
-  getTeam(trainerId = 1): Promise<PlayerPokemon[]> {
-    return request<PlayerPokemon[]>(`/team?trainerId=${trainerId}`);
+  getInventory(): Promise<InventoryItem[]> {
+    return request<InventoryItem[]>('/inventory');
   },
 
-  getStarterStatus(trainerId = 1): Promise<{
+  getTeam(): Promise<PlayerPokemon[]> {
+    return request<PlayerPokemon[]>('/team');
+  },
+
+  getStarterStatus(): Promise<{
     hasChosenStarter: boolean;
     starterPokedexNumber: number | null;
     starterPokemon: PlayerPokemon | null;
   }> {
-    return request(`/starter/status?trainerId=${trainerId}`);
+    return request('/starter/status');
   },
 
   chooseStarter(
-    pokedexNumber: number,
-    trainerId = 1
+    pokedexNumber: number
   ): Promise<{
     hasChosenStarter: boolean;
     starterPokedexNumber: number;
@@ -75,7 +101,7 @@ export const battleApi = {
   }> {
     return request('/starter/choose', {
       method: 'POST',
-      body: JSON.stringify({ trainerId, pokedexNumber }),
+      body: JSON.stringify({ pokedexNumber }),
     });
   },
 
@@ -123,7 +149,7 @@ export const battleApi = {
   healTeam(): Promise<{ message: string; team: PlayerPokemon[] }> {
     return request('/team/heal', {
       method: 'POST',
-      body: JSON.stringify({ trainerId: 1 }),
+      body: JSON.stringify({}),
     });
   },
 
@@ -144,4 +170,41 @@ export const battleApi = {
       body: JSON.stringify(payload),
     });
   },
+};
+
+export const authApi = {
+  async register(email: string, password: string): Promise<{ account: AccountProfile }> {
+    const result = await request<{ token: string; account: AccountProfile }>('/auth/register', {
+      method: 'POST', body: JSON.stringify({ email, password }),
+    });
+    saveAuthToken(result.token);
+    return { account: result.account };
+  },
+  async login(email: string, password: string): Promise<{ account: AccountProfile }> {
+    const result = await request<{ token: string; account: AccountProfile }>('/auth/login', {
+      method: 'POST', body: JSON.stringify({ email, password }),
+    });
+    saveAuthToken(result.token);
+    return { account: result.account };
+  },
+  me(): Promise<{ account: AccountProfile }> {
+    return request('/auth/me');
+  },
+  updateProfile(payload: {
+    currentPassword?: string;
+    email?: string;
+    newPassword?: string;
+    trainer?: AccountProfile['trainer'];
+    profileImage?: string | null;
+    money?: number;
+    discoveredPokemon?: number[];
+    worldState?: { location: string; x: number; y: number };
+  }): Promise<{ account: AccountProfile }> {
+    return request('/auth/profile', { method: 'PATCH', body: JSON.stringify(payload) });
+  },
+  async logout(): Promise<void> {
+    try { await request('/auth/logout', { method: 'POST', body: JSON.stringify({}) }); }
+    finally { saveAuthToken(null); }
+  },
+  clearSession() { saveAuthToken(null); },
 };

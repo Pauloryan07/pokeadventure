@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execScript, execute, getDatabase, queryAll } from './database.js';
 import { env } from './env.js';
+import { runPostgresMigrations } from './postgresMigrations.js';
 import { inventoryRepository } from '../repositories/inventory.repository.js';
 import { moveRepository } from '../repositories/move.repository.js';
 import { pokemonRepository } from '../repositories/pokemon.repository.js';
@@ -146,10 +147,27 @@ async function getTableColumns(tableName: string): Promise<Set<string>> {
 }
 
 export async function runMigrations(): Promise<void> {
+  if (env.databaseUrl) {
+    await runPostgresMigrations();
+    return;
+  }
+
   await getDatabase();
   const schemaPath = path.resolve(__dirname, '../../database/schema.sql');
   const sql = await fs.readFile(schemaPath, 'utf-8');
   await execScript(sql);
+
+  const accountCols = await getTableColumns('game_accounts');
+  if (!accountCols.has('world_state')) {
+    await execute(`ALTER TABLE game_accounts ADD COLUMN world_state TEXT NOT NULL DEFAULT '{}'`);
+  }
+
+  // IDs de contas ficam fora dos intervalos usados por jogador legado e NPCs.
+  await execute(`UPDATE sqlite_sequence SET seq = MAX(seq, 999999) WHERE name = 'game_accounts'`);
+  await execute(`INSERT INTO sqlite_sequence (name, seq)
+    SELECT 'game_accounts', 999999 WHERE NOT EXISTS (
+      SELECT 1 FROM sqlite_sequence WHERE name = 'game_accounts'
+    )`);
 
   // Migrações incrementais seguras para bancos SQLite já existentes
   const speciesCols = await getTableColumns('pokemon_species');
@@ -262,7 +280,11 @@ export async function runSeed(): Promise<void> {
 }
 
 export async function ensureDatabaseReady(): Promise<void> {
-  console.log(`[DB] Inicializando SQLite local em: ${env.dbPath}`);
+  console.log(
+    env.databaseUrl
+      ? '[DB] Inicializando Supabase Postgres...'
+      : `[DB] Inicializando SQLite local em: ${env.dbPath}`
+  );
   await runMigrations();
 
   const [speciesCount, teamCount] = await Promise.all([
@@ -274,6 +296,6 @@ export async function ensureDatabaseReady(): Promise<void> {
     console.log('[DB] Banco sem espécies detectado — executando auto-seed inicial...');
     await runSeed();
   } else {
-    console.log(`[DB] SQLite pronto (${speciesCount} espécies, ${teamCount} Pokémon na equipe).`);
+    console.log(`[DB] Banco pronto (${speciesCount} espécies, ${teamCount} Pokémon na equipe).`);
   }
 }

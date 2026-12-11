@@ -32,7 +32,11 @@ const STORAGE_KEY = 'pokeadventure:trainer';
 const NAME_FILTER = /[^\p{L}\p{N} ._-]/gu;
 
 export function getCharacter(id: string): CharacterDef {
-  const legacyIds: Record<string, string> = { rubi: 'may', safira: 'lass' };
+  const legacyIds: Record<string, string> = {
+    rubi: 'may', safira: 'lass',
+    'trainer-blue': 'brendan', 'trainer-green': 'may',
+    'trainer-dark-hair': 'lass', 'trainer-cap': 'lass',
+  };
   const resolvedId = legacyIds[id] ?? id;
   return CHARACTERS.find((character) => character.id === resolvedId) ?? CHARACTERS[0];
 }

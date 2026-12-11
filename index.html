@@ -28,6 +28,33 @@
             <section id="party-indicator" class="party-indicator" aria-label="Time atual">
               <div id="party-grid" class="party-grid" role="list" aria-label="Pokémon da equipe"></div>
             </section>
+            <section id="auth-screen" class="auth-screen" aria-label="Acessar conta" hidden>
+              <form id="auth-form" class="auth-panel">
+                <section class="auth-showcase" aria-label="Bem-vindo ao PokeAdventure">
+                  <img class="auth-logo" src="/assets/branding/pokeadventure-logo-landscape.png" alt="PokeAdventure" />
+                  <div class="auth-showcase-copy"><span>HOENN ESPERA POR VOCÊ</span><strong>Uma aventura.<br />Sua conta.<br />Seu progresso.</strong><small>Entre para continuar de onde parou ou crie sua conta para começar.</small></div>
+                  <img class="auth-showcase-avatar" src="/assets/profile-avatars/avatar-02.png" alt="Treinador com uma Poké Bola" />
+                  <div class="auth-showcase-badge"><i></i> SALVAMENTO NA NUVEM</div>
+                </section>
+                <section class="auth-form-panel">
+                  <p class="auth-eyebrow">BEM-VINDO DE VOLTA</p>
+                  <h1 id="auth-title">Entre na sua conta</h1>
+                  <p class="auth-subtitle">Use seu e-mail e senha para acessar sua jornada.</p>
+                  <div class="auth-mode-tabs" role="tablist" aria-label="Entrar ou criar conta">
+                    <button class="auth-tab is-active" type="button" data-auth-mode="login" aria-selected="true">Entrar</button>
+                    <button class="auth-tab" type="button" data-auth-mode="register" aria-selected="false">Criar conta</button>
+                  </div>
+                  <label class="auth-label" for="auth-email">E-mail</label>
+                  <div class="auth-input-wrap"><span aria-hidden="true">✉</span><input id="auth-email" type="email" maxlength="254" placeholder="voce@email.com" autocomplete="email" required /></div>
+                  <label class="auth-label" for="auth-password">Senha</label>
+                  <div class="auth-input-wrap"><span aria-hidden="true">◆</span><input id="auth-password" type="password" minlength="8" maxlength="128" placeholder="Sua senha" autocomplete="current-password" required /></div>
+                  <p id="auth-password-hint" class="auth-password-hint" hidden>Use pelo menos 8 caracteres.</p>
+                  <button id="auth-submit" class="auth-submit" type="submit">ENTRAR</button>
+                  <p id="auth-status" class="auth-status" role="status" aria-live="polite"></p>
+                  <p class="auth-privacy">Sua senha é protegida e não aparece no seu perfil.</p>
+                </section>
+              </form>
+            </section>
             <div class="money-indicator" aria-label="Dinheiro do treinador">
               <span class="money-coin" aria-hidden="true">₽</span>
               <strong id="money-value">3.000</strong>
@@ -36,17 +63,32 @@
               SETAS / WASD&nbsp; · &nbsp;SHIFT CORRIDA&nbsp; · &nbsp;ESPAÇO INTERAGE&nbsp; · &nbsp;SAÍDAS TROCAM ROTA
             </div>
 
+            <section id="game-hud" class="game-hud" aria-label="Atalhos do jogo" hidden>
+              <div class="game-player-card">
+                <canvas id="hud-trainer-sprite" class="pixel-canvas" width="16" height="32"></canvas>
+                <img id="hud-trainer-avatar" class="trainer-avatar" alt="Foto de perfil" hidden />
+                <span><strong id="hud-trainer-name">Jogador</strong><small>Nível 1</small><i class="hud-xp"><b></b></i></span>
+              </div>
+              <nav class="game-quick-menu" aria-label="Atalhos">
+                <button type="button" data-hud-tab="team"><span>◉</span>Pokémon</button>
+                <button type="button" data-hud-tab="bag"><span>▤</span>Inventário</button>
+                <button type="button" data-hud-tab="dex"><span>✦</span>Pokédex</button>
+                <button type="button" data-hud-tab="map"><span>⌖</span>Mapa</button>
+                <button id="game-settings-button" type="button"><span>⚙</span>Configurações</button>
+                <button type="button" data-fullscreen-toggle aria-label="Entrar em tela cheia" aria-pressed="false"><span class="fullscreen-icon">⛶</span><span class="fullscreen-label">Tela cheia</span></button>
+                <button id="game-menu-button" type="button"><span>⚙</span>Menu</button>
+              </nav>
+            </section>
+
             <!-- ============ MENU PRINCIPAL ============ -->
             <section id="title-screen" class="title-screen is-hidden" aria-label="Menu principal PokeAdventure">
               <span class="cloud cloud-a"></span><span class="cloud cloud-b"></span><span class="cloud cloud-c"></span>
               <img class="title-logo" src="/assets/branding/pokeadventure-logo-landscape.png" alt="PokeAdventure" />
               <nav class="menu-card" aria-label="Menu">
-                <p class="menu-overline"><img src="/assets/branding/pokeadventure-icon.png" alt="" /> SUA JORNADA EM HOENN</p>
-                <button id="start-button" class="menu-btn primary" type="button">COMEÇAR A JORNADA</button>
-                <div class="menu-row">
-                  <button id="customize-button" class="menu-btn" type="button">PERSONALIZAR</button>
-                  <button id="help-button" class="menu-btn alt" type="button" aria-expanded="false">COMO JOGAR</button>
-                </div>
+                <button id="start-button" class="menu-btn primary" type="button"><span class="menu-symbol" aria-hidden="true">◉</span><span class="menu-text">COMEÇAR A JORNADA</span></button>
+                <button id="customize-button" class="menu-btn" type="button"><span class="menu-symbol" aria-hidden="true">♙</span><span>PERSONALIZAR</span></button>
+                <button id="menu-settings-button" class="menu-btn" type="button"><span class="menu-symbol" aria-hidden="true">⚙</span><span>CONFIGURAÇÕES</span></button>
+                <button id="help-button" class="menu-btn alt" type="button" aria-expanded="false"><span class="menu-symbol" aria-hidden="true">▤</span><span>COMO JOGAR</span></button>
                 <section id="menu-help" class="menu-help" hidden>
                   <strong>CONTROLES</strong>
                   <span>SETAS / WASD · MOVER</span>
@@ -55,11 +97,20 @@
                   <span>TAB · MOCHILA &nbsp;|&nbsp; ESC · MENU</span>
                 </section>
               </nav>
-              <button id="trainer-chip" class="trainer-chip" type="button" aria-label="Editar treinador">
-                <canvas id="chip-sprite" class="pixel-canvas" width="16" height="32"></canvas>
-                <span><em>TREINADOR</em><strong id="chip-name">—</strong></span>
-              </button>
-              <p class="menu-footer">↑ ↓ NAVEGAR · ENTER CONFIRMAR</p>
+              <div class="menu-profile-group">
+                <button id="trainer-chip" class="trainer-chip" type="button" aria-label="Editar treinador">
+                  <canvas id="chip-sprite" class="pixel-canvas" width="16" height="32"></canvas>
+                  <img id="chip-avatar" class="trainer-avatar" alt="Foto de perfil" hidden />
+                  <span><em>JOGADOR</em><strong id="chip-name">—</strong><small>Nível 1</small><i class="hud-xp"><b></b></i></span>
+                </button>
+                <button id="menu-settings-gear" class="menu-settings-gear" type="button" aria-label="Abrir configurações">⚙</button>
+                <button class="menu-fullscreen-toggle" type="button" data-fullscreen-toggle aria-label="Entrar em tela cheia" aria-pressed="false" title="Entrar em tela cheia"><span class="fullscreen-icon">⛶</span></button>
+              </div>
+              <aside class="menu-news" aria-label="Novidades">
+                <header><span aria-hidden="true">▣</span> NOVIDADES!</header>
+                <div><p>Bem-vindo ao <strong>PokeAdventure!</strong><br />Explore, capture e se torne o melhor!</p><img src="/assets/branding/pokeadventure-icon.png" alt="" /></div>
+              </aside>
+              <p class="menu-footer"><span class="server-status"><i></i>Aventura pronta</span><span>v0.1.0</span></p>
             </section>
 
             <!-- ============ PERSONALIZAÇÃO ============ -->
@@ -67,36 +118,149 @@
               <div class="cust-panel">
                 <header class="cust-header">
                   <img src="/assets/branding/pokeadventure-icon.png" alt="" />
-                  <div><strong>CRIE SEU TREINADOR</strong><span>ESCOLHA O VISUAL E O NOME</span></div>
+                  <div><strong>CRIE SEU TREINADOR</strong><span>ESCOLHA SEU NOME E PERSONAGEM</span></div>
+                  <span class="cust-step">PERFIL DO TREINADOR</span>
                 </header>
+                <nav class="cust-tabs" role="tablist" aria-label="Editar treinador ou personagem">
+                  <button class="cust-tab is-active" type="button" data-customize-tab="profile" role="tab" aria-selected="true">TREINADOR</button>
+                  <button class="cust-tab" type="button" data-customize-tab="character" role="tab" aria-selected="false">PERSONAGEM</button>
+                </nav>
                 <div class="cust-body">
-                  <div class="preview-card">
-                    <div class="preview-stage">
-                      <canvas id="trainer-preview" class="preview-canvas pixel-canvas" width="16" height="32"></canvas>
-                      <span class="preview-shadow"></span>
+                  <div class="cust-preview-column">
+                    <div class="preview-card">
+                      <div class="preview-scene">
+                        <span class="preview-sun"></span><span class="preview-cloud"></span>
+                        <div class="preview-stage">
+                          <canvas id="trainer-preview" class="preview-canvas pixel-canvas" width="16" height="32"></canvas>
+                          <span class="preview-shadow"></span>
+                        </div>
+                        <span class="preview-grass"></span>
+                      </div>
+                      <div class="preview-caption"><span class="preview-caption-label">SEU PERSONAGEM</span><strong id="preview-name" class="preview-name">TREINADOR</strong><span id="preview-class" class="preview-class">—</span></div>
                     </div>
-                    <p id="preview-name" class="preview-name">TREINADOR</p>
-                    <p id="preview-class" class="preview-class">—</p>
+                    <div class="cust-preview-tip"><span>✦</span><p>Seu treinador acompanha você por toda a região de Hoenn.</p></div>
                   </div>
                   <div class="cust-form">
-                    <label class="field-label" for="trainer-name">NOME DO TREINADOR</label>
-                    <div class="name-row">
-                      <input id="trainer-name" class="name-input" type="text" maxlength="10" placeholder="SEU NOME" autocomplete="off" spellcheck="false" />
-                      <button id="random-name" class="mini-btn" type="button" title="Nome aleatório" aria-label="Nome aleatório">🎲</button>
-                    </div>
-                    <p id="name-hint" class="field-hint">1 A 10 CARACTERES</p>
-                    <fieldset class="gender-picker" aria-label="Gênero do treinador">
-                      <legend class="field-label">GÊNERO</legend>
-                      <button class="gender-option" type="button" data-gender="M" aria-pressed="true">♂ Masculino</button>
-                      <button class="gender-option" type="button" data-gender="F" aria-pressed="false">♀ Feminino</button>
-                    </fieldset>
-                    <p class="field-label character-label">PERSONAGEM</p>
-                    <div id="character-grid" class="character-grid" role="radiogroup" aria-label="Personagem"></div>
+                    <section class="cust-control-card" data-customize-page="profile" role="tabpanel">
+                      <label class="field-label" for="trainer-name">NOME DO TREINADOR</label>
+                      <div class="name-row">
+                        <input id="trainer-name" class="name-input" type="text" maxlength="10" placeholder="SEU NOME" autocomplete="off" spellcheck="false" />
+                        <button id="random-name" class="mini-btn" type="button" title="Nome aleatório" aria-label="Nome aleatório">🎲</button>
+                      </div>
+                      <p id="name-hint" class="field-hint">1 A 10 CARACTERES</p>
+                      <fieldset class="gender-picker" aria-label="Gênero do treinador">
+                        <legend class="field-label">GÊNERO</legend>
+                        <button class="gender-option" type="button" data-gender="M" aria-pressed="true">♂ Masculino</button>
+                        <button class="gender-option" type="button" data-gender="F" aria-pressed="false">♀ Feminino</button>
+                      </fieldset>
+                    </section>
+                    <section class="cust-character-card" data-customize-page="character" role="tabpanel" hidden>
+                      <div class="cust-section-title"><span class="cust-section-icon">◉</span><div><strong>PERSONAGEM</strong><small>Escolha quem vai viver sua aventura.</small></div><button id="customize-randomize" class="cust-randomize" type="button">⤨ ALEATÓRIO</button></div>
+                      <div id="character-grid" class="character-grid" role="radiogroup" aria-label="Personagem"></div>
+                    </section>
                   </div>
                 </div>
                 <footer class="cust-actions">
-                  <button id="customize-cancel" class="menu-btn alt" type="button">VOLTAR</button>
-                  <button id="customize-confirm" class="menu-btn primary" type="button">CONFIRMAR</button>
+                  <button id="customize-cancel" class="cust-action-button cust-back" type="button">← <span>VOLTAR</span></button>
+                  <button id="customize-account" class="cust-action-link" type="button">PERFIL E CONTA</button>
+                  <button id="customize-confirm" class="cust-action-button cust-confirm" type="button">CONFIRMAR <span>✓</span></button>
+                </footer>
+              </div>
+            </section>
+
+            <!-- ============ PERFIL E CONTA ============ -->
+            <section id="account-screen" class="account-screen" aria-label="Perfil e configurações da conta" hidden>
+              <div class="account-panel">
+                <header class="account-header">
+                  <img src="/assets/branding/pokeadventure-icon.png" alt="" />
+                  <div><strong id="account-header-title">PERFIL</strong><span id="account-header-subtitle">Gerencie suas configurações de conta</span></div>
+                  <span class="account-header-tag">POKEADVENTURE</span>
+                </header>
+                <div class="account-layout">
+                  <nav class="account-sidebar" aria-label="Seções da conta">
+                    <button class="account-nav-button is-active" type="button" data-account-tab="profile"><span>♙</span>Perfil</button>
+                    <button class="account-nav-button" type="button" data-account-tab="character"><span>♟</span>Personagem</button>
+                    <button id="account-logout" class="account-nav-button account-logout" type="button"><span>↪</span>Sair da conta</button>
+                    <div class="account-sidebar-mark">◉</div>
+                  </nav>
+                  <div class="account-content">
+                    <section id="account-profile-page" class="account-page" data-account-page="profile">
+                      <div class="account-main-grid">
+                        <article class="account-card account-avatar-card">
+                          <div class="account-avatar-frame"><img id="account-avatar-large" src="/assets/profile-avatars/avatar-01.png" alt="Foto de perfil" /></div>
+                          <div class="account-avatar-copy"><span>FOTO DE PERFIL</span><strong id="account-trainer-name">TREINADOR</strong><small id="account-trainer-class">Aventureiro de Hoenn</small></div>
+                          <div class="profile-avatar-grid" id="profile-avatar-grid" aria-label="Escolha sua foto de perfil"></div>
+                          <p class="account-photo-hint">Escolha uma das fotos para representar sua conta.</p>
+                        </article>
+                        <article class="account-card account-identity-card">
+                          <div class="account-section-heading"><span>◉</span><strong>INFORMAÇÕES DO PERFIL</strong></div>
+                          <div class="account-info-row"><span>Nome do treinador</span><strong id="account-name-value">—</strong><button id="account-edit-trainer" type="button" aria-label="Editar treinador">✎</button></div>
+                          <div class="account-info-row"><span>E-mail atual</span><strong id="account-email">—</strong><button type="button" data-focus-account-email aria-label="Alterar e-mail">✎</button></div>
+                          <div class="account-id-row"><span>IDENTIFICAÇÃO DA CONTA</span><strong id="account-id-value">#—</strong></div>
+                          <div class="account-divider"></div>
+                          <div class="account-section-heading"><span>✦</span><strong>SUA AVENTURA</strong></div>
+                          <div class="account-stat-grid">
+                            <div class="account-stat"><span>◉</span><strong id="account-team-count">0</strong><small>Pokémon no time</small></div>
+                            <div class="account-stat"><span>✧</span><strong id="account-dex-count">0</strong><small>Registros na Pokédex</small></div>
+                            <div class="account-stat"><span>₽</span><strong id="account-money-value">3.000</strong><small>Dinheiro</small></div>
+                          </div>
+                          <div class="account-location-row"><span>⌖</span><div><small>LOCALIZAÇÃO SALVA</small><strong id="account-location-value">Littleroot Town</strong></div></div>
+                        </article>
+                      </div>
+                      <section class="account-security-section">
+                        <article class="account-card account-security-card">
+                          <div class="account-section-heading"><span>◈</span><strong>ACESSO E SEGURANÇA</strong></div>
+                          <p class="account-security-intro">Altere o e-mail ou a senha usados para entrar na sua conta.</p>
+                          <label class="account-field-label" for="account-new-email">NOVO E-MAIL</label>
+                          <input id="account-new-email" class="account-field-input" type="email" maxlength="254" autocomplete="email" placeholder="novo@email.com" />
+                          <label class="account-field-label" for="account-current-password">SENHA ATUAL</label>
+                          <input id="account-current-password" class="account-field-input" type="password" autocomplete="current-password" placeholder="Confirme sua senha atual" />
+                          <label class="account-field-label" for="account-new-password">NOVA SENHA</label>
+                          <input id="account-new-password" class="account-field-input" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="Pelo menos 8 caracteres" />
+                          <p class="account-security-note">Sua senha atual é necessária para alterar as credenciais.</p>
+                        </article>
+                      </section>
+                    </section>
+                    <section id="account-character-page" class="account-page" data-account-page="character" hidden>
+                      <div class="account-character-layout">
+                        <article class="account-card account-character-preview-card">
+                          <div class="account-character-scene">
+                            <span class="account-character-sun"></span>
+                            <span class="account-character-grass"></span>
+                            <canvas id="account-trainer-preview" class="account-character-preview pixel-canvas" width="16" height="32"></canvas>
+                          </div>
+                          <div class="account-character-caption">
+                            <span>SEU TREINADOR</span>
+                            <strong id="account-character-preview-name">TREINADOR</strong>
+                            <small id="account-character-preview-class">Treinador de Hoenn</small>
+                          </div>
+                        </article>
+                        <div class="account-character-controls">
+                          <article class="account-card account-character-profile-card">
+                            <label class="account-field-label" for="account-character-name">NOME DO TREINADOR</label>
+                            <div class="name-row">
+                              <input id="account-character-name" class="name-input" type="text" maxlength="10" autocomplete="off" spellcheck="false" />
+                              <button id="account-character-random-name" class="mini-btn" type="button" aria-label="Nome aleatório">🎲</button>
+                            </div>
+                            <div class="account-character-gender" role="group" aria-label="Gênero do treinador">
+                              <button class="gender-option" type="button" data-account-gender="M" aria-pressed="true">♂ Masculino</button>
+                              <button class="gender-option" type="button" data-account-gender="F" aria-pressed="false">♀ Feminino</button>
+                            </div>
+                          </article>
+                          <article class="account-card account-character-options-card">
+                            <div class="account-section-heading"><span>♟</span><strong>ESCOLHA SEU PERSONAGEM</strong></div>
+                            <div id="account-character-grid" class="character-grid" role="radiogroup" aria-label="Personagem"></div>
+                            <button id="account-character-save" class="account-edit-button" type="button">SALVAR PERSONAGEM</button>
+                          </article>
+                        </div>
+                      </div>
+                    </section>
+                  </div>
+                </div>
+                <footer class="account-footer">
+                  <button id="account-back" class="account-footer-button account-back" type="button">‹ <span>VOLTAR</span></button>
+                  <p id="account-status" class="account-status" role="status" aria-live="polite"></p>
+                  <button id="account-save" class="account-footer-button account-save" type="button">SALVAR ALTERAÇÕES <span>✓</span></button>
                 </footer>
               </div>
             </section>

@@ -15,6 +15,12 @@
   display: block;
 }
 
+.battle-overlay-root.is-preparing {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .arena-shell {
   position: relative;
   width: 100vw;
@@ -694,21 +700,31 @@
 .ah-btn {
   padding: 11px 14px;
   border: 2px solid transparent;
+  border-radius: 9px;
   font-family: inherit;
   font-size: 9px;
   cursor: pointer;
+  transition: filter .12s ease, transform .12s ease;
 }
 
 .th-btn--primary,
 .ah-btn--primary {
-  background: #15803d;
-  border-color: #34d399;
+  border-color: #ffd4e5;
+  background: linear-gradient(180deg, #ff4d94, #dd145f);
+  box-shadow: 0 3px 0 #83154a;
   color: #fff;
 }
 
 .th-btn--secondary,
 .ah-btn--secondary {
-  background: #1c2c29;
-  border-color: #e5c158;
-  color: #f8fafc;
+  border-color: #b8ccea;
+  background: linear-gradient(180deg, #244b7e, #142d54);
+  box-shadow: 0 3px 0 #07152f;
+  color: #f5f7ff;
+}
+
+.th-btn:hover, .th-btn:focus-visible, .ah-btn:hover, .ah-btn:focus-visible {
+  filter: brightness(1.12);
+  outline: 2px solid #77caff;
+  outline-offset: 2px;
 }

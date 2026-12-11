@@ -13,14 +13,23 @@ export interface ArenaFinishResult {
   status: BattleStatus | 'CANCELLED';
 }
 
+export interface ArenaOpenOptions {
+  hiddenUntilReveal?: boolean;
+  onBattleStart?: () => void;
+  onBattleEnd?: (status: BattleStatus) => void;
+}
+
 export class BattleArena {
   private root: HTMLElement;
   private loop: ArenaGameLoop | null = null;
   private hud: BattleHud | null = null;
   private onFinishCallback: ((result: ArenaFinishResult) => void) | null = null;
   private lastParams: ArenaStartParams | null = null;
+  private lastOptions: ArenaOpenOptions = {};
+  private onBattleEndCallback?: (status: BattleStatus) => void;
   private finishedStatus: BattleStatus | null = null;
   private openSessionId = 0;
+  private loopStarted = false;
 
   constructor(rootId = 'battle-root') {
     const el = document.getElementById(rootId);
@@ -35,39 +44,57 @@ export class BattleArena {
 
   public async open(
     params: ArenaStartParams,
-    onFinish: (result: ArenaFinishResult) => void
-  ): Promise<void> {
+    onFinish: (result: ArenaFinishResult) => void,
+    options: ArenaOpenOptions = {},
+  ): Promise<boolean> {
     this.cleanupSession();
     const sessionId = ++this.openSessionId;
     this.lastParams = params;
+    this.lastOptions = options;
     this.onFinishCallback = onFinish;
+    this.onBattleEndCallback = options.onBattleEnd;
     this.finishedStatus = null;
     this.root.classList.add('is-open');
+    this.root.classList.toggle('is-preparing', Boolean(options.hiddenUntilReveal));
+    this.root.innerHTML = '';
 
-    this.renderStatusScreen(
-      'Entrando na Arena 2.5D...',
-      params.opponentType === 'WILD'
-        ? `Carregando encontro selvagem contra ${params.opponentName || 'Pokémon'}...`
-        : `Preparando duelo contra ${params.trainerName || 'Treinador'}...`,
-      false
-    );
+    if (!options.hiddenUntilReveal) {
+      this.renderStatusScreen(
+        'Entrando na Arena 2.5D...',
+        params.opponentType === 'WILD'
+          ? `Carregando encontro selvagem contra ${params.opponentName || 'Pokémon'}...`
+          : `Preparando duelo contra ${params.trainerName || 'Treinador'}...`,
+        false
+      );
+    }
 
     try {
       const battleData = await battleApi.startBattle(params);
-      if (sessionId !== this.openSessionId || !this.isOpen()) return;
-      this.renderStatusScreen(
-        'Carregando Arena...',
-        'Preparando sprites e cenário da batalha...',
-        false
-      );
+      if (sessionId !== this.openSessionId || !this.isOpen()) return false;
+      if (!options.hiddenUntilReveal) {
+        this.renderStatusScreen(
+          'Carregando Arena...',
+          'Preparando sprites e cenário da batalha...',
+          false
+        );
+      }
       await preloadBattleAssets(battleData, params.location);
-      if (sessionId !== this.openSessionId || !this.isOpen()) return;
+      if (sessionId !== this.openSessionId || !this.isOpen()) return false;
       this.mountArena(battleData, params);
+      return true;
     } catch (err) {
-      if (sessionId !== this.openSessionId) return;
+      if (sessionId !== this.openSessionId) return false;
       const msg = err instanceof Error ? err.message : 'Erro ao iniciar batalha.';
+      this.root.classList.remove('is-preparing');
       this.renderStatusScreen('Não foi possível iniciar a batalha', msg, true);
+      return false;
     }
+  }
+
+  public reveal(): void {
+    if (!this.isOpen()) return;
+    this.root.classList.remove('is-preparing');
+    this.startLoop();
   }
 
   private mountArena(
@@ -103,6 +130,7 @@ export class BattleArena {
       onNotice: (msg) => this.hud?.showNotice(msg),
       onBattleEnd: async (result) => {
         this.finishedStatus = result.status;
+        this.onBattleEndCallback?.(result.status);
         try {
           const persisted = await battleApi.finishBattle(battleData.battle.id, {
             status: result.status === 'ONGOING' ? 'ESCAPED' : result.status,
@@ -121,6 +149,15 @@ export class BattleArena {
       },
     });
 
+    if (!this.root.classList.contains('is-preparing')) {
+      this.startLoop();
+    }
+  }
+
+  private startLoop(): void {
+    if (!this.loop || this.loopStarted) return;
+    this.loopStarted = true;
+    this.lastOptions.onBattleStart?.();
     this.loop.start();
   }
 
@@ -151,7 +188,11 @@ export class BattleArena {
       try {
         await battleApi.healTeam();
         if (this.lastParams && this.onFinishCallback) {
-          await this.open(this.lastParams, this.onFinishCallback);
+          const ready = await this.open(this.lastParams, this.onFinishCallback, {
+            ...this.lastOptions,
+            hiddenUntilReveal: true,
+          });
+          if (ready) this.reveal();
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Erro ao curar equipe.';
@@ -172,15 +213,17 @@ export class BattleArena {
   private cleanupSession(): void {
     this.loop?.destroy();
     this.loop = null;
+    this.loopStarted = false;
     this.hud?.destroy();
     this.hud = null;
   }
 
   private close(status: BattleStatus | 'CANCELLED'): void {
     this.cleanupSession();
-    this.root.classList.remove('is-open');
+    this.root.classList.remove('is-open', 'is-preparing');
     this.root.innerHTML = '';
     this.finishedStatus = null;
+    this.onBattleEndCallback = undefined;
     const cb = this.onFinishCallback;
     this.onFinishCallback = null;
     if (cb) cb({ status });

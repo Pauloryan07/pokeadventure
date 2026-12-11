@@ -34,6 +34,7 @@ export interface PlayerPokemon {
   gender: Gender;
   current_hp: number;
   max_hp: number;
+  status_condition?: string | null;
   attack: number;
   defense: number;
   sp_attack?: number;

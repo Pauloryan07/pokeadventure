@@ -2,6 +2,7 @@ import cors from 'cors';
 import express from 'express';
 import { env } from './config/env.js';
 import { errorMiddleware } from './middlewares/error.middleware.js';
+import { authRouter } from './routes/auth.routes.js';
 import { battleRouter } from './routes/battle.routes.js';
 import { resourceRouter } from './routes/resource.routes.js';
 
@@ -13,11 +14,14 @@ export function createApp() {
       origin: env.corsOrigin === '*' ? true : env.corsOrigin.split(',').map((o) => o.trim()),
     })
   );
-  app.use(express.json());
+  app.use(express.json({ limit: '1mb' }));
 
   app.get(['/health', '/api/health'], (_req, res) => {
     res.json({ status: 'ok', service: 'pokeadventure-battle-backend' });
   });
+
+  app.use('/auth', authRouter);
+  app.use('/api/auth', authRouter);
 
   // Aceita tanto rotas diretas (/battles/...) quanto prefixadas (/api/battles/...)
   app.use('/battles', battleRouter);
