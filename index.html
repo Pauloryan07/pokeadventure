@@ -124,6 +124,36 @@
               </div>
             </section>
 
+            <!-- ============ ESCOLHA DO POKÉMON INICIAL ============ -->
+            <section id="starter-screen" class="starter-screen" aria-label="Escolha de Pokémon inicial" hidden>
+              <div class="starter-panel">
+                <header class="starter-header">
+                  <img src="/assets/branding/pokeadventure-icon.png" alt="" />
+                  <div>
+                    <strong>ESCOLHA SEU POKÉMON INICIAL</strong>
+                    <span>LABORATÓRIO DO CARLOS HENRIQUE · GEN 1 A GEN 9 (ESCOLHA APENAS 1)</span>
+                  </div>
+                  <button id="starter-close" class="inv-close" type="button" aria-label="Fechar escolha">X</button>
+                </header>
+                <nav id="starter-gen-tabs" class="starter-gen-tabs" role="tablist" aria-label="Gerações de Pokémon"></nav>
+                <div class="starter-body">
+                  <div class="starter-region-bar">
+                    <strong id="starter-region-label">GEN 1 · KANTO</strong>
+                    <span>TODOS COMEÇAM NO NV. 5</span>
+                  </div>
+                  <div id="starter-grid" class="starter-grid" role="radiogroup" aria-label="Pokémon iniciais"></div>
+                  <p id="starter-error" class="starter-error" hidden></p>
+                </div>
+                <footer class="starter-footer">
+                  <div id="starter-selection-summary" class="starter-summary">SELECIONE UM PARCEIRO ACIMA</div>
+                  <div class="starter-actions">
+                    <button id="starter-cancel" class="menu-btn alt" type="button">VOLTAR</button>
+                    <button id="starter-confirm" class="menu-btn primary" type="button" disabled>ESCOLHER PARCEIRO</button>
+                  </div>
+                </footer>
+              </div>
+            </section>
+
             <section id="loading-screen" class="frame-screen" aria-label="Carregando o jogo" hidden>
               <iframe id="loading-frame" title="Tela de carregamento PokeAdventure" src="about:blank"></iframe>
             </section>

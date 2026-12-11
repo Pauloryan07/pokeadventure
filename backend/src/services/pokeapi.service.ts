@@ -1,5 +1,6 @@
 import { PokemonSpecies } from '../models/types.js';
 import { speciesRepository, UpsertSpeciesInput } from '../repositories/species.repository.js';
+import { estimateBaseExp } from '../utils/stats.js';
 
 interface PokeApiStat {
   base_stat: number;
@@ -14,6 +15,7 @@ interface PokeApiType {
 interface PokeApiResponse {
   id: number;
   name: string;
+  base_experience?: number | null;
   stats: PokeApiStat[];
   types: PokeApiType[];
   sprites: {
@@ -84,17 +86,36 @@ export class PokeApiService {
       data.sprites.front_default ||
       fallbackFront;
 
+    const baseHp = statMap.get('hp') ?? 45;
+    const baseAttack = statMap.get('attack') ?? 49;
+    const baseDefense = statMap.get('defense') ?? 49;
+    const baseSpAttack = statMap.get('special-attack') ?? 50;
+    const baseSpDefense = statMap.get('special-defense') ?? 50;
+    const baseSpeed = statMap.get('speed') ?? 45;
+    const baseExp =
+      data.base_experience && data.base_experience > 0
+        ? Math.floor(data.base_experience)
+        : estimateBaseExp({
+            base_hp: baseHp,
+            base_attack: baseAttack,
+            base_defense: baseDefense,
+            base_sp_attack: baseSpAttack,
+            base_sp_defense: baseSpDefense,
+            base_speed: baseSpeed,
+          });
+
     return {
       pokedex_number: data.id,
       name: capitalize(data.name),
       type_primary: typePrimary,
       type_secondary: typeSecondary,
-      base_hp: statMap.get('hp') ?? 45,
-      base_attack: statMap.get('attack') ?? 49,
-      base_defense: statMap.get('defense') ?? 49,
-      base_sp_attack: statMap.get('special-attack') ?? 50,
-      base_sp_defense: statMap.get('special-defense') ?? 50,
-      base_speed: statMap.get('speed') ?? 45,
+      base_hp: baseHp,
+      base_attack: baseAttack,
+      base_defense: baseDefense,
+      base_sp_attack: baseSpAttack,
+      base_sp_defense: baseSpDefense,
+      base_speed: baseSpeed,
+      base_exp: baseExp,
       sprite_front_url: spriteFront,
       sprite_back_url: spriteBack,
       sprite_icon_url: spriteIcon,
@@ -159,6 +180,7 @@ export class PokeApiService {
           base_sp_attack: 40,
           base_sp_defense: 40,
           base_speed: 45,
+          base_exp: 56,
           sprite_front_url: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${params.pokedexNumber}.png`,
           sprite_back_url: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/back/${params.pokedexNumber}.png`,
           sprite_icon_url: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${params.pokedexNumber}.png`,

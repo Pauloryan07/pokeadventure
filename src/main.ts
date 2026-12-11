@@ -2,6 +2,20 @@ import Phaser from 'phaser';
 import { BattleArena } from './battle/engine/BattleArena';
 import { battleApi } from './battle/battleApi';
 import type { PlayerPokemon } from './battle/types';
+import {
+  buildLabInterior,
+  getLabInteractionTarget,
+  isLabTileBlocked,
+  LAB_EXIT_TILES,
+  LAB_GRID,
+  type LabInteriorHandles,
+} from './labInterior';
+import {
+  ALL_STARTER_OPTIONS,
+  STARTER_GENERATIONS,
+  TYPE_BADGE_COLORS,
+  TYPE_PT_LABEL,
+} from './starters';
 import './style.css';
 import {
   BADGES, BAG_POCKETS, CHARACTERS, drawCharacterPortrait, drawSprite, getCharacter, loadTrainer, normalizeCharacterSheet,
@@ -241,6 +255,16 @@ class RouteScene extends Phaser.Scene {
   private inventoryContent?: HTMLElement;
   private partyGrid?: HTMLElement;
   private playerTeam: PlayerPokemon[] = [];
+  private hasChosenStarter = false;
+  private starterPokemonName: string | null = null;
+  private starterModalOpen = false;
+  private starterSelectedGen = 1;
+  private starterSelectedDex: number | null = null;
+  private starterChoosing = false;
+  private starterScreen?: HTMLElement;
+  private labHandles?: LabInteriorHandles;
+  private labBeacon?: Phaser.GameObjects.Container;
+  private lastNoStarterNotice = 0;
   private customizeScreen?: HTMLElement;
   private openingScreen?: HTMLElement;
   private loadingScreen?: HTMLElement;
@@ -342,7 +366,7 @@ class RouteScene extends Phaser.Scene {
       this.input.keyboard.on('keydown-TAB', (event: KeyboardEvent) => {
         if (this.isTextEntry(event.target)) return;
         event.preventDefault();
-        if (!this.gameStarted || this.menuOpen || this.battleOpen || this.messageBox) return;
+        if (!this.gameStarted || this.menuOpen || this.battleOpen || this.messageBox || this.starterModalOpen) return;
         this.inventoryOpen ? this.closeInventory() : this.openInventory();
       });
       for (const key of ['LEFT', 'RIGHT', 'Q', 'E']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
@@ -353,6 +377,7 @@ class RouteScene extends Phaser.Scene {
         this.renderInventoryTab();
       });
       this.input.keyboard.on('keydown-ESC', () => {
+        if (this.starterModalOpen) { this.closeStarterModal(); return; }
         if (this.inventoryOpen) { this.closeInventory(); return; }
         if (this.customizeScreen && !this.customizeScreen.hidden) { this.closeCustomization(); return; }
         if (!this.gameStarted) return;
@@ -401,6 +426,7 @@ class RouteScene extends Phaser.Scene {
     this.inventoryScreen = document.getElementById('inventory-screen') ?? undefined;
     this.inventoryContent = document.getElementById('inventory-content') ?? undefined;
     this.partyGrid = document.getElementById('party-grid') ?? undefined;
+<<<<<<< HEAD
     this.setupAudio();
     if (openingFrame) {
       const introUrl = new URL('/anims/Poke%20Adventure%20%E2%80%93%20Anima%C3%A7%C3%A3o%20de%20abertura.html', window.location.origin);
@@ -408,6 +434,12 @@ class RouteScene extends Phaser.Scene {
       introUrl.searchParams.set('muted', this.musicMuted ? '1' : '0');
       openingFrame.src = introUrl.pathname + introUrl.search;
     }
+=======
+    this.starterScreen = document.getElementById('starter-screen') ?? undefined;
+    document.getElementById('starter-close')?.addEventListener('click', () => this.closeStarterModal());
+    document.getElementById('starter-cancel')?.addEventListener('click', () => this.closeStarterModal());
+    document.getElementById('starter-confirm')?.addEventListener('click', () => void this.confirmStarterSelection());
+>>>>>>> 1ccaa4f597607257711674e0232752cc817403e0
     void this.refreshPartyIndicator();
     this.loadMoney();
     this.trainer = loadTrainer();
@@ -718,13 +750,31 @@ class RouteScene extends Phaser.Scene {
     if (canvas) this.drawCharacter(canvas, this.trainer?.character ?? this.selectedCharacter);
   }
 
+  private hasStarter(): boolean {
+    return this.hasChosenStarter || this.playerTeam.length > 0;
+  }
+
   private async refreshPartyIndicator() {
     try {
-      this.playerTeam = (await battleApi.getTeam()).sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
+      const [team, starterStatus] = await Promise.all([
+        battleApi.getTeam(),
+        battleApi.getStarterStatus().catch(() => null),
+      ]);
+      this.playerTeam = team.sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
+      if (starterStatus) {
+        this.hasChosenStarter = starterStatus.hasChosenStarter || this.playerTeam.length > 0;
+        this.starterPokemonName =
+          starterStatus.starterPokemon?.nickname ?? this.playerTeam[0]?.nickname ?? null;
+      } else {
+        this.hasChosenStarter = this.playerTeam.length > 0;
+        this.starterPokemonName = this.playerTeam[0]?.nickname ?? null;
+      }
     } catch {
       // Mantém as seis bolas vazias enquanto o serviço de batalha estiver indisponível.
       this.playerTeam = [];
     }
+    this.updateLabBeaconVisual();
+    this.labHandles?.updateStarterTakenVisual(this.hasStarter());
     if (!this.partyGrid) return;
 
     this.partyGrid.replaceChildren();
@@ -757,6 +807,8 @@ class RouteScene extends Phaser.Scene {
   private createLocationMap(locationId: LocationId) {
     this.stationArt?.destroy(true);
     this.stationArt = undefined;
+    this.labBeacon?.destroy(true);
+    this.labBeacon = undefined;
     for (const layer of this.mapLayers) layer.destroy();
     this.mapLayers = [];
     this.mapLayersByGroup = {};
@@ -803,6 +855,7 @@ class RouteScene extends Phaser.Scene {
       }
     }
     if (locationId === STATION.location) this.createStation();
+    if (locationId === 'littleroot') this.createLabBeacon();
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE);
     this.updateMapZoom();
     this.updateLocationLabel();
@@ -955,6 +1008,45 @@ class RouteScene extends Phaser.Scene {
     this.stationArt = station;
   }
 
+  private createLabBeacon() {
+    // Placa clara sobre o Laboratório de Littleroot (x=3..10, y=12..16)
+    const cx = 7 * TILE;
+    const cy = 11.75 * TILE;
+    const container = this.add.container(cx, cy).setDepth(12);
+    const plate = this.add.rectangle(0, 0, 210, 24, 0x10264a, 0.94).setStrokeStyle(2, 0xffc626);
+    const label = this.add.text(0, 0, 'LAB. CARLOS HENRIQUE', {
+      fontFamily: 'monospace',
+      fontSize: '12px',
+      fontStyle: 'bold',
+      color: '#fff8dc',
+    }).setOrigin(0.5);
+    const arrow = this.add.text(0, -20, '▼ ESCOLHA SEU INICIAL', {
+      fontFamily: 'monospace',
+      fontSize: '11px',
+      fontStyle: 'bold',
+      color: '#ffc626',
+      backgroundColor: '#091832dd',
+      padding: { x: 6, y: 2 },
+    }).setOrigin(0.5).setName('lab-arrow');
+    container.add([plate, label, arrow]);
+    this.tweens.add({
+      targets: arrow,
+      y: -27,
+      duration: 650,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.inOut',
+    });
+    this.labBeacon = container;
+    this.updateLabBeaconVisual();
+  }
+
+  private updateLabBeaconVisual() {
+    if (!this.labBeacon) return;
+    const arrow = this.labBeacon.getByName('lab-arrow') as Phaser.GameObjects.Text | null;
+    if (arrow) arrow.setVisible(!this.hasStarter());
+  }
+
   private updateLocationLabel() {
     if (this.locationLabel) this.locationLabel.setText(`HOENN  ·  ${LOCATIONS[this.location].title.toUpperCase()}`);
   }
@@ -1007,7 +1099,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   update() {
-    if (!this.gameStarted || this.menuOpen || this.inventoryOpen || !this.player || this.moving || this.battleOpen || this.messageBox) return;
+    if (!this.gameStarted || this.menuOpen || this.inventoryOpen || this.starterModalOpen || !this.player || this.moving || this.battleOpen || this.messageBox) return;
     let dx = 0, dy = 0;
     if (this.cursors.left.isDown || this.keys.A.isDown) dx = -1;
     else if (this.cursors.right.isDown || this.keys.D.isDown) dx = 1;
@@ -1019,6 +1111,23 @@ class RouteScene extends Phaser.Scene {
     if (this.inBuildingInterior) {
       const nextGridX = this.gridX + dx;
       const nextGridY = this.gridY + dy;
+      if (this.currentInteriorTitle === 'LABORATÓRIO') {
+        const steppingOut =
+          dy === 1 &&
+          this.gridY === LAB_EXIT_TILES.y &&
+          this.gridX >= LAB_EXIT_TILES.xMin &&
+          this.gridX <= LAB_EXIT_TILES.xMax;
+        if (steppingOut) {
+          this.exitBuilding();
+          return;
+        }
+        if (isLabTileBlocked(nextGridX, nextGridY)) {
+          this.stopPlayer();
+          return;
+        }
+        this.movePlayerTo(nextGridX, nextGridY, direction);
+        return;
+      }
       const insideRoom = nextGridX >= 1 && nextGridX <= 8 && nextGridY >= 1 && nextGridY <= 5;
       const atSouthDoor = nextGridY === 6 && nextGridX === Math.floor(INTERIOR.width / 2);
       if ((!insideRoom && !atSouthDoor) || (insideRoom && this.isInteriorBlocked(nextGridX, nextGridY))) { this.stopPlayer(); return; }
@@ -1061,8 +1170,19 @@ class RouteScene extends Phaser.Scene {
       this.player.setDepth(this.inBuildingInterior ? 8 : 4 + this.gridY / Math.max(1, this.mapHeight));
       if (!this.isMovementKeyDown()) this.stopPlayer();
       if (this.inBuildingInterior) return;
-      if (this.isInGrass(this.gridX, this.gridY) && WILD_BY_LOCATION[this.location]?.length
-        && this.time.now - this.lastEncounter > 1500 && Math.random() < 0.12) this.openBattle();
+      if (this.isInGrass(this.gridX, this.gridY) && WILD_BY_LOCATION[this.location]?.length) {
+        if (!this.hasStarter()) {
+          if (this.time.now - this.lastNoStarterNotice > 3200) {
+            this.lastNoStarterNotice = this.time.now;
+            this.showMessage(
+              'SEM POKÉMON NO TIME',
+              'Você ainda não escolheu seu Pokémon inicial! Visite o Laboratório do cientista Carlos Henrique em Littleroot antes de entrar nos matinhos.'
+            );
+          }
+          return;
+        }
+        if (this.time.now - this.lastEncounter > 1500 && Math.random() < 0.12) this.openBattle();
+      }
     }});
   }
 
@@ -1340,9 +1460,13 @@ class RouteScene extends Phaser.Scene {
   }
 
   private interact() {
+<<<<<<< HEAD
     if (!this.gameStarted || this.menuOpen || this.battleOverlay.isOpen()) return;
     // Space can arrive midway through a run tween; cancel it and show the idle frame.
     this.stopPlayer();
+=======
+    if (!this.gameStarted || this.menuOpen || this.starterModalOpen || this.battleOverlay.isOpen()) return;
+>>>>>>> 1ccaa4f597607257711674e0232752cc817403e0
     if (this.inventoryOpen) { this.closeInventory(); return; }
 
     // Confirma encontros selvagens e desafios de treinadores do fluxo novo de batalha.
@@ -1366,6 +1490,7 @@ class RouteScene extends Phaser.Scene {
       return;
     }
 
+<<<<<<< HEAD
     const trainer = this.findAdjacentTrainer();
     if (trainer) {
       this.pendingEncounter = { type: 'TRAINER', trainerName: trainer.name };
@@ -1388,6 +1513,37 @@ class RouteScene extends Phaser.Scene {
       }));
       this.messageBox = box;
       return;
+=======
+    if (!this.inBuildingInterior) {
+      const trainer = this.findAdjacentTrainer();
+      if (trainer) {
+        if (!this.hasStarter()) {
+          this.showMessage(
+            `TREINADOR · ${trainer.name.toUpperCase()}`,
+            'Você ainda não tem um Pokémon para batalhar! Visite o Laboratório do cientista Carlos Henrique em Littleroot para escolher seu inicial.'
+          );
+          return;
+        }
+        this.pendingEncounter = { type: 'TRAINER', trainerName: trainer.name };
+        const { width: viewWidth, height: viewHeight } = this.getHudViewport();
+        const panelWidth = Math.min(900, viewWidth - 40);
+        const panelLeft = (viewWidth - panelWidth) / 2;
+        const panelBottom = viewHeight - 24;
+        const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
+        box.add(this.add.rectangle(viewWidth / 2, panelBottom - 46, panelWidth, 92, 0x17252a, 0.96).setStrokeStyle(2, 0xfca5a5));
+        box.add(this.add.text(panelLeft + 40, panelBottom - 76, `TREINADOR · ${trainer.name.toUpperCase()}`, {
+          fontFamily: 'monospace', fontSize: '14px', color: '#fca5a5',
+        }));
+        box.add(this.add.text(panelLeft + 40, panelBottom - 56, trainer.challengeText, {
+          fontFamily: 'sans-serif', fontSize: '19px', color: '#f2f0dc', wordWrap: { width: panelWidth - 120 },
+        }));
+        box.add(this.add.text(panelLeft + panelWidth - 145, panelBottom - 20, 'ESPAÇO · BATALHAR ›', {
+          fontFamily: 'monospace', fontSize: '12px', color: '#fca5a5',
+        }));
+        this.messageBox = box;
+        return;
+      }
+>>>>>>> 1ccaa4f597607257711674e0232752cc817403e0
     }
 
     if (!this.inBuildingInterior && this.location === STATION.location
@@ -1396,6 +1552,63 @@ class RouteScene extends Phaser.Scene {
       return;
     }
     if (this.inBuildingInterior) {
+      if (this.currentInteriorTitle === 'LABORATÓRIO') {
+        const target = getLabInteractionTarget(
+          this.gridX,
+          this.gridY,
+          this.facingFrame,
+          this.playerSprite.flipX
+        );
+        if (target === 'EXIT') {
+          this.exitBuilding();
+        } else if (target === 'CARLOS') {
+          if (!this.hasStarter()) {
+            this.showMessage(
+              'CARLOS HENRIQUE · CIENTISTA',
+              'Olá! Sou Carlos Henrique, Mestre em Física e criador das Pokébolas! Vá até a mesa à direita e escolha o seu primeiro Pokémon parceiro.'
+            );
+          } else {
+            const partner = this.starterPokemonName ?? this.playerTeam[0]?.nickname ?? 'seu parceiro';
+            this.showMessage(
+              'CARLOS HENRIQUE · CIENTISTA',
+              `Parabéns por escolher ${partner}! Com física, estratégia e dedicação vocês irão longe. Desejo uma excelente jornada por Hoenn!`
+            );
+          }
+        } else if (target === 'TABLE') {
+          if (this.hasStarter()) {
+            const partner = this.starterPokemonName ?? this.playerTeam[0]?.nickname ?? 'seu inicial';
+            this.showMessage(
+              'MESA DAS POKÉBOLAS',
+              `Você já escolheu ${partner} como seu Pokémon inicial! Apenas um parceiro pode ser escolhido no laboratório.`
+            );
+          } else {
+            this.openStarterModal();
+          }
+        } else if (target === 'MACHINE') {
+          this.showMessage(
+            'MÁQUINA DE LABORATÓRIO',
+            'Um protótipo de câmara de contenção desenvolvido por Carlos Henrique para calibrar Pokébolas.'
+          );
+        } else if (target === 'PC') {
+          this.showMessage(
+            'EQUIPAMENTOS DO LAB.',
+            'Dados de pesquisa dos 27 Pokémon iniciais (Gen 1 a Gen 9) e equações de física das Pokébolas.'
+          );
+        } else if (target === 'BOOKSHELF') {
+          this.showMessage(
+            'ESTANTES DO LABORATÓRIO',
+            'Livros de Física Teórica, Mecânica das Pokébolas e enciclopédias Pokémon de todas as gerações.'
+          );
+        } else {
+          this.showMessage(
+            'LABORATÓRIO DO CARLOS HENRIQUE',
+            this.hasStarter()
+              ? 'Use o tapete vermelho ao sul para sair do laboratório e começar sua aventura.'
+              : 'Converse com o cientista Carlos Henrique ou interaja com a mesa das Pokébolas à direita.'
+          );
+        }
+        return;
+      }
       if (this.gridY >= 6 && this.gridX === Math.floor(INTERIOR.width / 2)) this.exitBuilding();
       else if (this.currentInteriorTitle === 'CENTRO POKÉMON' && this.gridY <= 6 && this.gridX >= 7 && this.gridX <= 13) {
         this.showMessage('CENTRO POKÉMON', 'Bem-vindo! Este é o Centro Pokémon de Hoenn.');
@@ -1426,10 +1639,22 @@ class RouteScene extends Phaser.Scene {
     const panelLeft = centerX - panelWidth / 2;
     const panelBottom = centerY + (this.scale.height - 24 - centerY) / Math.max(0.01, this.cameras.main.zoom);
     const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
+<<<<<<< HEAD
     box.add(this.add.rectangle(centerX, panelBottom - 41, panelWidth, 82, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
     box.add(this.add.text(panelLeft + 40, panelBottom - 68, title, { fontFamily: 'monospace', fontSize: '18px', color: '#b6e58c' }));
     box.add(this.add.text(panelLeft + 40, panelBottom - 49, message, { fontFamily: 'sans-serif', fontSize: '26px', color: '#f2f0dc' }));
     box.add(this.add.text(panelLeft + panelWidth - 112, panelBottom - 20, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '16px', color: '#a6c2a4' }));
+=======
+    box.add(this.add.rectangle(viewWidth / 2, panelBottom - 48, panelWidth, 96, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
+    box.add(this.add.text(panelLeft + 36, panelBottom - 84, title, { fontFamily: 'monospace', fontSize: '14px', color: '#b6e58c' }));
+    box.add(this.add.text(panelLeft + 36, panelBottom - 62, message, {
+      fontFamily: 'sans-serif',
+      fontSize: '18px',
+      color: '#f2f0dc',
+      wordWrap: { width: panelWidth - 110 },
+    }));
+    box.add(this.add.text(panelLeft + panelWidth - 108, panelBottom - 18, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '12px', color: '#a6c2a4' }));
+>>>>>>> 1ccaa4f597607257711674e0232752cc817403e0
     this.messageBox = box;
   }
 
@@ -1454,6 +1679,12 @@ class RouteScene extends Phaser.Scene {
       }
     }
     if (solidTiles < 5) return undefined;
+
+    // Primeira casa / Laboratório do cientista Carlos Henrique em Littleroot (x=3..10, y=12..16)
+    if (this.location === 'littleroot') {
+      const isLab = frontX >= 3 && frontX <= 10 && frontY >= 12 && frontY <= 16;
+      if (isLab) return { title: 'LABORATÓRIO' };
+    }
 
     // Oldale's red Center is on the lower left; its blue right building is a regular house.
     if (this.location === 'oldale') {
@@ -1505,24 +1736,45 @@ class RouteScene extends Phaser.Scene {
     this.savedOverworldPosition = { x: this.gridX, y: this.gridY, width: this.mapWidth, height: this.mapHeight };
     for (const layer of this.mapLayers) layer.setVisible(false);
     for (const wild of this.wildPokemon) wild.sprite.setVisible(false);
-    this.mapWidth = INTERIOR.width;
-    this.mapHeight = INTERIOR.height;
+    for (const trainer of this.trainers) trainer.container.setVisible(false);
+    this.labBeacon?.setVisible(false);
+
+    const isLab = title === 'LABORATÓRIO';
+    const roomW = isLab ? LAB_GRID.width : INTERIOR.width;
+    const roomH = isLab ? LAB_GRID.height : INTERIOR.height;
+    this.mapWidth = roomW;
+    this.mapHeight = roomH;
     this.interiorOrigin = {
-      x: Math.floor((this.scale.width - this.mapWidth * TILE) / 2),
-      y: Math.floor((this.scale.height - this.mapHeight * TILE) / 2),
+      x: Math.floor((this.scale.width - roomW * TILE) / 2),
+      y: Math.floor((this.scale.height - roomH * TILE) / 2),
     };
-    this.gridX = Math.floor(INTERIOR.width / 2);
-    this.gridY = INTERIOR.height - 3;
+    this.gridX = isLab ? LAB_EXIT_TILES.xMin : Math.floor(INTERIOR.width / 2);
+    this.gridY = isLab ? LAB_EXIT_TILES.y - 1 : INTERIOR.height - 3;
+    this.facingFrame = 1;
+    this.playerSprite.setFlipX(false).setFrame(1);
     this.player.setScrollFactor(0).setPosition(
       this.interiorOrigin.x + this.gridX * TILE + TILE / 2,
       this.interiorOrigin.y + (this.gridY + 1) * TILE,
     ).setDepth(8);
     this.cameras.main.stopFollow().setZoom(1).setScroll(0, 0).setBounds(0, 0, this.scale.width, this.scale.height);
-    const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
-    const g = this.add.graphics();
-    this.drawEmptyInterior(room, g);
-    this.frontierInterior = room;
-    this.locationLabel.setText(`${title}  ·  INTERIOR`);
+
+    if (isLab) {
+      this.labHandles = buildLabInterior(
+        this,
+        this.interiorOrigin.x,
+        this.interiorOrigin.y,
+        TILE,
+        this.hasStarter()
+      );
+      this.frontierInterior = this.labHandles.room;
+      this.locationLabel.setText('LABORATÓRIO  ·  CARLOS HENRIQUE');
+    } else {
+      const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
+      const g = this.add.graphics();
+      this.drawEmptyInterior(room, g);
+      this.frontierInterior = room;
+      this.locationLabel.setText(`${title}  ·  INTERIOR`);
+    }
   }
 
   private drawEmptyInterior(room: Phaser.GameObjects.Container, g: Phaser.GameObjects.Graphics) {
@@ -1555,18 +1807,167 @@ class RouteScene extends Phaser.Scene {
     this.currentInteriorTitle = '';
     this.frontierInterior?.destroy(true);
     this.frontierInterior = undefined;
+    this.labHandles = undefined;
     this.mapWidth = this.savedOverworldPosition.width;
     this.mapHeight = this.savedOverworldPosition.height;
-    this.gridX = this.savedOverworldPosition.x;
-    this.gridY = this.savedOverworldPosition.y + 1;
+    const candX = this.savedOverworldPosition.x;
+    const candY = this.savedOverworldPosition.y + 1;
+    this.gridX = candX;
+    this.gridY = candY < this.mapHeight && !this.isBlocked(candX, candY)
+      ? candY
+      : this.savedOverworldPosition.y;
     this.interiorOrigin = { x: 0, y: 0 };
     this.player.setScrollFactor(1).setPosition(this.gridX * TILE + TILE / 2, (this.gridY + 1) * TILE).setDepth(4 + this.gridY / this.mapHeight);
     this.savedOverworldPosition = undefined;
     for (const layer of this.mapLayers) layer.setVisible(true);
     for (const wild of this.wildPokemon) wild.sprite.setVisible(true);
+    for (const trainer of this.trainers) trainer.container.setVisible(true);
+    this.labBeacon?.setVisible(true);
     this.cameras.main.setBounds(0, 0, this.mapWidth * TILE, this.mapHeight * TILE).startFollow(this.player, true, 0.12, 0.12);
     this.updateMapZoom();
     this.updateLocationLabel();
+  }
+
+  private openStarterModal() {
+    if (!this.starterScreen || this.hasStarter()) return;
+    this.stopPlayer();
+    this.starterModalOpen = true;
+    this.starterChoosing = false;
+    this.starterSelectedDex = null;
+    this.starterScreen.hidden = false;
+    const errEl = document.getElementById('starter-error');
+    if (errEl) { errEl.hidden = true; errEl.textContent = ''; }
+    this.renderStarterModal();
+  }
+
+  private closeStarterModal() {
+    if (this.starterChoosing) return;
+    this.starterModalOpen = false;
+    if (this.starterScreen) this.starterScreen.hidden = true;
+  }
+
+  private renderStarterModal() {
+    const tabsEl = document.getElementById('starter-gen-tabs');
+    const gridEl = document.getElementById('starter-grid');
+    const regionLabel = document.getElementById('starter-region-label');
+    const summaryEl = document.getElementById('starter-selection-summary');
+    const confirmBtn = document.getElementById('starter-confirm') as HTMLButtonElement | null;
+    if (!tabsEl || !gridEl) return;
+
+    tabsEl.replaceChildren();
+    for (const group of STARTER_GENERATIONS) {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = `starter-gen-tab${group.generation === this.starterSelectedGen ? ' active' : ''}`;
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', String(group.generation === this.starterSelectedGen));
+      tab.textContent = group.label;
+      tab.addEventListener('click', () => {
+        if (this.starterChoosing) return;
+        this.starterSelectedGen = group.generation;
+        this.renderStarterModal();
+      });
+      tabsEl.append(tab);
+    }
+
+    const activeGroup =
+      STARTER_GENERATIONS.find((g) => g.generation === this.starterSelectedGen) ?? STARTER_GENERATIONS[0];
+    if (regionLabel) {
+      regionLabel.textContent = `${activeGroup.label} · ${activeGroup.region}`;
+    }
+
+    gridEl.replaceChildren();
+    for (const option of activeGroup.starters) {
+      const selected = option.pokedexNumber === this.starterSelectedDex;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `starter-card${selected ? ' is-selected' : ''}`;
+      card.setAttribute('role', 'radio');
+      card.setAttribute('aria-checked', String(selected));
+
+      const dex = document.createElement('span');
+      dex.className = 'starter-dex';
+      dex.textContent = `#${String(option.pokedexNumber).padStart(3, '0')}`;
+
+      const lv = document.createElement('span');
+      lv.className = 'starter-lv-pill';
+      lv.textContent = 'NV. 5';
+
+      const spriteWrap = document.createElement('div');
+      spriteWrap.className = 'starter-sprite-wrap';
+      const img = document.createElement('img');
+      img.src = option.spriteUrl;
+      img.alt = option.name;
+      img.onerror = () => {
+        if (img.src !== option.fallbackSpriteUrl) img.src = option.fallbackSpriteUrl;
+      };
+      spriteWrap.append(img);
+
+      const nameEl = document.createElement('strong');
+      nameEl.className = 'starter-name';
+      nameEl.textContent = option.name.toUpperCase();
+
+      const typesEl = document.createElement('div');
+      typesEl.className = 'starter-types';
+      for (const t of option.types) {
+        const badge = document.createElement('span');
+        badge.className = 'starter-type-badge';
+        badge.style.backgroundColor = TYPE_BADGE_COLORS[t] ?? '#3b4d63';
+        badge.textContent = TYPE_PT_LABEL[t] ?? t.toUpperCase();
+        typesEl.append(badge);
+      }
+
+      card.append(dex, lv, spriteWrap, nameEl, typesEl);
+      card.addEventListener('click', () => {
+        if (this.starterChoosing) return;
+        this.starterSelectedDex = option.pokedexNumber;
+        this.renderStarterModal();
+      });
+      gridEl.append(card);
+    }
+
+    const picked = ALL_STARTER_OPTIONS.find((s) => s.pokedexNumber === this.starterSelectedDex);
+    if (summaryEl) {
+      summaryEl.textContent = picked
+        ? `SELECIONADO: ${picked.name.toUpperCase()} (GEN ${picked.generation} · NV. 5)`
+        : 'SELECIONE UM PARCEIRO ACIMA';
+    }
+    if (confirmBtn) {
+      confirmBtn.disabled = !picked || this.starterChoosing;
+      confirmBtn.textContent = this.starterChoosing ? 'SALVANDO...' : 'ESCOLHER PARCEIRO';
+    }
+  }
+
+  private async confirmStarterSelection() {
+    if (this.starterChoosing || !this.starterSelectedDex || this.hasStarter()) return;
+    const errEl = document.getElementById('starter-error');
+    if (errEl) { errEl.hidden = true; errEl.textContent = ''; }
+
+    this.starterChoosing = true;
+    this.renderStarterModal();
+
+    try {
+      const res = await battleApi.chooseStarter(this.starterSelectedDex);
+      this.hasChosenStarter = true;
+      this.starterPokemonName = res.pokemon.nickname;
+      this.playerTeam = res.team.sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
+      this.discoveredPokemon.add(res.pokemon.species.pokedex_number);
+      this.starterChoosing = false;
+      this.closeStarterModal();
+      await this.refreshPartyIndicator();
+      this.showMessage(
+        'CARLOS HENRIQUE · CIENTISTA',
+        `Parabéns! Você escolheu ${res.pokemon.nickname} (Nv. ${res.pokemon.level}) como seu primeiro parceiro! Agora você já pode explorar os matinhos e batalhar!`
+      );
+    } catch (err) {
+      this.starterChoosing = false;
+      if (errEl) {
+        errEl.textContent =
+          err instanceof Error ? err.message : 'Não foi possível salvar seu Pokémon inicial.';
+        errEl.hidden = false;
+      }
+      this.renderStarterModal();
+    }
   }
 
   private openInventory() {
@@ -1694,6 +2095,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private openBattle() {
+    if (!this.hasStarter()) return;
     const species = WILD_BY_LOCATION[this.location] ?? [];
     if (!species.length) return;
     this.lastEncounter = this.time.now;
@@ -1706,7 +2108,8 @@ class RouteScene extends Phaser.Scene {
     this.lastWildId = encounterId;
     this.discoveredPokemon.add(encounterId);
     const name = SPECIES[encounterId] ?? `Pokémon #${encounterId}`;
-    const level = 3;
+    // Encontros selvagens nos matinhos iniciais variam entre Level 5 e Level 15
+    const level = Phaser.Math.Between(5, 15);
 
     this.pendingEncounter = {
       type: 'WILD',
@@ -1734,6 +2137,15 @@ class RouteScene extends Phaser.Scene {
   }
 
   private launchRealBattle(encounter: PendingEncounter) {
+    if (!this.hasStarter()) {
+      this.battleOpen = false;
+      this.pendingEncounter = null;
+      this.showMessage(
+        'SEM POKÉMON NO TIME',
+        'Visite o Laboratório do cientista Carlos Henrique em Littleroot para escolher seu primeiro Pokémon!'
+      );
+      return;
+    }
     this.battleOpen = true;
     this.stopPlayer();
     this.tweens.pauseAll();

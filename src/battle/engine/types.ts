@@ -1,4 +1,4 @@
-import { BattleStatus, OpponentType, PlayerPokemon } from '../types';
+import { BattleStatus, ExpRewardSummary, OpponentType, PlayerPokemon } from '../types';
 
 export type ArenaTheme = 'GRASS' | 'CAVE' | 'ROUTE';
 export type ObstacleKind = 'TREE' | 'LOG' | 'ROCK' | 'PILLAR';
@@ -230,6 +230,10 @@ export interface ArenaHudSnapshot {
     hp: number;
     trailHp: number;
     maxHp: number;
+    exp: number;
+    expInLevel: number;
+    expNeededForNext: number;
+    expPct: number;
   };
   opponent: {
     pokemon: PlayerPokemon;
@@ -242,6 +246,7 @@ export interface ArenaHudSnapshot {
   opponentMoveBanner: string | null;
   abilities: AbilitySlotState[];
   statusMessage: string | null;
+  expRewards?: ExpRewardSummary[];
 }
 
 export interface ArenaState {
@@ -291,5 +296,7 @@ export interface ArenaState {
   };
   opponentMoveBanner: string | null;
   opponentMoveBannerTimer: number;
+  defeatedOpponents: Array<{ opponentPokemonId: number; victorPlayerPokemonId: number }>;
+  expRewards: ExpRewardSummary[];
   nextEntityId: number;
 }

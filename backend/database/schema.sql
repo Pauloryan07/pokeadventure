@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS pokemon_species (
   base_sp_attack INTEGER NOT NULL,
   base_sp_defense INTEGER NOT NULL,
   base_speed INTEGER NOT NULL,
+  base_exp INTEGER NOT NULL DEFAULT 64,
   sprite_front_url TEXT NOT NULL,
   sprite_back_url TEXT NOT NULL,
   sprite_icon_url TEXT NOT NULL,
@@ -37,11 +38,14 @@ CREATE TABLE IF NOT EXISTS player_pokemons (
   species_id INTEGER NOT NULL,
   nickname TEXT NOT NULL,
   level INTEGER NOT NULL DEFAULT 5,
+  exp INTEGER NOT NULL DEFAULT 125,
   gender TEXT NOT NULL DEFAULT 'M' CHECK (gender IN ('M', 'F', 'N')),
   current_hp INTEGER NOT NULL,
   max_hp INTEGER NOT NULL,
   attack INTEGER NOT NULL,
   defense INTEGER NOT NULL,
+  sp_attack INTEGER NOT NULL DEFAULT 10,
+  sp_defense INTEGER NOT NULL DEFAULT 10,
   speed INTEGER NOT NULL,
   is_active INTEGER NOT NULL DEFAULT 0,
   slot_position INTEGER NOT NULL DEFAULT 1 CHECK (slot_position BETWEEN 1 AND 6),
@@ -110,3 +114,12 @@ CREATE TABLE IF NOT EXISTS battle_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_battle_logs_battle_turn ON battle_logs(battle_id, turn_number, id);
+
+-- 7. Progresso do Treinador (trava única de escolha do Pokémon inicial no Laboratório)
+CREATE TABLE IF NOT EXISTS trainer_progress (
+  trainer_id INTEGER PRIMARY KEY,
+  has_chosen_starter INTEGER NOT NULL DEFAULT 0,
+  starter_pokedex_number INTEGER NULL,
+  starter_chosen_at TEXT NULL,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);

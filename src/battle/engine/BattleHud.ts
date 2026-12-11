@@ -1,3 +1,5 @@
+import { ExpRewardSummary } from '../types';
+import { expForLevel, getLevelExpProgress } from './progression';
 import { AbilitySlotState, ArenaHudSnapshot } from './types';
 
 function esc(str: string): string {
@@ -89,6 +91,8 @@ export class BattleHud {
   private noticeTimer: number | null = null;
   private lastSnapshot: ArenaHudSnapshot | null = null;
   private lastRenderedHtml = '';
+  private victoryRafId: number | null = null;
+  private animatedVictoryKey = '';
 
   constructor(container: HTMLElement, callbacks: HudCallbacks) {
     this.container = container;
@@ -98,9 +102,14 @@ export class BattleHud {
 
   public destroy(): void {
     if (this.noticeTimer !== null) window.clearTimeout(this.noticeTimer);
+    if (this.victoryRafId !== null) {
+      cancelAnimationFrame(this.victoryRafId);
+      this.victoryRafId = null;
+    }
     this.container.removeEventListener('click', this.handleClick);
     this.container.innerHTML = '';
     this.lastRenderedHtml = '';
+    this.animatedVictoryKey = '';
   }
 
   public showNotice(message: string): void {
@@ -173,6 +182,59 @@ export class BattleHud {
       })
       .join('');
 
+    const expRewardsHtml =
+      snap.status === 'PLAYER_WON' && snap.expRewards && snap.expRewards.length > 0
+        ? `
+          <div class="th-exp-rewards">
+            ${snap.expRewards
+              .map((r, idx) => {
+                const startProg = getLevelExpProgress(r.levelBefore, r.expBefore);
+                const g = r.statGains;
+                const statCell = (label: string, val: number) =>
+                  `<div class="th-stat-gain ${val > 0 ? 'is-up' : ''}"><span>${label}</span><strong>+${val}</strong></div>`;
+                return `
+                  <div class="th-reward-card" data-reward-idx="${idx}">
+                    <div class="th-reward-head">
+                      <img class="th-reward-sprite" src="${esc(r.spriteUrl)}" alt="${esc(r.nickname)}" />
+                      <div class="th-reward-meta">
+                        <div class="th-reward-title">
+                          <strong>${esc(r.nickname.toUpperCase())}</strong>
+                          <span class="th-reward-lv" data-vic-lv="${idx}">LV.${r.levelBefore}</span>
+                        </div>
+                        <span class="th-reward-gain">+${r.expGained} EXP</span>
+                      </div>
+                    </div>
+                    <div class="th-vic-exp-track">
+                      <div class="th-vic-exp-fill" data-vic-fill="${idx}" style="width:${startProg.pct.toFixed(1)}%"></div>
+                    </div>
+                    <div class="th-vic-exp-sub" data-vic-sub="${idx}">
+                      EXP ${startProg.currentInLevel} / ${startProg.neededForNext}
+                    </div>
+                    ${
+                      r.leveledUp
+                        ? `
+                          <div class="th-levelup-box" data-vic-lvup="${idx}">
+                            <div class="th-levelup-banner">★ LEVEL UP! LV.${r.levelBefore} → LV.${r.levelAfter} ★</div>
+                            <div class="th-stat-grid">
+                              ${statCell('HP', g.max_hp)}
+                              ${statCell('ATK', g.attack)}
+                              ${statCell('DEF', g.defense)}
+                              ${statCell('SPA', g.sp_attack)}
+                              ${statCell('SPD', g.sp_defense)}
+                              ${statCell('VEL', g.speed)}
+                            </div>
+                          </div>
+                        `
+                        : ''
+                    }
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+        : '';
+
     const endOverlayHtml =
       snap.status !== 'ONGOING'
         ? `
@@ -195,6 +257,7 @@ export class BattleHud {
                   : 'VOCE RECUOU EM SEGURANCA'
               }</h3>
               <p>TEMPO: ${formatClock(snap.elapsedSeconds)} · RESULTADO SALVO</p>
+              ${expRewardsHtml}
               <div class="th-end-actions">
                 <button type="button" class="th-btn th-btn--primary" data-hud-action="return-map">
                   VOLTAR AO MAPA (ESPACO)
@@ -234,6 +297,12 @@ export class BattleHud {
                 <div class="th-hp-readout">
                   <span class="th-hp-label">HP</span>
                   <span>${p.hp} / ${p.maxHp}</span>
+                </div>
+                <div class="th-exp-row" title="EXP ${p.expInLevel} / ${p.expNeededForNext}">
+                  <span class="th-exp-label">EXP</span>
+                  <div class="th-exp-track">
+                    <div class="th-exp-fill" style="width:${p.expPct.toFixed(1)}%"></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -307,7 +376,89 @@ export class BattleHud {
     if (html !== this.lastRenderedHtml) {
       this.lastRenderedHtml = html;
       this.container.innerHTML = html;
+
+      if (snap.status === 'PLAYER_WON' && snap.expRewards && snap.expRewards.length > 0) {
+        const key = snap.expRewards
+          .map((r) => `${r.pokemonId}:${r.expBefore}:${r.expAfter}`)
+          .join('|');
+        if (key !== this.animatedVictoryKey) {
+          this.animatedVictoryKey = key;
+          this.animateVictoryExpBars(snap.expRewards);
+        } else {
+          this.applyFinalVictoryExpBars(snap.expRewards);
+        }
+      }
     }
+  }
+
+  private applyFinalVictoryExpBars(rewards: ExpRewardSummary[]): void {
+    rewards.forEach((r, idx) => {
+      const fill = this.container.querySelector<HTMLElement>(`[data-vic-fill="${idx}"]`);
+      const lvEl = this.container.querySelector<HTMLElement>(`[data-vic-lv="${idx}"]`);
+      const subEl = this.container.querySelector<HTMLElement>(`[data-vic-sub="${idx}"]`);
+      const lvBox = this.container.querySelector<HTMLElement>(`[data-vic-lvup="${idx}"]`);
+      const endProg = getLevelExpProgress(r.levelAfter, r.expAfter);
+      if (fill) fill.style.width = `${endProg.pct.toFixed(1)}%`;
+      if (lvEl) lvEl.textContent = `LV.${r.levelAfter}`;
+      if (subEl) subEl.textContent = `EXP ${endProg.currentInLevel} / ${endProg.neededForNext}`;
+      if (lvBox) lvBox.classList.add('is-visible');
+    });
+  }
+
+  private animateVictoryExpBars(rewards: ExpRewardSummary[]): void {
+    if (this.victoryRafId !== null) {
+      cancelAnimationFrame(this.victoryRafId);
+      this.victoryRafId = null;
+    }
+
+    const startTime = performance.now() + 140;
+    const maxLevelsGained = rewards.reduce(
+      (max, r) => Math.max(max, r.levelAfter - r.levelBefore),
+      0
+    );
+    const duration = maxLevelsGained > 0 ? Math.min(1800, 950 + maxLevelsGained * 280) : 850;
+
+    const step = (now: number) => {
+      const rawT = Math.max(0, Math.min(1, (now - startTime) / duration));
+      // Ease-out cúbico suave para sensação clássica de preenchimento da barra
+      const eased = 1 - Math.pow(1 - rawT, 3);
+
+      rewards.forEach((r, idx) => {
+        const fill = this.container.querySelector<HTMLElement>(`[data-vic-fill="${idx}"]`);
+        const lvEl = this.container.querySelector<HTMLElement>(`[data-vic-lv="${idx}"]`);
+        const subEl = this.container.querySelector<HTMLElement>(`[data-vic-sub="${idx}"]`);
+        const lvBox = this.container.querySelector<HTMLElement>(`[data-vic-lvup="${idx}"]`);
+        if (!fill) return;
+
+        const currentExp = Math.round(r.expBefore + (r.expAfter - r.expBefore) * eased);
+        let curLv = r.levelBefore;
+        while (curLv < r.levelAfter && currentExp >= expForLevel(curLv + 1)) {
+          curLv++;
+        }
+
+        const prog = getLevelExpProgress(curLv, currentExp);
+        fill.style.width = `${prog.pct.toFixed(1)}%`;
+        if (lvEl) {
+          lvEl.textContent = `LV.${curLv}`;
+          lvEl.classList.toggle('is-leveled', curLv > r.levelBefore);
+        }
+        if (subEl) {
+          subEl.textContent = `EXP ${prog.currentInLevel} / ${prog.neededForNext}`;
+        }
+        if (lvBox && (curLv > r.levelBefore || rawT >= 1)) {
+          lvBox.classList.add('is-visible');
+        }
+      });
+
+      if (rawT < 1) {
+        this.victoryRafId = requestAnimationFrame(step);
+      } else {
+        this.victoryRafId = null;
+        this.applyFinalVictoryExpBars(rewards);
+      }
+    };
+
+    this.victoryRafId = requestAnimationFrame(step);
   }
 
   private handleClick = (e: MouseEvent): void => {

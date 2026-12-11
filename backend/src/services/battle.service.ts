@@ -1,6 +1,7 @@
 import {
   Battle,
   BattleStateDTO,
+  ExpRewardSummary,
   Gender,
   Move,
   OpponentType,
@@ -14,7 +15,13 @@ import { pokemonRepository } from '../repositories/pokemon.repository.js';
 import { speciesRepository } from '../repositories/species.repository.js';
 import { pokeApiService } from './pokeapi.service.js';
 import { AppError } from '../utils/errors.js';
-import { calculateDamage, calculatePokemonStats } from '../utils/stats.js';
+import {
+  applyExperienceGain,
+  calculateDamage,
+  calculateExpGained,
+  calculatePokemonStats,
+  expForLevel,
+} from '../utils/stats.js';
 
 export interface StartBattleInput {
   playerTrainerId?: number;
@@ -43,7 +50,7 @@ export class BattleService {
     const playerTeam = await pokemonRepository.findByTrainer(playerTrainerId);
     if (playerTeam.length === 0) {
       throw new AppError(
-        'Nenhum Pokémon encontrado na equipe do jogador. Execute o script de seed primeiro (npm run db:seed).',
+        'Você ainda não possui nenhum Pokémon! Visite o Laboratório do cientista Carlos Henrique para escolher seu inicial.',
         400
       );
     }
@@ -69,14 +76,14 @@ export class BattleService {
       );
     }
 
-    const baseLevel = input.opponentLevel ?? Math.max(3, activePlayer.level);
+    const baseLevel = input.opponentLevel ?? Math.max(5, activePlayer.level);
     let opponentTrainerId = 0;
     let activeOpponent: PlayerPokemon;
 
     if (opponentType === 'WILD') {
       opponentTrainerId = 0;
 
-      // Busca no MySQL ou sincroniza sob demanda via PokéAPI (com fallback seguro)
+      // Busca no SQLite ou sincroniza sob demanda via PokéAPI (com fallback seguro)
       let chosenSpecies =
         input.opponentSpeciesId || input.opponentName
           ? await pokeApiService.ensureSpecies({
@@ -89,9 +96,8 @@ export class BattleService {
         chosenSpecies = allSpecies[Math.floor(Math.random() * allSpecies.length)];
       }
 
-      const level =
-        input.opponentLevel ??
-        Math.max(2, baseLevel - 1 + Math.floor(Math.random() * 3));
+      // Encontros selvagens iniciais entre Level 5 e Level 15
+      const level = input.opponentLevel ?? 5 + Math.floor(Math.random() * 11);
       const stats = calculatePokemonStats(chosenSpecies, level);
 
       activeOpponent = await pokemonRepository.create({
@@ -99,11 +105,14 @@ export class BattleService {
         species_id: chosenSpecies.id,
         nickname: chosenSpecies.name,
         level,
+        exp: expForLevel(level),
         gender: randomGender(),
         current_hp: stats.max_hp,
         max_hp: stats.max_hp,
         attack: stats.attack,
         defense: stats.defense,
+        sp_attack: stats.sp_attack,
+        sp_defense: stats.sp_defense,
         speed: stats.speed,
         is_active: true,
         slot_position: 1,
@@ -116,7 +125,7 @@ export class BattleService {
 
       for (let i = 0; i < shuffled.length; i++) {
         const sp = shuffled[i];
-        const level = Math.max(3, baseLevel + (i === shuffled.length - 1 ? 1 : 0));
+        const level = Math.max(5, baseLevel + (i === shuffled.length - 1 ? 1 : 0));
         const stats = calculatePokemonStats(sp, level);
 
         const created = await pokemonRepository.create({
@@ -124,11 +133,14 @@ export class BattleService {
           species_id: sp.id,
           nickname: sp.name,
           level,
+          exp: expForLevel(level),
           gender: randomGender(),
           current_hp: stats.max_hp,
           max_hp: stats.max_hp,
           attack: stats.attack,
           defense: stats.defense,
+          sp_attack: stats.sp_attack,
+          sp_defense: stats.sp_defense,
           speed: stats.speed,
           is_active: i === 0,
           slot_position: i + 1,
@@ -164,7 +176,11 @@ export class BattleService {
     return this.getBattleState(battle.id);
   }
 
-  async getBattleState(battleId: number, turnEvents?: TurnEvent[]): Promise<BattleStateDTO> {
+  async getBattleState(
+    battleId: number,
+    turnEvents?: TurnEvent[],
+    expRewards?: ExpRewardSummary[]
+  ): Promise<BattleStateDTO> {
     const battle = await battleRepository.findById(battleId);
     if (!battle) {
       throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
@@ -205,6 +221,7 @@ export class BattleService {
       logs,
       mustSwitch,
       turnEvents,
+      expRewards,
     };
   }
 
@@ -310,6 +327,41 @@ export class BattleService {
         opponentHpAfter: 0,
       });
 
+      // Concede EXP da Gen 3 (FireRed) ao Pokémon ativo do jogador
+      const expGained = calculateExpGained({
+        opponentType: battle.opponent_type,
+        opponentSpecies: activeOpponent!.species,
+        opponentLevel: activeOpponent!.level,
+      });
+      const prog = applyExperienceGain({
+        species: activePlayer!.species,
+        currentLevel: activePlayer!.level,
+        currentExp: activePlayer!.exp,
+        currentHp: activePlayer!.current_hp,
+        expGained,
+      });
+      await pokemonRepository.updateProgression(activePlayer!.id, {
+        level: prog.levelAfter,
+        exp: prog.expAfter,
+        current_hp: prog.newCurrentHp,
+        max_hp: prog.newStats.max_hp,
+        attack: prog.newStats.attack,
+        defense: prog.newStats.defense,
+        sp_attack: prog.newStats.sp_attack,
+        sp_defense: prog.newStats.sp_defense,
+        speed: prog.newStats.speed,
+      });
+      activePlayer = (await pokemonRepository.findById(activePlayer!.id)) ?? activePlayer;
+      await recordEvent({
+        actor: 'SYSTEM',
+        actionType: 'SYSTEM',
+        message: prog.leveledUp
+          ? `${activePlayer!.nickname} ganhou ${expGained} EXP e subiu para o Nv. ${prog.levelAfter}!`
+          : `${activePlayer!.nickname} ganhou ${expGained} EXP!`,
+        playerHpAfter: activePlayer!.current_hp,
+        opponentHpAfter: 0,
+      });
+
       if (battle.opponent_type === 'TRAINER') {
         const oppTeam = await pokemonRepository.findByTrainer(battle.opponent_trainer_id);
         const nextOpp = oppTeam.find((p) => p.current_hp > 0);
@@ -371,10 +423,11 @@ export class BattleService {
         return { guarded: false, targetFainted: false };
       }
 
+      const isSpecial = move.category === 'SPECIAL';
       const damage = calculateDamage({
         attackerLevel: attacker.level,
-        attackerAttack: attacker.attack,
-        defenderDefense: defender.defense,
+        attackerAttack: isSpecial ? attacker.sp_attack : attacker.attack,
+        defenderDefense: isSpecial ? defender.sp_defense : defender.defense,
         movePower: move.power,
         defenderGuarding,
       });
@@ -605,6 +658,7 @@ export class BattleService {
       activePlayerPokemonId?: number;
       playerTeamHp?: Array<{ id: number; currentHp: number }>;
       opponentTeamHp?: Array<{ id: number; currentHp: number }>;
+      defeatedOpponents?: Array<{ opponentPokemonId: number; victorPlayerPokemonId: number }>;
       durationSeconds?: number;
       summary?: string;
     }
@@ -613,6 +667,8 @@ export class BattleService {
     if (!battle) {
       throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
     }
+
+    const wasOngoing = battle.status === 'ONGOING';
 
     if (input.playerTeamHp) {
       for (const entry of input.playerTeamHp) {
@@ -631,6 +687,104 @@ export class BattleService {
         battle.player_trainer_id,
         input.activePlayerPokemonId
       );
+    }
+
+    // Calcula e persiste EXP + Level Up (Gen 3 / FireRed) apenas uma vez ao encerrar batalha ONGOING
+    const expRewards: ExpRewardSummary[] = [];
+    if (wasOngoing) {
+      const activeOpp = await pokemonRepository.findById(battle.active_opponent_pokemon_id);
+      const opponentTeam =
+        battle.opponent_type === 'TRAINER'
+          ? await pokemonRepository.findByTrainer(battle.opponent_trainer_id)
+          : activeOpp
+          ? [activeOpp]
+          : [];
+      const opponentById = new Map(opponentTeam.map((o) => [o.id, o]));
+      const playerTeam = await pokemonRepository.findByTrainer(battle.player_trainer_id);
+      const playerById = new Map(playerTeam.map((p) => [p.id, p]));
+      const fallbackVictorId = input.activePlayerPokemonId ?? battle.active_player_pokemon_id;
+
+      // Lista deduplicada de oponentes derrotados
+      const awards: Array<{ opponent: PlayerPokemon; victorId: number }> = [];
+      const seenOppIds = new Set<number>();
+
+      if (input.defeatedOpponents && input.defeatedOpponents.length > 0) {
+        for (const item of input.defeatedOpponents) {
+          if (seenOppIds.has(item.opponentPokemonId)) continue;
+          const opp = opponentById.get(item.opponentPokemonId);
+          if (!opp) continue;
+          seenOppIds.add(item.opponentPokemonId);
+          const victorId = playerById.has(item.victorPlayerPokemonId)
+            ? item.victorPlayerPokemonId
+            : fallbackVictorId;
+          awards.push({ opponent: opp, victorId });
+        }
+      } else if (input.status === 'PLAYER_WON') {
+        for (const opp of opponentTeam) {
+          if (seenOppIds.has(opp.id)) continue;
+          seenOppIds.add(opp.id);
+          awards.push({ opponent: opp, victorId: fallbackVictorId });
+        }
+      }
+
+      // Agrupa EXP por Pokémon do jogador para preservar múltiplos level ups de forma exata
+      const expByPlayerId = new Map<number, number>();
+      for (const award of awards) {
+        const gained = calculateExpGained({
+          opponentType: battle.opponent_type,
+          opponentSpecies: award.opponent.species,
+          opponentLevel: award.opponent.level,
+        });
+        expByPlayerId.set(award.victorId, (expByPlayerId.get(award.victorId) ?? 0) + gained);
+      }
+
+      for (const [playerPokemonId, totalExpGained] of expByPlayerId.entries()) {
+        const target = playerById.get(playerPokemonId);
+        if (!target || totalExpGained <= 0) continue;
+
+        const prog = applyExperienceGain({
+          species: target.species,
+          currentLevel: target.level,
+          currentExp: target.exp,
+          currentHp: target.current_hp,
+          expGained: totalExpGained,
+        });
+
+        await pokemonRepository.updateProgression(target.id, {
+          level: prog.levelAfter,
+          exp: prog.expAfter,
+          current_hp: prog.newCurrentHp,
+          max_hp: prog.newStats.max_hp,
+          attack: prog.newStats.attack,
+          defense: prog.newStats.defense,
+          sp_attack: prog.newStats.sp_attack,
+          sp_defense: prog.newStats.sp_defense,
+          speed: prog.newStats.speed,
+        });
+
+        expRewards.push({
+          pokemonId: target.id,
+          nickname: target.nickname,
+          spriteUrl: target.species.sprite_front_url,
+          expGained: totalExpGained,
+          expBefore: prog.expBefore,
+          expAfter: prog.expAfter,
+          levelBefore: prog.levelBefore,
+          levelAfter: prog.levelAfter,
+          leveledUp: prog.leveledUp,
+          statGains: prog.statGains,
+        });
+
+        await battleRepository.addLog({
+          battle_id: battle.id,
+          turn_number: battle.current_turn,
+          actor: 'SYSTEM',
+          action_type: 'SYSTEM',
+          message: prog.leveledUp
+            ? `${target.nickname} ganhou ${totalExpGained} EXP e subiu do Nv. ${prog.levelBefore} para o Nv. ${prog.levelAfter}!`
+            : `${target.nickname} ganhou ${totalExpGained} EXP!`,
+        });
+      }
     }
 
     await battleRepository.updateState(battle.id, {
@@ -655,7 +809,7 @@ export class BattleService {
       message: input.summary || defaultMsg,
     });
 
-    return this.getBattleState(battle.id);
+    return this.getBattleState(battle.id, undefined, expRewards);
   }
 
   private pickOpponentMove(moves: Move[]): Move {

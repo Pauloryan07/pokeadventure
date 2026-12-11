@@ -1,4 +1,4 @@
-import { computeActionDamage, hasLineOfSight } from './physics';
+import { computeActionDamage, computeAttackSpeedFactor, hasLineOfSight } from './physics';
 import { ArenaState } from './types';
 
 export interface AiCallbacks {
@@ -92,10 +92,16 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
   enemy.vy += (targetVy - enemy.vy) * smooth;
 
   const canSeePlayer = hasLineOfSight(enemy.x, enemy.y, player.x, player.y, state.obstacles);
+  const atkSpeed = computeAttackSpeedFactor(enemy.pokemon.speed);
 
-  // Ataque básico direcional quando há linha de visão
+  // Ataque básico físico direcional quando há linha de visão
   if (state.enemyAi.basicCd <= 0 && canSeePlayer && dist < 560) {
-    const damage = computeActionDamage({ attacker: enemy, defender: player, power: 26 });
+    const damage = computeActionDamage({
+      attacker: enemy,
+      defender: player,
+      power: 26,
+      category: 'PHYSICAL',
+    });
     cb.spawnProjectile({
       owner: 'OPPONENT',
       x: enemy.x + Math.cos(angleToPlayer) * (enemy.radius + 8),
@@ -110,13 +116,18 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
       life: 1.5,
     });
     cb.announceMove('DISPARO SELVAGEM');
-    state.enemyAi.basicCd = 1.45 + Math.random() * 0.65;
+    state.enemyAi.basicCd = (1.45 + Math.random() * 0.65) / atkSpeed;
   }
 
-  // Ataque forte com Telegraph (aviso visual no chão antes do impacto)
+  // Ataque forte com Telegraph (Cone = Físico, Círculo = Especial)
   if (state.enemyAi.heavyCd <= 0 && dist < 440) {
     const useCone = dist < 240;
-    const damage = computeActionDamage({ attacker: enemy, defender: player, power: 44 });
+    const damage = computeActionDamage({
+      attacker: enemy,
+      defender: player,
+      power: 44,
+      category: useCone ? 'PHYSICAL' : 'SPECIAL',
+    });
     const moveName = useCone ? 'INVESTIDA BRUTAL' : 'IMPACTO SISMICO';
 
     state.telegraphs.push({
@@ -137,6 +148,6 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
     });
 
     cb.announceMove(moveName);
-    state.enemyAi.heavyCd = 4.2 + Math.random() * 1.4;
+    state.enemyAi.heavyCd = (4.2 + Math.random() * 1.4) / atkSpeed;
   }
 }
