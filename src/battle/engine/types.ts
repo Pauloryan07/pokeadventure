@@ -137,6 +137,7 @@ export interface Projectile {
   ultGain: number;
   heavy?: boolean;
   isUltimate?: boolean;
+  healAttackerPct?: number;
 }
 
 export interface AreaEffect {
@@ -229,6 +230,34 @@ export interface AbilitySlotState {
   effectivenessMultiplier?: number;
 }
 
+export interface BattleMoveBarSlot {
+  slotIndex: 0 | 1 | 2 | 3;
+  keyLabel: string;
+  keyHint: string;
+  moveId: string;
+  name: string;
+  type: string;
+  typeBg: string;
+  typeAccent: string;
+  category: 'physical' | 'special' | 'status';
+  rangeLabel: 'PERTO' | 'LONGE' | 'STATUS';
+  power: number;
+  cooldown: number;
+  maxCooldown: number;
+  effectivenessMultiplier?: number;
+  description: string;
+}
+
+export interface AimPreviewState {
+  hasPhysical: boolean;
+  hasSpecial: boolean;
+  physicalRange: number;
+  specialRange: number;
+  highlightCategory?: 'physical' | 'special' | 'status';
+  highlightRange?: number;
+  highlightColor?: string;
+}
+
 export interface ArenaHudSnapshot {
   elapsedSeconds: number;
   opponentType: OpponentType;
@@ -253,9 +282,16 @@ export interface ArenaHudSnapshot {
   playerTeam: Array<{ pokemon: PlayerPokemon; hp: number; maxHp: number; active: boolean }>;
   opponentTeam: Array<{ pokemon: PlayerPokemon; hp: number; maxHp: number; active: boolean }>;
   opponentMoveBanner: string | null;
+  dash: {
+    cooldown: number;
+    maxCooldown: number;
+  };
+  /** Sempre 4 posições: [0=Botão E, 1=Botão D, 2=Q, 3=E] */
+  moves: Array<BattleMoveBarSlot | null>;
   abilities: AbilitySlotState[];
   statusMessage: string | null;
   expRewards?: ExpRewardSummary[];
+  newlyUnlockedMoves?: Record<number, string[]>;
   pendingEvolutions?: PendingEvolution[];
 }
 
@@ -291,11 +327,25 @@ export interface ArenaState {
   floatingTexts: FloatingText[];
   mouseWorld: Vec2;
   mouseScreen: Vec2;
+  aimPreview: AimPreviewState;
+  hoveredMoveSlot: number | null;
   cooldowns: {
     dash: number;
     lmb: number;
     rmb: number;
     q: number;
+  };
+  moveCooldowns: [number, number, number, number];
+  moveMaxCooldowns: [number, number, number, number];
+  playerBuffs: {
+    attackMult: number;
+    defenseMult: number;
+    speedMult: number;
+    critBonus: number;
+  };
+  opponentDebuffs: {
+    defenseMult: number;
+    attackMult: number;
   };
   ultimateCharge: number;
   enemyAi: {
@@ -303,6 +353,8 @@ export interface ArenaState {
     heavyCd: number;
     strafeDir: number;
     strafeTimer: number;
+    activeMoveId: string | null;
+    moveCooldowns: Record<string, number>;
   };
   opponentMoveBanner: string | null;
   opponentMoveBannerTimer: number;

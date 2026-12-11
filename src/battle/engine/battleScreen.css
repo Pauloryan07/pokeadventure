@@ -1,0 +1,1062 @@
+/* ============================================================================
+   POKEADVENTURE — TELA DE BATALHA FULLSCREEN RESPONSIVA (100vw x 100dvh)
+   Identidade visual: Pixel Art Hoenn + HUD Azul Escuro (#07152f / #10274d)
+   ============================================================================ */
+
+body.in-battle {
+  overflow: hidden !important;
+}
+
+.battle-overlay-root {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  z-index: 9999;
+  display: none;
+  overflow: hidden;
+  background: #07152f;
+  color: #f5f7ff;
+  font-family: Arial, Helvetica, sans-serif;
+  user-select: none;
+  box-sizing: border-box;
+}
+
+.battle-overlay-root *,
+.battle-overlay-root *::before,
+.battle-overlay-root *::after {
+  box-sizing: border-box;
+}
+
+.battle-overlay-root.is-open {
+  display: block;
+}
+
+.battle-overlay-root.is-preparing {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Container Principal: 100vw x 100dvh sem scroll */
+.bs-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #07152f;
+}
+
+/* ============================================================================
+   ARENA / CENÁRIO DE BATALHA PIXEL-ART (FLEX 1 RESPONSIVO)
+   ============================================================================ */
+.bs-arena {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.bs-sky {
+  position: absolute;
+  inset: 0 0 42% 0;
+  background: linear-gradient(180deg, #1d4e89 0%, #3a86d4 46%, #88ccf1 84%, #d6f1ff 100%);
+  z-index: 0;
+}
+
+.bs-arena--route .bs-sky {
+  background: linear-gradient(180deg, #1f4f85 0%, #4d8fd1 52%, #a8d8f0 86%, #fef3c7 100%);
+}
+
+.bs-arena--cave .bs-sky {
+  background: linear-gradient(180deg, #0b132b 0%, #1c2541 55%, #3a506b 100%);
+}
+
+/* Nuvens pixeladas sutis */
+.bs-clouds {
+  position: absolute;
+  inset: 0 0 46% 0;
+  pointer-events: none;
+  z-index: 1;
+  background-image:
+    radial-gradient(ellipse 14% 11% at 18% 24%, rgba(255, 255, 255, 0.72) 62%, transparent 64%),
+    radial-gradient(ellipse 10% 8% at 24% 21%, rgba(255, 255, 255, 0.65) 62%, transparent 64%),
+    radial-gradient(ellipse 16% 12% at 78% 18%, rgba(255, 255, 255, 0.68) 62%, transparent 64%),
+    radial-gradient(ellipse 11% 8% at 85% 22%, rgba(255, 255, 255, 0.58) 62%, transparent 64%);
+}
+
+.bs-arena--cave .bs-clouds {
+  opacity: 0.14;
+}
+
+.bs-hills {
+  position: absolute;
+  left: -8%;
+  right: -8%;
+  top: 38%;
+  height: 24%;
+  z-index: 1;
+  background:
+    radial-gradient(ellipse 36% 95% at 18% 100%, #1d5d43 60%, transparent 61%),
+    radial-gradient(ellipse 42% 100% at 54% 100%, #24734d 58%, transparent 59%),
+    radial-gradient(ellipse 38% 92% at 86% 100%, #194d3a 60%, transparent 61%);
+}
+
+.bs-arena--cave .bs-hills {
+  background:
+    radial-gradient(ellipse 34% 95% at 20% 100%, #1e293b 60%, transparent 61%),
+    radial-gradient(ellipse 42% 100% at 58% 100%, #334155 58%, transparent 59%),
+    radial-gradient(ellipse 36% 92% at 88% 100%, #0f172a 60%, transparent 61%);
+}
+
+.bs-ground {
+  position: absolute;
+  inset: 52% 0 0 0;
+  z-index: 2;
+  border-top: 4px solid #8bd46f;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.045) 0px,
+      rgba(255, 255, 255, 0.045) 18px,
+      transparent 18px,
+      transparent 36px
+    ),
+    linear-gradient(180deg, #4ca750 0%, #318345 48%, #1e5c37 100%);
+}
+
+.bs-arena--route .bs-ground {
+  border-top-color: #d7c08a;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.04) 0px,
+      rgba(255, 255, 255, 0.04) 20px,
+      transparent 20px,
+      transparent 40px
+    ),
+    linear-gradient(180deg, #b89f68 0%, #8e774a 52%, #5c4d32 100%);
+}
+
+.bs-arena--cave .bs-ground {
+  border-top-color: #64748b;
+  background: linear-gradient(180deg, #475569 0%, #334155 52%, #1e293b 100%);
+}
+
+/* Barra discreta superior direita (modo + turno) */
+.bs-top-meta {
+  position: absolute;
+  top: clamp(8px, 1.6dvh, 16px);
+  right: clamp(10px, 2vw, 24px);
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bs-mode-pill {
+  padding: 5px 11px;
+  border: 2px solid #8ab4e8;
+  border-radius: 999px;
+  background: rgba(7, 21, 47, 0.9);
+  color: #e6f0ff;
+  font-size: clamp(10px, 1.05vw, 12px);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  box-shadow: 0 3px 0 #040d1f;
+}
+
+.bs-mode-pill--trainer {
+  border-color: #ff8ab5;
+  color: #ffd9e8;
+}
+
+.bs-turn-pill {
+  padding: 5px 10px;
+  border: 2px solid #4d6f9e;
+  border-radius: 999px;
+  background: rgba(16, 39, 77, 0.9);
+  color: #b7c9e7;
+  font-size: clamp(10px, 1vw, 12px);
+  font-weight: 800;
+}
+
+/* ============================================================================
+   PLATAFORMAS E SPRITES (INIMIGO TOPO-DIREITA | JOGADOR BASE-ESQUERDA)
+   ============================================================================ */
+.bs-pad {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 3;
+  border: 3px solid rgba(226, 250, 200, 0.65);
+  background: radial-gradient(ellipse at center, #7fd465 0%, #489d47 64%, #256436 100%);
+  box-shadow: 0 7px 0 rgba(12, 42, 27, 0.55);
+}
+
+.bs-arena--route .bs-pad {
+  border-color: rgba(254, 243, 199, 0.65);
+  background: radial-gradient(ellipse at center, #e6d19c 0%, #b59659 64%, #755e33 100%);
+}
+
+.bs-arena--cave .bs-pad {
+  border-color: rgba(148, 163, 184, 0.55);
+  background: radial-gradient(ellipse at center, #64748b 0%, #475569 64%, #1e293b 100%);
+}
+
+.bs-pad--enemy {
+  right: clamp(7%, 12vw, 18%);
+  top: clamp(46%, 49%, 52%);
+  width: clamp(160px, 23vw, 310px);
+  height: clamp(44px, 6.8dvh, 74px);
+}
+
+.bs-pad--player {
+  left: clamp(5%, 10vw, 16%);
+  bottom: clamp(4%, 6dvh, 10%);
+  width: clamp(190px, 27vw, 360px);
+  height: clamp(50px, 7.6dvh, 84px);
+}
+
+.bs-fighter {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  pointer-events: none;
+  transition: transform 0.16s ease, opacity 0.25s ease;
+}
+
+.bs-fighter--enemy {
+  right: clamp(7%, 12vw, 18%);
+  top: clamp(19%, 22%, 25%);
+  width: clamp(160px, 23vw, 310px);
+  height: clamp(135px, 31dvh, 250px);
+}
+
+.bs-fighter--player {
+  left: clamp(5%, 10vw, 16%);
+  bottom: clamp(6%, 8dvh, 13%);
+  width: clamp(190px, 27vw, 360px);
+  height: clamp(148px, 34dvh, 275px);
+}
+
+.bs-sprite {
+  width: clamp(104px, 19dvh, 204px);
+  height: clamp(104px, 19dvh, 204px);
+  object-fit: contain;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  filter: drop-shadow(0 6px 0 rgba(7, 21, 47, 0.36));
+  transform-origin: 50% 85%;
+  animation: bs-emerald-idle 0.85s steps(2, end) infinite;
+}
+
+.bs-fighter--player .bs-sprite {
+  width: clamp(120px, 22dvh, 232px);
+  height: clamp(120px, 22dvh, 232px);
+}
+
+@keyframes bs-emerald-idle {
+  0% { transform: translateY(0) scale(1, 1); }
+  50% { transform: translateY(2px) scale(1.03, 0.97); }
+  100% { transform: translateY(-2px) scale(0.98, 1.02); }
+}
+
+.bs-fighter--enemy.is-attacking {
+  transform: translate(-32px, 18px) scale(1.06);
+}
+
+.bs-fighter--player.is-attacking {
+  transform: translate(36px, -18px) scale(1.06);
+}
+
+.bs-fighter.is-hit .bs-sprite {
+  animation: bs-hit-flash 0.26s steps(2, end) 2;
+}
+
+@keyframes bs-hit-flash {
+  0% { filter: brightness(8) saturate(0); transform: translateX(-6px); }
+  50% { filter: brightness(1); transform: translateX(6px); }
+  100% { filter: brightness(8) saturate(0); transform: translateX(0); }
+}
+
+.bs-fighter.is-fainted {
+  transform: translateY(38px) scaleY(0.7);
+  opacity: 0;
+}
+
+/* Popups flutuantes de dano/efetividade sobre o Pokémon */
+.bs-popup-layer {
+  position: absolute;
+  top: 4%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  z-index: 15;
+  pointer-events: none;
+}
+
+.bs-popup {
+  padding: 4px 10px;
+  border: 2px solid #07152f;
+  border-radius: 999px;
+  background: rgba(7, 21, 47, 0.92);
+  color: #ffffff;
+  font-size: clamp(11px, 1.3vw, 15px);
+  font-weight: 900;
+  white-space: nowrap;
+  box-shadow: 0 3px 0 #040c1a;
+  animation: bs-popup-rise 0.95s ease-out forwards;
+}
+
+.bs-popup--super {
+  border-color: #4ade80;
+  color: #86efac;
+}
+
+.bs-popup--weak {
+  border-color: #94a3b8;
+  color: #cbd5e1;
+}
+
+.bs-popup--crit {
+  border-color: #fde047;
+  color: #fef08a;
+}
+
+.bs-popup--heal {
+  border-color: #34d399;
+  color: #6ee7b7;
+}
+
+@keyframes bs-popup-rise {
+  0% { opacity: 0; transform: translateY(10px) scale(0.9); }
+  20% { opacity: 1; transform: translateY(0) scale(1.06); }
+  100% { opacity: 0; transform: translateY(-28px) scale(0.96); }
+}
+
+/* ============================================================================
+   HUD DE STATUS AZUL ESCURO: INIMIGO (SUPERIOR ESQ.) | JOGADOR (INFERIOR DIR.)
+   ============================================================================ */
+.bs-hud-card {
+  position: absolute;
+  z-index: 10;
+  width: clamp(230px, 31vw, 390px);
+  padding: clamp(9px, 1.4dvh, 14px) clamp(12px, 1.6vw, 18px);
+  border: 3px solid #9bb6df;
+  border-radius: 14px;
+  background: linear-gradient(150deg, rgba(20, 45, 84, 0.96), rgba(7, 21, 47, 0.96));
+  box-shadow: 0 6px 0 #040d1e, inset 0 0 0 2px #304d79;
+  color: #f5f7ff;
+}
+
+.bs-hud-card--enemy {
+  top: clamp(12px, 2.4dvh, 26px);
+  left: clamp(12px, 2.5vw, 34px);
+}
+
+.bs-hud-card--player {
+  bottom: clamp(12px, 2.4dvh, 26px);
+  right: clamp(12px, 2.5vw, 34px);
+}
+
+.bs-hud-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.bs-hud-name-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bs-hud-name {
+  font-size: clamp(13px, 1.5vw, 18px);
+  font-weight: 900;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bs-gender-m { color: #60a5fa; font-weight: 900; font-size: clamp(12px, 1.2vw, 15px); }
+.bs-gender-f { color: #f472b6; font-weight: 900; font-size: clamp(12px, 1.2vw, 15px); }
+
+.bs-hud-lv {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border: 1px solid #6d96cd;
+  border-radius: 999px;
+  background: #0a1b39;
+  color: #fde047;
+  font-size: clamp(10px, 1.05vw, 13px);
+  font-weight: 900;
+}
+
+.bs-hud-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 7px;
+}
+
+.bs-type-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.bs-type-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 6px;
+  color: #ffffff;
+  font-size: clamp(9px, 0.85vw, 11px);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.bs-status-badge {
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #fff;
+}
+.bs-status-badge--burn { background: #dc2626; }
+.bs-status-badge--paralysis { background: #ca8a04; }
+.bs-status-badge--poison { background: #9333ea; }
+.bs-status-badge--sleep { background: #475569; }
+
+.bs-pips {
+  display: flex;
+  gap: 4px;
+}
+
+.bs-pip {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid #dbeaff;
+  background: #f32479;
+}
+
+.bs-pip.is-fainted {
+  background: #334155;
+  opacity: 0.55;
+}
+
+.bs-hp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bs-hp-tag {
+  font-size: clamp(10px, 0.95vw, 12px);
+  font-weight: 900;
+  color: #fde047;
+}
+
+.bs-hp-track {
+  position: relative;
+  flex: 1;
+  height: clamp(10px, 1.4dvh, 14px);
+  border: 2px solid #07152f;
+  border-radius: 999px;
+  background: #061024;
+  overflow: hidden;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55);
+}
+
+.bs-hp-fill {
+  height: 100%;
+  border-radius: inherit;
+  transition: width 0.35s ease-out, background-color 0.25s ease;
+}
+
+.bs-hp-fill--high { background: linear-gradient(90deg, #22c55e, #4ade80); }
+.bs-hp-fill--mid { background: linear-gradient(90deg, #eab308, #facc15); }
+.bs-hp-fill--low { background: linear-gradient(90deg, #dc2626, #fb7185); }
+
+.bs-hp-numbers {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: clamp(10px, 1vw, 12px);
+  font-weight: 800;
+  color: #c3d5f0;
+  font-variant-numeric: tabular-nums;
+}
+
+.bs-exp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.bs-exp-tag {
+  font-size: 10px;
+  font-weight: 900;
+  color: #38bdf8;
+}
+
+.bs-exp-track {
+  flex: 1;
+  height: 7px;
+  border: 1px solid #061124;
+  border-radius: 999px;
+  background: #050f21;
+  overflow: hidden;
+}
+
+.bs-exp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #0284c7, #38bdf8, #bae6fd);
+  transition: width 0.45s ease-out;
+}
+
+/* ============================================================================
+   PAINEL INFERIOR: CAIXA DE MENSAGENS + GRID 2x2 DOS 4 ATAQUES EQUIPADOS
+   ============================================================================ */
+.bs-bottom-panel {
+  position: relative;
+  z-index: 15;
+  flex: 0 0 clamp(154px, 28dvh, 240px);
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  gap: clamp(8px, 1.3vw, 16px);
+  padding: clamp(10px, 1.5dvh, 16px) clamp(12px, 2vw, 24px);
+  border-top: 3px solid #9bb6df;
+  background: linear-gradient(180deg, #132d58 0%, #07152f 100%);
+  box-shadow: inset 0 2px 0 #3a5c8f;
+}
+
+.bs-message-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(10px, 1.4dvh, 15px) clamp(12px, 1.5vw, 18px);
+  border: 2px solid #6d96cd;
+  border-radius: 13px;
+  background: linear-gradient(155deg, #0a1c3c, #07142b);
+  box-shadow: inset 0 0 0 2px #1d3965;
+}
+
+.bs-dialogue-text {
+  margin: 0;
+  font-size: clamp(13px, 1.45vw, 18px);
+  font-weight: 700;
+  line-height: 1.42;
+  color: #f5f7ff;
+  overflow-y: auto;
+}
+
+.bs-utility-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.bs-util-btn {
+  flex: 1 1 auto;
+  min-height: clamp(32px, 4.2dvh, 40px);
+  padding: 4px 10px;
+  border: 2px solid #6d96cd;
+  border-radius: 9px;
+  background: linear-gradient(180deg, #183967, #10274d);
+  color: #e9f1ff;
+  font-family: inherit;
+  font-size: clamp(10px, 1vw, 12px);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #050d1e;
+  transition: transform 0.1s ease, filter 0.12s ease, border-color 0.12s ease;
+}
+
+.bs-util-btn:hover:not(:disabled) {
+  border-color: #a9ccf8;
+  filter: brightness(1.14);
+  transform: translateY(-1px);
+}
+
+.bs-util-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.bs-util-btn--flee {
+  border-color: #f38bb5;
+  background: linear-gradient(180deg, #8b1e53, #5f123a);
+}
+
+/* Grid 2x2 dos 4 botões de ataque */
+.bs-moves-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: clamp(7px, 1vw, 12px);
+  min-width: 0;
+  min-height: 0;
+}
+
+.bs-move-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  padding: clamp(7px, 1.1dvh, 12px) clamp(10px, 1.3vw, 14px);
+  border: 2px solid #6d96cd;
+  border-left: 6px solid var(--move-accent, #6d96cd);
+  border-radius: 12px;
+  background: linear-gradient(145deg, #173766, #0d2144);
+  color: #ffffff;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 4px 0 #050d1e;
+  transition: transform 0.1s ease, border-color 0.12s ease, filter 0.12s ease;
+  overflow: hidden;
+}
+
+.bs-move-btn:hover:not(:disabled) {
+  border-color: #ffd0e3;
+  border-left-color: var(--move-accent, #f32479);
+  filter: brightness(1.14);
+  transform: translateY(-2px);
+}
+
+.bs-move-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 2px 0 #050d1e;
+}
+
+.bs-move-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+  filter: grayscale(0.35);
+}
+
+.bs-move-btn--empty {
+  border-style: dashed;
+  border-left-width: 2px;
+  border-color: #36527c;
+  background: rgba(10, 25, 51, 0.55);
+  color: #6b85ad;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: none;
+}
+
+.bs-move-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bs-move-name {
+  font-size: clamp(12px, 1.3vw, 16px);
+  font-weight: 900;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bs-move-eff {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: clamp(9px, 0.85vw, 11px);
+  font-weight: 900;
+}
+
+.bs-move-eff--super {
+  background: #15803d;
+  color: #dcfce7;
+  border: 1px solid #4ade80;
+}
+
+.bs-move-eff--weak {
+  background: #334155;
+  color: #cbd5e1;
+  border: 1px solid #64748b;
+}
+
+.bs-move-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bs-move-tags {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bs-move-cat {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(7, 21, 47, 0.85);
+  border: 1px solid #4d6f9e;
+  color: #b7c9e7;
+  font-size: clamp(8px, 0.78vw, 10px);
+  font-weight: 800;
+}
+
+.bs-move-pp {
+  font-size: clamp(10px, 1vw, 13px);
+  font-weight: 900;
+  color: #d6e6ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.bs-move-pp.is-low { color: #facc15; }
+.bs-move-pp.is-empty { color: #fb7185; }
+
+/* ============================================================================
+   MODAIS INTERNOS (TROCAR POKÉMON, MOCHILA, RESULTADO FINAL E STATUS)
+   ============================================================================ */
+.bs-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(4, 12, 28, 0.82);
+  backdrop-filter: blur(4px);
+}
+
+.bs-modal-card {
+  width: min(540px, 100%);
+  max-height: 88dvh;
+  overflow-y: auto;
+  padding: clamp(16px, 2.2vw, 24px);
+  border: 3px solid #9bb6df;
+  border-radius: 16px;
+  background: linear-gradient(155deg, #142d54, #081733);
+  box-shadow: 0 10px 0 #040c1a, 0 22px 48px rgba(0, 0, 0, 0.6);
+  color: #f5f7ff;
+}
+
+.bs-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #355482;
+}
+
+.bs-modal-head h3 {
+  margin: 0;
+  font-size: clamp(15px, 1.7vw, 20px);
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.bs-modal-close {
+  width: 34px;
+  height: 34px;
+  border: 2px solid #ffd4e5;
+  border-radius: 9px;
+  background: #df1767;
+  color: #fff;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.bs-list {
+  display: grid;
+  gap: 8px;
+}
+
+.bs-list-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 2px solid #486b99;
+  border-radius: 11px;
+  background: #10274d;
+  color: #f5f7ff;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bs-list-item:hover:not(:disabled) {
+  border-color: #ff8ab5;
+  background: #193a6d;
+}
+
+.bs-list-item:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.bs-list-item img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.bs-list-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.bs-list-meta strong {
+  display: block;
+  font-size: 14px;
+  color: #ffffff;
+}
+
+.bs-list-meta span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #b7c9e7;
+}
+
+/* Resultado final (Vitória / Derrota / Fuga) */
+.bs-end-badge {
+  display: inline-block;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  margin-bottom: 10px;
+}
+
+.bs-end-badge--player_won { background: #15803d; color: #dcfce7; }
+.bs-end-badge--opponent_won { background: #be123c; color: #ffe4e6; }
+.bs-end-badge--escaped { background: #0369a1; color: #e0f2fe; }
+
+.bs-end-title {
+  margin: 0 0 6px;
+  font-size: clamp(16px, 2vw, 22px);
+  font-weight: 900;
+}
+
+.bs-end-sub {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: #b7c9e7;
+}
+
+.bs-reward-card {
+  padding: 12px;
+  border: 1px solid #486b99;
+  border-radius: 12px;
+  background: #0a1b39;
+  margin-bottom: 10px;
+  text-align: left;
+}
+
+.bs-reward-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.bs-reward-head img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: #07152f;
+  border: 1px solid #486b99;
+  border-radius: 8px;
+}
+
+.bs-reward-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 900;
+}
+
+.bs-reward-gain {
+  font-size: 12px;
+  font-weight: 800;
+  color: #38bdf8;
+}
+
+.bs-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.bs-stat-cell {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border: 1px solid #355482;
+  border-radius: 7px;
+  background: #07152f;
+  font-size: 11px;
+  color: #b7c9e7;
+}
+
+.bs-stat-cell.is-up strong {
+  color: #4ade80;
+}
+
+.bs-new-moves-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #38bdf8;
+  border-radius: 8px;
+  background: rgba(14, 116, 144, 0.25);
+  font-size: 12px;
+  color: #e0f2fe;
+}
+
+.bs-evo-banner {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border: 1px solid #fde047;
+  border-radius: 8px;
+  background: rgba(234, 179, 8, 0.18);
+  color: #fef08a;
+  font-size: 12px;
+  font-weight: 900;
+  text-align: center;
+}
+
+.bs-end-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.bs-btn {
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 2px solid #9bb6df;
+  border-radius: 10px;
+  background: #183967;
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #050d1e;
+}
+
+.bs-btn--primary {
+  border-color: #ffd4e5;
+  background: linear-gradient(180deg, #ff4d94, #dd145f);
+  box-shadow: 0 3px 0 #83154a;
+}
+
+.bs-btn:hover {
+  filter: brightness(1.1);
+}
+
+/* ============================================================================
+   RESPONSIVIDADE PARA TELAS MÉDIAS E PEQUENAS (SEM SCROLLBAR)
+   ============================================================================ */
+@media (max-width: 780px) {
+  .bs-bottom-panel {
+    flex: 0 0 clamp(210px, 38dvh, 290px);
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .bs-message-col {
+    padding: 8px 10px;
+  }
+
+  .bs-hud-card {
+    width: clamp(185px, 46vw, 270px);
+    padding: 7px 10px;
+  }
+
+  .bs-fighter--enemy {
+    right: 4%;
+    top: 22%;
+  }
+
+  .bs-fighter--player {
+    left: 4%;
+    bottom: 6%;
+  }
+
+  .bs-pad--enemy {
+    right: 4%;
+  }
+
+  .bs-pad--player {
+    left: 4%;
+  }
+}
+
+@media (max-height: 600px) {
+  .bs-bottom-panel {
+    flex: 0 0 clamp(132px, 30dvh, 180px);
+    padding: 8px 12px;
+  }
+
+  .bs-sprite {
+    width: clamp(82px, 18dvh, 140px);
+    height: clamp(82px, 18dvh, 140px);
+  }
+
+  .bs-fighter--player .bs-sprite {
+    width: clamp(92px, 20dvh, 155px);
+    height: clamp(92px, 20dvh, 155px);
+  }
+}

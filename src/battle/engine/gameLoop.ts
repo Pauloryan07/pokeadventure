@@ -1,4 +1,15 @@
-import { getTypeMultiplier } from '../typeEffectiveness';
+import { playMoveAnimation } from '../moveAnimation';
+import { getMoveById, getMoveCooldown, getMoveRangeSpec, MoveDefinition } from '../movesData';
+import {
+  COMBAT_SLOTS,
+  ensurePokemonMoves,
+  syncLevelUpMoves,
+} from '../movesStore';
+import {
+  formatPokemonTypePT,
+  getTypeMultiplier,
+  getTypePalette,
+} from '../typeEffectiveness';
 import {
   BattleStateDTO,
   BattleStatus,
@@ -32,7 +43,6 @@ import {
 import {
   clamp,
   computeActionDamageResult,
-  computeAttackSpeedFactor,
   computeMoveSpeed,
   hitTestProjectileFighter,
   hitTestProjectileObstacles,
@@ -49,17 +59,27 @@ import {
   normalizePokemonStats,
 } from './progression';
 import { ArenaRenderer } from './renderer';
-import { ArenaHudSnapshot, ArenaState, Fighter, TeamSide } from './types';
-
-const WORLD_WIDTH = 1280;
-const WORLD_HEIGHT = 720;
+import {
+  ArenaHudSnapshot,
+  ArenaState,
+  BattleMoveBarSlot,
+  Fighter,
+  TeamSide,
+} from './types';
 
 const DASH_COOLDOWN = 2.1;
 const DASH_DURATION = 0.2;
 const DASH_SPEED = 760;
-const LMB_COOLDOWN = 0.42;
-const RMB_COOLDOWN = 1.85;
-const Q_COOLDOWN = 4.5;
+
+const HIGH_CRIT_MOVE_IDS = new Set([
+  'slash',
+  'razor-leaf',
+  'leaf-blade',
+  'blaze-kick',
+  'crabhammer',
+  'air-cutter',
+  'karate-chop',
+]);
 
 function getTypeColor(typeName: string): string {
   return getTypeAccentColor(typeName);
@@ -127,6 +147,8 @@ export class ArenaGameLoop {
   private dashAfterimageAccum = 0;
   private endEmitted = false;
   private hpLevelBonusByPokemonId = new Map<number, number>();
+  private newlyUnlockedMovesByPokemonId = new Map<number, string[]>();
+  private destroyed = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -141,20 +163,19 @@ export class ArenaGameLoop {
     this.ctx = context;
     this.callbacks = callbacks;
 
-    const bounds = {
-      left: 120,
-      right: WORLD_WIDTH - 120,
-      top: 108,
-      bottom: WORLD_HEIGHT - 122,
-      width: WORLD_WIDTH - 240,
-      height: WORLD_HEIGHT - 230,
-    };
+    const worldWidth = Math.max(640, window.innerWidth);
+    const worldHeight = Math.max(420, window.innerHeight);
+    const bounds = computeArenaBounds(worldWidth, worldHeight);
 
     const theme = resolveArenaTheme(location);
     const obstacles = generateObstacles(theme, bounds);
 
     const normalizedPlayerTeam = initialData.playerTeam.map(normalizePokemonStats);
     const normalizedOpponentTeam = initialData.opponentTeam.map(normalizePokemonStats);
+
+    for (const p of normalizedPlayerTeam) {
+      ensurePokemonMoves(p);
+    }
 
     const playerTeamHp = new Map<number, number>();
     for (const p of normalizedPlayerTeam) {
@@ -192,8 +213,8 @@ export class ArenaGameLoop {
       opponentType: initialData.battle.opponent_type,
       trainerName: trainerName || 'Treinador Rival',
       theme,
-      worldWidth: WORLD_WIDTH,
-      worldHeight: WORLD_HEIGHT,
+      worldWidth,
+      worldHeight,
       bounds,
       status: 'ONGOING',
       countdownTimer: 3.0,
@@ -215,13 +236,31 @@ export class ArenaGameLoop {
       telegraphs: [],
       decals: [],
       particles: [],
-      ambientParticles: createAmbientParticles(theme, WORLD_WIDTH, WORLD_HEIGHT),
+      ambientParticles: createAmbientParticles(theme, worldWidth, worldHeight),
       floatingTexts: [],
       mouseWorld: { x: oppFighter.x, y: oppFighter.y },
-      mouseScreen: { x: 0, y: 0 },
+      mouseScreen: { x: oppFighter.x, y: oppFighter.y },
+      aimPreview: {
+        hasPhysical: true,
+        hasSpecial: false,
+        physicalRange: 94,
+        specialRange: 500,
+      },
+      hoveredMoveSlot: null,
       cooldowns: { dash: 0, lmb: 0, rmb: 0, q: 0 },
+      moveCooldowns: [0, 0, 0, 0],
+      moveMaxCooldowns: [2.5, 2.5, 2.5, 2.5],
+      playerBuffs: { attackMult: 1, defenseMult: 1, speedMult: 1, critBonus: 0 },
+      opponentDebuffs: { defenseMult: 1, attackMult: 1 },
       ultimateCharge: 25,
-      enemyAi: { basicCd: 1.2, heavyCd: 3.4, strafeDir: 1, strafeTimer: 1.5 },
+      enemyAi: {
+        basicCd: 1.0,
+        heavyCd: 0,
+        strafeDir: 1,
+        strafeTimer: 1.5,
+        activeMoveId: null,
+        moveCooldowns: {},
+      },
       opponentMoveBanner: null,
       opponentMoveBannerTimer: 0,
       defeatedOpponents: [],
@@ -245,13 +284,14 @@ export class ArenaGameLoop {
   }
 
   public start(): void {
+    this.refreshAimPreview();
     this.handleResize();
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown, true);
     window.addEventListener('keyup', this.handleKeyUp, true);
+    window.addEventListener('contextmenu', this.handleContextMenu, true);
     this.canvas.addEventListener('mousemove', this.handleMouseMove);
     this.canvas.addEventListener('mousedown', this.handleMouseDown);
-    this.canvas.addEventListener('contextmenu', this.handleContextMenu);
 
     this.lastTime = performance.now();
     this.emitHud();
@@ -259,6 +299,7 @@ export class ArenaGameLoop {
   }
 
   public destroy(): void {
+    this.destroyed = true;
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -266,9 +307,61 @@ export class ArenaGameLoop {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown, true);
     window.removeEventListener('keyup', this.handleKeyUp, true);
+    window.removeEventListener('contextmenu', this.handleContextMenu, true);
     this.canvas.removeEventListener('mousemove', this.handleMouseMove);
     this.canvas.removeEventListener('mousedown', this.handleMouseDown);
-    this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
+  }
+
+  public setHoveredMoveSlot(slotIndex: number | null): void {
+    this.state.hoveredMoveSlot = slotIndex;
+    this.refreshAimPreview();
+  }
+
+  private refreshAimPreview(): void {
+    const moveState = ensurePokemonMoves(this.state.player.pokemon);
+    let hasPhysical = false;
+    let hasSpecial = false;
+    let physicalRange = 94;
+    let specialRange = 500;
+
+    for (const slot of moveState.equipped) {
+      if (!slot) continue;
+      const def = getMoveById(slot.moveId);
+      if (!def) continue;
+      const spec = getMoveRangeSpec(def);
+      if (def.category === 'physical') {
+        hasPhysical = true;
+        physicalRange = Math.max(physicalRange, spec.range);
+      } else if (def.category === 'special') {
+        hasSpecial = true;
+        specialRange = Math.max(specialRange, spec.range);
+      }
+    }
+
+    let highlightCategory: 'physical' | 'special' | 'status' | undefined;
+    let highlightRange: number | undefined;
+    let highlightColor: string | undefined;
+
+    if (this.state.hoveredMoveSlot !== null) {
+      const hoveredSlot = moveState.equipped[this.state.hoveredMoveSlot];
+      const hoveredDef = hoveredSlot ? getMoveById(hoveredSlot.moveId) : undefined;
+      if (hoveredDef) {
+        const spec = getMoveRangeSpec(hoveredDef);
+        highlightCategory = hoveredDef.category;
+        highlightRange = spec.range;
+        highlightColor = getTypePalette(hoveredDef.type).accent;
+      }
+    }
+
+    this.state.aimPreview = {
+      hasPhysical,
+      hasSpecial,
+      physicalRange,
+      specialRange,
+      highlightCategory,
+      highlightRange,
+      highlightColor,
+    };
   }
 
   public switchPlayerPokemon(pokemonId: number): void {
@@ -289,9 +382,13 @@ export class ArenaGameLoop {
 
     const { x, y } = this.state.player;
     const nextFighter = createFighter('PLAYER', { ...target, current_hp: savedHp }, x, y);
+    ensurePokemonMoves(nextFighter.pokemon);
     nextFighter.invulnTimer = 0.65;
     this.state.player = nextFighter;
+    this.state.moveCooldowns = [0, 0, 0, 0];
+    this.state.playerBuffs = { attackMult: 1, defenseMult: 1, speedMult: 1, critBonus: 0 };
     this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.32 };
+    this.refreshAimPreview();
     spawnImpactBurst(this.state, x, y, '#34d399', 16);
     spawnStatusText(this.state, x, y - 34, `VAI ${target.nickname.toUpperCase()}!`, '#34d399', 0.95);
     this.emitHud();
@@ -308,26 +405,52 @@ export class ArenaGameLoop {
 
   private handleResize = (): void => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.canvas.width = Math.floor(w * dpr);
-    this.canvas.height = Math.floor(h * dpr);
-    this.canvas.style.width = `${w}px`;
-    this.canvas.style.height = `${h}px`;
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = Math.max(640, window.innerWidth);
+    const h = Math.max(420, window.innerHeight);
+    const prevW = this.state.worldWidth || w;
+    const prevH = this.state.worldHeight || h;
+
+    this.canvas.width = Math.floor(window.innerWidth * dpr);
+    this.canvas.height = Math.floor(window.innerHeight * dpr);
+    this.canvas.style.width = `${window.innerWidth}px`;
+    this.canvas.style.height = `${window.innerHeight}px`;
+
+    const scaleX = window.innerWidth / w;
+    const scaleY = window.innerHeight / h;
+    this.ctx.setTransform(dpr * scaleX, 0, 0, dpr * scaleY, 0, 0);
+
+    if (w !== prevW || h !== prevH) {
+      const rx = w / prevW;
+      const ry = h / prevH;
+      this.state.worldWidth = w;
+      this.state.worldHeight = h;
+      this.state.bounds = computeArenaBounds(w, h);
+      this.state.obstacles = generateObstacles(this.state.theme, this.state.bounds);
+
+      for (const fighter of [this.state.player, this.state.opponent]) {
+        fighter.x = clamp(
+          fighter.x * rx,
+          this.state.bounds.left + fighter.radius,
+          this.state.bounds.right - fighter.radius
+        );
+        fighter.y = clamp(
+          fighter.y * ry,
+          this.state.bounds.top + fighter.radius,
+          this.state.bounds.bottom - fighter.radius
+        );
+      }
+      this.state.ambientParticles = createAmbientParticles(this.state.theme, w, h);
+    }
   };
 
   private screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
-    const viewW = rect.width || window.innerWidth;
-    const viewH = rect.height || window.innerHeight;
-    const scale = Math.min(viewW / WORLD_WIDTH, viewH / WORLD_HEIGHT);
-    const offsetX = (viewW - WORLD_WIDTH * scale) * 0.5;
-    const offsetY = (viewH - WORLD_HEIGHT * scale) * 0.5;
+    const viewW = Math.max(1, rect.width || window.innerWidth);
+    const viewH = Math.max(1, rect.height || window.innerHeight);
 
     return {
-      x: clamp((clientX - rect.left - offsetX) / scale, 0, WORLD_WIDTH),
-      y: clamp((clientY - rect.top - offsetY) / scale, 0, WORLD_HEIGHT),
+      x: clamp(((clientX - rect.left) / viewW) * this.state.worldWidth, 0, this.state.worldWidth),
+      y: clamp(((clientY - rect.top) / viewH) * this.state.worldHeight, 0, this.state.worldHeight),
     };
   }
 
@@ -347,10 +470,11 @@ export class ArenaGameLoop {
     e.preventDefault();
     this.state.mouseWorld = this.screenToWorld(e.clientX, e.clientY);
 
+    // Slot 0 = Botão Esquerdo (Botão E), Slot 1 = Botão Direito (Botão D)
     if (e.button === 0) {
-      this.castLmb();
+      this.triggerEquippedMove(0, false);
     } else if (e.button === 2) {
-      this.castRmb();
+      this.triggerEquippedMove(1, false);
     }
   };
 
@@ -359,7 +483,10 @@ export class ArenaGameLoop {
 
     // Impede vazamento de controles para o Phaser atrás do overlay
     if (
-      ['w', 'a', 's', 'd', 'q', 'e', ' ', 'escape', 'shift', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', '1', '2', '3', '4', '5', '6'].includes(key)
+      [
+        'w', 'a', 's', 'd', 'q', 'e', ' ', 'escape', 'shift', 'tab',
+        'arrowup', 'arrowdown', 'arrowleft', 'arrowright',
+      ].includes(key)
     ) {
       e.preventDefault();
       e.stopPropagation();
@@ -378,18 +505,13 @@ export class ArenaGameLoop {
 
     if (this.state.countdownTimer > 0.6 || this.state.pendingKnockoutSide) return;
 
+    // Slot 2 = Tecla Q, Slot 3 = Tecla E, Espaço = Dash
     if (key === ' ') {
       this.castDash();
     } else if (key === 'q') {
-      this.castQ();
+      this.triggerEquippedMove(2, false);
     } else if (key === 'e') {
-      this.castUltimate();
-    } else if (key === 'escape') {
-      this.attemptFlee();
-    } else if (key >= '1' && key <= '6') {
-      const idx = Number(key) - 1;
-      const member = this.state.playerTeam[idx];
-      if (member) this.switchPlayerPokemon(member.id);
+      this.triggerEquippedMove(3, false);
     }
   };
 
@@ -397,23 +519,38 @@ export class ArenaGameLoop {
     this.keysDown.delete(e.key.toLowerCase());
   };
 
-  private getAimAngle(): number {
+  private getAimAngle(aimAtOpponent = false): number {
+    if (aimAtOpponent) {
+      return Math.atan2(
+        this.state.opponent.y - this.state.player.y,
+        this.state.opponent.x - this.state.player.x
+      );
+    }
     return Math.atan2(
       this.state.mouseWorld.y - this.state.player.y,
       this.state.mouseWorld.x - this.state.player.x
     );
   }
 
-  private castDash(): void {
+  public castDash(): void {
     const p = this.state.player;
-    if (this.state.cooldowns.dash > 0 || p.dashTimer > 0 || p.anim.state === 'FAINT') return;
+    if (
+      this.state.status !== 'ONGOING' ||
+      this.state.countdownTimer > 0.6 ||
+      this.state.pendingKnockoutSide ||
+      this.state.cooldowns.dash > 0 ||
+      p.dashTimer > 0 ||
+      p.anim.state === 'FAINT'
+    ) {
+      return;
+    }
 
     let dx = 0;
     let dy = 0;
-    if (this.keysDown.has('w')) dy -= 1;
-    if (this.keysDown.has('s')) dy += 1;
-    if (this.keysDown.has('a')) dx -= 1;
-    if (this.keysDown.has('d')) dx += 1;
+    if (this.keysDown.has('w') || this.keysDown.has('arrowup')) dy -= 1;
+    if (this.keysDown.has('s') || this.keysDown.has('arrowdown')) dy += 1;
+    if (this.keysDown.has('a') || this.keysDown.has('arrowleft')) dx -= 1;
+    if (this.keysDown.has('d') || this.keysDown.has('arrowright')) dx += 1;
 
     if (dx === 0 && dy === 0) {
       const aim = this.getAimAngle();
@@ -435,229 +572,342 @@ export class ArenaGameLoop {
     spawnGroundDecal(this.state, p.x, p.y + 4, 18, 'DUST_RING');
   }
 
-  private pickUltimateAttackType(attacker: Fighter, defender: Fighter): string {
-    const primary = attacker.pokemon.species.type_primary;
-    const secondary = attacker.pokemon.species.type_secondary;
-    if (!secondary) return primary;
-    const defTypes = [defender.pokemon.species.type_primary, defender.pokemon.species.type_secondary];
-    const multPrimary = getTypeMultiplier(primary, defTypes);
-    const multSecondary = getTypeMultiplier(secondary, defTypes);
-    return multSecondary > multPrimary ? secondary : primary;
+  public triggerEquippedMove(slotIndex: number, aimAtOpponent = false): void {
+    const p = this.state.player;
+    if (
+      this.state.status !== 'ONGOING' ||
+      this.state.countdownTimer > 0.6 ||
+      this.state.pendingKnockoutSide ||
+      p.anim.state === 'FAINT'
+    ) {
+      return;
+    }
+    if (slotIndex < 0 || slotIndex > 3) return;
+    if (this.state.moveCooldowns[slotIndex] > 0.01) return;
+
+    const moveState = ensurePokemonMoves(p.pokemon);
+    const slot = moveState.equipped[slotIndex];
+    if (!slot) {
+      const desc = COMBAT_SLOTS[slotIndex];
+      if (desc) this.callbacks.onNotice(`Slot ${desc.label} está vazio! Configure na aba Moves.`);
+      return;
+    }
+
+    const move = getMoveById(slot.moveId);
+    if (!move) return;
+
+    // Inicia o cooldown individual apenas deste slot (proporcional à força do golpe)
+    const cd = getMoveCooldown(move);
+    this.state.moveCooldowns[slotIndex] = cd;
+    this.state.moveMaxCooldowns[slotIndex] = cd;
+    this.emitHud();
+
+    void this.executeMoveWithAnimationHook(move, aimAtOpponent);
   }
 
-  private castLmb(): void {
+  private async executeMoveWithAnimationHook(
+    move: MoveDefinition,
+    aimAtOpponent: boolean
+  ): Promise<void> {
     const p = this.state.player;
-    if (this.state.cooldowns.lmb > 0 || p.anim.state === 'FAINT') return;
-    const angle = this.getAimAngle();
-    const attackType = p.pokemon.species.type_primary;
-    const color = getTypeColor(attackType);
-    const isCrit = Math.random() < 0.14;
-    const hit = computeActionDamageResult({
-      attacker: p,
-      defender: this.state.opponent,
-      power: 24,
-      category: 'PHYSICAL',
-      attackType,
-    });
-    const damage = isCrit ? Math.round(hit.damage * 1.45) : hit.damage;
+    const opp = this.state.opponent;
+    const angle = this.getAimAngle(aimAtOpponent);
+    const palette = getTypePalette(move.type);
 
-    const ox = p.x + Math.cos(angle) * (p.radius + 10);
-    const oy = p.y + Math.sin(angle) * (p.radius + 10);
+    // Feedback imediato no mapa + chamada da animação de ataque do lutador
+    triggerAttackAnim(p, angle, move.category === 'physical' ? 1.05 : -0.7);
+    this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.28 };
+    this.callbacks.onNotice(`${p.pokemon.nickname} usou ${move.name}!`);
+    spawnStatusText(this.state, p.x, p.y - 46, move.name.toUpperCase(), palette.accent, 0.8);
+
+    // 2. Hook assíncrono isolado para animações visuais futuras no mapa
+    await playMoveAnimation(
+      move.id,
+      { side: 'PLAYER', pokemon: p.pokemon, element: null },
+      { side: 'OPPONENT', pokemon: opp.pokemon, element: null }
+    );
+
+    if (
+      this.destroyed ||
+      this.state.status !== 'ONGOING' ||
+      this.state.pendingKnockoutSide ||
+      this.state.player.hp <= 0 ||
+      this.state.opponent.hp <= 0
+    ) {
+      return;
+    }
+
+    const activePlayer = this.state.player;
+    const activeOpp = this.state.opponent;
+    const fireAngle = this.getAimAngle(aimAtOpponent);
+    const rangeSpec = getMoveRangeSpec(move);
+
+    // 3A. Golpes de status (cura, buff no usuário ou onda direcional)
+    if (move.category === 'status' || move.power <= 0) {
+      this.applyRealTimeStatusMove(move, activePlayer, activeOpp, fireAngle, palette.accent, rangeSpec.range, rangeSpec.spread);
+      return;
+    }
+
+    // 3B. Cálculo de dano (Físico ou Especial)
+    const hit = computeActionDamageResult({
+      attacker: activePlayer,
+      defender: activeOpp,
+      power: move.power,
+      category: move.category === 'special' ? 'SPECIAL' : 'PHYSICAL',
+      attackType: move.type,
+    });
+
+    const stab =
+      formatPokemonTypePT(activePlayer.pokemon.species.type_primary) === move.type ||
+      (activePlayer.pokemon.species.type_secondary &&
+        formatPokemonTypePT(activePlayer.pokemon.species.type_secondary) === move.type)
+        ? 1.25
+        : 1.0;
+
+    const critChance =
+      0.08 + this.state.playerBuffs.critBonus + (HIGH_CRIT_MOVE_IDS.has(move.id) ? 0.14 : 0);
+    const isCrit = Math.random() < Math.min(0.55, critChance);
+    const buffFactor = this.state.playerBuffs.attackMult * this.state.opponentDebuffs.defenseMult;
+    const finalDamage = Math.max(
+      1,
+      Math.round(hit.damage * stab * buffFactor * (isCrit ? 1.45 : 1.0))
+    );
+
+    const isHeavy = move.power >= 80;
+    const knockback = isHeavy ? 320 : move.power >= 60 ? 210 : 135;
+    const slowDuration =
+      move.effect?.kind === 'STATUS' ||
+      (move.effect?.kind === 'STAT_TARGET' && move.effect.stat === 'speed')
+        ? 2.0
+        : 0;
+    const healAttackerPct = move.effect?.kind === 'HEAL' ? move.effect.healPct : undefined;
+
+    // 3C. ATAQUES FÍSICOS (MELEE): curto alcance corpo a corpo mirado no cursor
+    if (rangeSpec.kind === 'MELEE') {
+      if (rangeSpec.lungeImpulse > 0) {
+        activePlayer.knockVx += Math.cos(fireAngle) * rangeSpec.lungeImpulse;
+        activePlayer.knockVy += Math.sin(fireAngle) * rangeSpec.lungeImpulse;
+        spawnDashBurst(this.state, activePlayer.x, activePlayer.y, palette.accent);
+      }
+
+      // Flash visual da hitbox de curto alcance (arco frontal na direção do cursor)
+      this.state.areaEffects.push({
+        id: this.state.nextEntityId++,
+        owner: 'PLAYER',
+        kind: 'CONE',
+        x: activePlayer.x,
+        y: activePlayer.y,
+        angle: fireAngle,
+        radius: rangeSpec.range,
+        spread: rangeSpec.spread,
+        color: palette.accent,
+        life: 0.24,
+        maxLife: 0.24,
+      });
+
+      const distToOpp = Math.hypot(activeOpp.x - activePlayer.x, activeOpp.y - activePlayer.y);
+      const inMeleeArc =
+        isTargetInCone({
+          originX: activePlayer.x,
+          originY: activePlayer.y,
+          angle: fireAngle,
+          radius: rangeSpec.range,
+          spread: rangeSpec.spread,
+          target: activeOpp,
+        }) || distToOpp <= activePlayer.radius + activeOpp.radius + 14;
+
+      if (inMeleeArc) {
+        this.applyDamage(activeOpp, finalDamage, fireAngle, knockback, {
+          slowDuration,
+          isCrit,
+          heavy: isHeavy,
+          decal: isHeavy ? 'CRATER' : undefined,
+          typeMultiplier: hit.typeMultiplier,
+        });
+        if (healAttackerPct && healAttackerPct > 0 && activePlayer.hp > 0) {
+          const healAmt = Math.max(1, Math.round(finalDamage * healAttackerPct));
+          activePlayer.hp = Math.min(activePlayer.maxHp, activePlayer.hp + healAmt);
+          activePlayer.trailHp = Math.max(activePlayer.trailHp, activePlayer.hp);
+          this.state.playerTeamHp.set(activePlayer.pokemon.id, Math.round(activePlayer.hp));
+          spawnStatusText(this.state, activePlayer.x, activePlayer.y - 40, `+${healAmt} HP`, '#4ade80', 0.82);
+        }
+      } else {
+        // Fora de alcance: mostra o golpe no ar para reforçar a leitura de distância corpo a corpo
+        spawnImpactBurst(
+          this.state,
+          activePlayer.x + Math.cos(fireAngle) * (rangeSpec.range * 0.65),
+          activePlayer.y + Math.sin(fireAngle) * (rangeSpec.range * 0.65),
+          palette.accent,
+          6
+        );
+      }
+      return;
+    }
+
+    // 3D. ATAQUES ESPECIAIS (RANGED): longo alcance disparado na direção do cursor
+    const isPriority = (move.priority ?? 0) > 0;
+    const speed = isPriority ? 780 : isHeavy ? 520 : 640;
+    const radius = isHeavy ? 15 : move.power >= 60 ? 11 : 8;
+    const maxLife = Math.max(0.55, rangeSpec.range / speed);
+
+    const ox = activePlayer.x + Math.cos(fireAngle) * (activePlayer.radius + 11);
+    const oy = activePlayer.y + Math.sin(fireAngle) * (activePlayer.radius + 11);
 
     this.state.projectiles.push({
       id: this.state.nextEntityId++,
       owner: 'PLAYER',
       x: ox,
       y: oy,
-      z: 16,
-      vx: Math.cos(angle) * 650,
-      vy: Math.sin(angle) * 650,
-      radius: 7,
-      damage,
+      z: 17,
+      vx: Math.cos(fireAngle) * speed,
+      vy: Math.sin(fireAngle) * speed,
+      radius,
+      damage: finalDamage,
       typeMultiplier: hit.typeMultiplier,
       isCrit,
-      color,
-      glowColor: color,
-      knockback: 110,
-      slowDuration: 0,
-      life: 1.15,
-      maxLife: 1.15,
-      ultGain: 10,
+      color: palette.accent,
+      glowColor: palette.accent,
+      knockback,
+      slowDuration,
+      life: maxLife,
+      maxLife,
+      ultGain: 0,
+      heavy: isHeavy,
+      healAttackerPct,
     });
 
-    triggerAttackAnim(p, angle, 1.0); // Lunge para frente
-    spawnMuzzleFlash(this.state, ox, oy, angle, color, 14);
-    this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.25 };
-    this.state.cooldowns.lmb = LMB_COOLDOWN / computeAttackSpeedFactor(p.pokemon.speed);
+    spawnMuzzleFlash(this.state, ox, oy, fireAngle, palette.accent, isHeavy ? 24 : 15);
+    if (isHeavy) {
+      this.state.screenShake = Math.max(this.state.screenShake, 0.34);
+    }
   }
 
-  private castRmb(): void {
-    const p = this.state.player;
-    if (this.state.cooldowns.rmb > 0 || p.anim.state === 'FAINT') return;
-    const angle = this.getAimAngle();
-    const attackType = p.pokemon.species.type_secondary || p.pokemon.species.type_primary;
-    const color = p.pokemon.species.type_secondary ? getTypeColor(attackType) : '#c084fc';
-    const isCrit = Math.random() < 0.18;
-    const hit = computeActionDamageResult({
-      attacker: p,
-      defender: this.state.opponent,
-      power: 46,
-      category: 'SPECIAL',
-      attackType,
-    });
-    const damage = isCrit ? Math.round(hit.damage * 1.45) : hit.damage;
+  private applyRealTimeStatusMove(
+    move: MoveDefinition,
+    attacker: Fighter,
+    defender: Fighter,
+    angle: number,
+    color: string,
+    waveRange: number,
+    waveSpread: number
+  ): void {
+    const effect = move.effect;
+    if (!effect) {
+      spawnStatusText(this.state, attacker.x, attacker.y - 34, 'NADA ACONTECEU', '#cbd5e1', 0.78);
+      return;
+    }
 
-    const ox = p.x + Math.cos(angle) * (p.radius + 12);
-    const oy = p.y + Math.sin(angle) * (p.radius + 12);
+    if (effect.kind === 'HEAL') {
+      const healAmt = Math.max(1, Math.round(attacker.maxHp * (effect.healPct ?? 0.5)));
+      const before = attacker.hp;
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + healAmt);
+      attacker.trailHp = Math.max(attacker.trailHp, attacker.hp);
+      this.state.playerTeamHp.set(attacker.pokemon.id, Math.round(attacker.hp));
+      const gained = Math.round(attacker.hp - before);
+      spawnImpactBurst(this.state, attacker.x, attacker.y, '#4ade80', 16);
+      spawnStatusText(
+        this.state,
+        attacker.x,
+        attacker.y - 44,
+        gained > 0 ? `+${gained} HP` : 'HP CHEIO',
+        '#4ade80',
+        0.95
+      );
+      this.emitHud();
+      return;
+    }
 
-    this.state.projectiles.push({
-      id: this.state.nextEntityId++,
-      owner: 'PLAYER',
-      x: ox,
-      y: oy,
-      z: 18,
-      vx: Math.cos(angle) * 490,
-      vy: Math.sin(angle) * 490,
-      radius: 12,
-      damage,
-      typeMultiplier: hit.typeMultiplier,
-      isCrit,
-      color,
-      glowColor: color,
-      knockback: 270,
-      slowDuration: 0,
-      life: 1.45,
-      maxLife: 1.45,
-      ultGain: 16,
-      heavy: true,
-    });
+    if (effect.kind === 'CRIT_UP') {
+      this.state.playerBuffs.critBonus = Math.min(0.35, this.state.playerBuffs.critBonus + 0.14);
+      this.state.areaEffects.push({
+        id: this.state.nextEntityId++,
+        owner: 'PLAYER',
+        kind: 'RING',
+        x: attacker.x,
+        y: attacker.y,
+        angle: 0,
+        radius: 74,
+        spread: Math.PI * 2,
+        color: '#facc15',
+        life: 0.35,
+        maxLife: 0.35,
+      });
+      spawnStatusText(this.state, attacker.x, attacker.y - 46, 'CRÍTICO ↑', '#facc15', 0.92);
+      return;
+    }
 
-    triggerAttackAnim(p, angle, -0.85); // Recuo tático de disparo pesado
-    spawnMuzzleFlash(this.state, ox, oy, angle, color, 22);
-    this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.32 };
-    this.state.screenShake = Math.max(this.state.screenShake, 0.28);
-    this.state.cooldowns.rmb = RMB_COOLDOWN / computeAttackSpeedFactor(p.pokemon.speed);
-  }
+    if (effect.kind === 'STAT_SELF') {
+      if (effect.stat === 'speed') {
+        this.state.playerBuffs.speedMult = Math.min(1.45, this.state.playerBuffs.speedMult + 0.15);
+      } else if (effect.stat === 'defense' || effect.stat === 'sp_defense') {
+        this.state.playerBuffs.defenseMult = Math.min(1.5, this.state.playerBuffs.defenseMult + 0.15);
+      } else {
+        this.state.playerBuffs.attackMult = Math.min(1.75, this.state.playerBuffs.attackMult + 0.18);
+      }
+      this.state.areaEffects.push({
+        id: this.state.nextEntityId++,
+        owner: 'PLAYER',
+        kind: 'RING',
+        x: attacker.x,
+        y: attacker.y,
+        angle: 0,
+        radius: 72,
+        spread: Math.PI * 2,
+        color,
+        life: 0.35,
+        maxLife: 0.35,
+      });
+      spawnStatusText(this.state, attacker.x, attacker.y - 46, `${move.name.toUpperCase()} ↑`, color, 0.9);
+      return;
+    }
 
-  private castQ(): void {
-    const p = this.state.player;
-    if (this.state.cooldowns.q > 0 || p.anim.state === 'FAINT') return;
-    const angle = this.getAimAngle();
-    const radius = 195;
-    const spread = Math.PI * 0.56;
-
+    // STAT_TARGET ou STATUS: dispara onda tática direcional na direção do cursor
+    const radius = waveRange > 0 ? waveRange : 210;
+    const spread = waveSpread > 0 ? waveSpread : Math.PI * 0.56;
     this.state.areaEffects.push({
       id: this.state.nextEntityId++,
       owner: 'PLAYER',
       kind: 'CONE',
-      x: p.x,
-      y: p.y,
+      x: attacker.x,
+      y: attacker.y,
       angle,
       radius,
       spread,
-      color: 'rgba(56, 189, 248, 0.62)',
-      life: 0.34,
-      maxLife: 0.34,
+      color,
+      life: 0.3,
+      maxLife: 0.3,
     });
 
-    triggerAttackAnim(p, angle, 1.25);
-    this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.32 };
-    spawnGroundDecal(
-      this.state,
-      p.x + Math.cos(angle) * 85,
-      p.y + Math.sin(angle) * 85,
-      36,
-      'DUST_RING'
-    );
+    const hitInCone =
+      isTargetInCone({ originX: attacker.x, originY: attacker.y, angle, radius, spread, target: defender }) ||
+      Math.hypot(defender.x - attacker.x, defender.y - attacker.y) <= attacker.radius + defender.radius + 22;
 
-    if (isTargetInCone({ originX: p.x, originY: p.y, angle, radius, spread, target: this.state.opponent })) {
-      const hit = computeActionDamageResult({
-        attacker: p,
-        defender: this.state.opponent,
-        power: 36,
-        category: 'SPECIAL',
-        attackType: p.pokemon.species.type_primary,
-      });
-      this.applyDamage(this.state.opponent, hit.damage, angle, 320, {
-        slowDuration: 2.2,
-        heavy: true,
-        decal: 'CRATER',
-        typeMultiplier: hit.typeMultiplier,
-      });
-      this.state.ultimateCharge = Math.min(100, this.state.ultimateCharge + 18);
-      spawnStatusText(this.state, this.state.opponent.x, this.state.opponent.y - 54, 'SLOW!', '#38bdf8', 0.9);
+    if (hitInCone) {
+      if (effect.kind === 'STAT_TARGET') {
+        if (effect.stat === 'defense' || effect.stat === 'sp_defense') {
+          this.state.opponentDebuffs.defenseMult = Math.min(1.6, this.state.opponentDebuffs.defenseMult + 0.16);
+        } else if (effect.stat === 'attack') {
+          this.state.opponentDebuffs.attackMult = Math.max(0.65, this.state.opponentDebuffs.attackMult - 0.12);
+        } else {
+          defender.slowTimer = Math.max(defender.slowTimer, 2.4);
+        }
+        spawnImpactBurst(this.state, defender.x, defender.y, color, 12);
+        spawnStatusText(this.state, defender.x, defender.y - 52, `${move.name.toUpperCase()} ↓`, color, 0.88);
+      } else if (effect.kind === 'STATUS') {
+        defender.slowTimer = Math.max(defender.slowTimer, 3.0);
+        const statusTick = Math.max(2, Math.round(defender.maxHp * 0.08));
+        this.applyDamage(defender, statusTick, angle, 90, { slowDuration: 2.6 });
+        const label =
+          effect.status === 'BURN'
+            ? 'QUEIMADO!'
+            : effect.status === 'PARALYSIS'
+            ? 'PARALISADO!'
+            : effect.status === 'POISON'
+            ? 'ENVENENADO!'
+            : 'SONO!';
+        spawnStatusText(this.state, defender.x, defender.y - 62, label, '#facc15', 0.9);
+      }
     }
-
-    spawnImpactBurst(this.state, p.x + Math.cos(angle) * 70, p.y + Math.sin(angle) * 70, '#38bdf8', 14);
-    this.state.screenShake = Math.max(this.state.screenShake, 0.38);
-    this.state.cooldowns.q = Q_COOLDOWN / computeAttackSpeedFactor(p.pokemon.speed);
-  }
-
-  private castUltimate(): void {
-    const p = this.state.player;
-    if (this.state.ultimateCharge < 100 || p.anim.state === 'FAINT') return;
-    const angle = this.getAimAngle();
-    const useSpecial = (p.pokemon.sp_attack ?? p.pokemon.attack) >= p.pokemon.attack;
-    const attackType = this.pickUltimateAttackType(p, this.state.opponent);
-    const hit = computeActionDamageResult({
-      attacker: p,
-      defender: this.state.opponent,
-      power: 84,
-      category: useSpecial ? 'SPECIAL' : 'PHYSICAL',
-      attackType,
-    });
-
-    this.state.ultimateCharge = 0;
-    this.state.screenShake = 0.9;
-    this.state.hitstopTimer = 0.04;
-
-    triggerAttackAnim(p, angle, -1.0);
-    this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.38 };
-
-    this.state.areaEffects.push({
-      id: this.state.nextEntityId++,
-      owner: 'PLAYER',
-      kind: 'RING',
-      x: p.x,
-      y: p.y,
-      angle: 0,
-      radius: 132,
-      spread: Math.PI * 2,
-      color: '#facc15',
-      life: 0.45,
-      maxLife: 0.45,
-    });
-
-    const ox = p.x + Math.cos(angle) * (p.radius + 14);
-    const oy = p.y + Math.sin(angle) * (p.radius + 14);
-
-    this.state.projectiles.push({
-      id: this.state.nextEntityId++,
-      owner: 'PLAYER',
-      x: ox,
-      y: oy,
-      z: 20,
-      vx: Math.cos(angle) * 730,
-      vy: Math.sin(angle) * 730,
-      radius: 20,
-      damage: hit.damage,
-      typeMultiplier: hit.typeMultiplier,
-      isCrit: true,
-      color: '#facc15',
-      glowColor: '#facc15',
-      knockback: 440,
-      slowDuration: 1.5,
-      life: 1.6,
-      maxLife: 1.6,
-      ultGain: 0,
-      heavy: true,
-      isUltimate: true,
-    });
-
-    spawnMuzzleFlash(this.state, ox, oy, angle, '#facc15', 30);
-    spawnGroundDecal(this.state, p.x, p.y + 4, 42, 'SCORCH');
-    spawnStatusText(this.state, p.x, p.y - 54, 'ULTIMATE!', '#facc15', 1.15);
-    spawnImpactBurst(this.state, p.x, p.y, '#facc15', 22);
   }
 
   private applyDamage(
@@ -676,7 +926,16 @@ export class ArenaGameLoop {
     if (target.hp <= 0 || target.invulnTimer > 0 || target.anim.state === 'FAINT') return;
 
     const mult = opts?.typeMultiplier ?? 1;
-    target.hp = Math.max(0, target.hp - damage);
+    const adjustedDamage =
+      target.side === 'PLAYER'
+        ? Math.max(
+            1,
+            Math.round(
+              (damage * this.state.opponentDebuffs.attackMult) / this.state.playerBuffs.defenseMult
+            )
+          )
+        : damage;
+    target.hp = Math.max(0, target.hp - adjustedDamage);
     target.knockVx += Math.cos(hitAngle) * knockback;
     target.knockVy += Math.sin(hitAngle) * knockback;
     if (opts?.slowDuration && opts.slowDuration > 0) {
@@ -697,7 +956,7 @@ export class ArenaGameLoop {
     if (opts?.heavy || opts?.isCrit || mult >= 2 || target.hp <= 0) {
       this.state.hitstopTimer = Math.max(this.state.hitstopTimer, target.hp <= 0 ? 0.055 : 0.038);
     }
-    const shakeStrength = clamp(damage / 28, 0.22, 0.95);
+    const shakeStrength = clamp(adjustedDamage / 28, 0.22, 0.95);
     this.state.screenShake = Math.max(this.state.screenShake, shakeStrength);
 
     if (opts?.decal) {
@@ -711,7 +970,7 @@ export class ArenaGameLoop {
       this.state,
       target.x,
       target.y,
-      damage,
+      adjustedDamage,
       Boolean(opts?.isCrit),
       target.side === 'PLAYER',
       mult
@@ -761,6 +1020,7 @@ export class ArenaGameLoop {
       knockedOpponent.pokemon.level
     );
 
+    const levelBefore = victor.pokemon.level;
     const { updated, reward } = applyLocalExpGain(
       { ...victor.pokemon, current_hp: Math.round(victor.hp) },
       expGained
@@ -804,6 +1064,22 @@ export class ArenaGameLoop {
     if (reward.leveledUp) {
       spawnImpactBurst(this.state, victor.x, victor.y, '#fde047', 22);
       spawnStatusText(this.state, victor.x, victor.y - 66, `LEVEL UP! NV.${updated.level}`, '#fde047', 1.15);
+
+      const moveSync = syncLevelUpMoves(updated, levelBefore, updated.level);
+      this.refreshAimPreview();
+      if (moveSync.newlyUnlocked.length > 0) {
+        const names = moveSync.newlyUnlocked.map((m) => m.name);
+        const prev = this.newlyUnlockedMovesByPokemonId.get(updated.id) ?? [];
+        this.newlyUnlockedMovesByPokemonId.set(updated.id, [...prev, ...names]);
+        const autoNames = new Set(moveSync.autoEquipped.map((m) => m.id));
+        const first = moveSync.newlyUnlocked[0];
+        this.callbacks.onNotice(
+          autoNames.has(first.id)
+            ? `${updated.nickname} aprendeu ${names.join(', ')} e equipou automaticamente!`
+            : `${updated.nickname} desbloqueou ${names.join(', ')}! Equipe na aba Moves.`
+        );
+        spawnStatusText(this.state, victor.x, victor.y - 88, `NOVO GOLPE: ${first.name.toUpperCase()}!`, '#4ade80', 0.92);
+      }
     }
   }
 
@@ -828,6 +1104,8 @@ export class ArenaGameLoop {
         );
         fresh.invulnTimer = 0.85;
         this.state.opponent = fresh;
+        this.state.enemyAi.activeMoveId = null;
+        this.state.enemyAi.moveCooldowns = {};
         this.state.opponentTrainerReact = { state: 'COMMAND', timer: 0.35 };
         this.state.opponentMoveBanner = `${this.state.trainerName.toUpperCase()} ENVIOU ${nextOpp.nickname.toUpperCase()}`;
         this.state.opponentMoveBannerTimer = 2.4;
@@ -851,8 +1129,12 @@ export class ArenaGameLoop {
           this.state.bounds.top + this.state.bounds.height * 0.52
         );
         fresh.invulnTimer = 0.9;
+        ensurePokemonMoves(fresh.pokemon);
         this.state.player = fresh;
+        this.state.moveCooldowns = [0, 0, 0, 0];
+        this.state.playerBuffs = { attackMult: 1, defenseMult: 1, speedMult: 1, critBonus: 0 };
         this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.35 };
+        this.refreshAimPreview();
         spawnImpactBurst(this.state, fresh.x, fresh.y, '#34d399', 20);
         spawnStatusText(this.state, fresh.x, fresh.y - 42, `VAI ${nextPlayer.nickname.toUpperCase()}!`, '#34d399', 1.0);
         this.emitHud();
@@ -954,10 +1236,9 @@ export class ArenaGameLoop {
 
       s.elapsed += dt;
       s.cooldowns.dash = Math.max(0, s.cooldowns.dash - dt);
-      s.cooldowns.lmb = Math.max(0, s.cooldowns.lmb - dt);
-      s.cooldowns.rmb = Math.max(0, s.cooldowns.rmb - dt);
-      s.cooldowns.q = Math.max(0, s.cooldowns.q - dt);
-      s.ultimateCharge = Math.min(100, s.ultimateCharge + dt * 3.5);
+      for (let i = 0; i < 4; i++) {
+        s.moveCooldowns[i] = Math.max(0, s.moveCooldowns[i] - dt);
+      }
 
       this.updatePlayerMovement(dt);
 
@@ -1050,16 +1331,17 @@ export class ArenaGameLoop {
 
     let ix = 0;
     let iy = 0;
-    if (this.keysDown.has('w')) iy -= 1;
-    if (this.keysDown.has('s')) iy += 1;
-    if (this.keysDown.has('a')) ix -= 1;
-    if (this.keysDown.has('d')) ix += 1;
+    if (this.keysDown.has('w') || this.keysDown.has('arrowup')) iy -= 1;
+    if (this.keysDown.has('s') || this.keysDown.has('arrowdown')) iy += 1;
+    if (this.keysDown.has('a') || this.keysDown.has('arrowleft')) ix -= 1;
+    if (this.keysDown.has('d') || this.keysDown.has('arrowright')) ix += 1;
 
     if (ix !== 0 || iy !== 0) {
       const len = Math.hypot(ix, iy);
       const slowFactor = p.slowTimer > 0 ? 0.55 : 1;
-      targetVx = (ix / len) * p.moveSpeed * slowFactor;
-      targetVy = (iy / len) * p.moveSpeed * slowFactor;
+      const speedBuff = this.state.playerBuffs.speedMult;
+      targetVx = (ix / len) * p.moveSpeed * slowFactor * speedBuff;
+      targetVy = (iy / len) * p.moveSpeed * slowFactor * speedBuff;
 
       if (Math.abs(ix) >= Math.abs(iy)) {
         p.facingDir = ix > 0 ? 'right' : 'left';
@@ -1220,8 +1502,12 @@ export class ArenaGameLoop {
           decal: proj.isUltimate ? 'SCORCH' : proj.heavy ? 'CRATER' : undefined,
           typeMultiplier: proj.typeMultiplier,
         });
-        if (proj.owner === 'PLAYER' && proj.ultGain > 0) {
-          s.ultimateCharge = Math.min(100, s.ultimateCharge + proj.ultGain);
+        if (proj.owner === 'PLAYER' && proj.healAttackerPct && proj.healAttackerPct > 0 && s.player.hp > 0) {
+          const healAmt = Math.max(1, Math.round(proj.damage * proj.healAttackerPct));
+          s.player.hp = Math.min(s.player.maxHp, s.player.hp + healAmt);
+          s.player.trailHp = Math.max(s.player.trailHp, s.player.hp);
+          s.playerTeamHp.set(s.player.pokemon.id, Math.round(s.player.hp));
+          spawnStatusText(s, s.player.x, s.player.y - 40, `+${healAmt} HP`, '#4ade80', 0.82);
         }
         s.projectiles.splice(i, 1);
       }
@@ -1232,17 +1518,45 @@ export class ArenaGameLoop {
     const s = this.state;
     const pExp = s.player.pokemon.exp ?? expForLevel(s.player.pokemon.level);
     const expProg = getLevelExpProgress(s.player.pokemon.level, pExp);
-    const atkSpeed = computeAttackSpeedFactor(s.player.pokemon.speed);
     const defTypes = [
       s.opponent.pokemon.species.type_primary,
       s.opponent.pokemon.species.type_secondary,
     ];
-    const primaryType = s.player.pokemon.species.type_primary;
-    const secondaryType = s.player.pokemon.species.type_secondary || primaryType;
-    const ultType = this.pickUltimateAttackType(s.player, s.opponent);
-    const primaryMult = getTypeMultiplier(primaryType, defTypes);
-    const secondaryMult = getTypeMultiplier(secondaryType, defTypes);
-    const ultMult = getTypeMultiplier(ultType, defTypes);
+
+    const moveState = ensurePokemonMoves(s.player.pokemon);
+    const moves: Array<BattleMoveBarSlot | null> = COMBAT_SLOTS.map((slotDesc) => {
+      const slot = moveState.equipped[slotDesc.index];
+      if (!slot) return null;
+      const def = getMoveById(slot.moveId);
+      if (!def) return null;
+      const pal = getTypePalette(def.type);
+      const effMult = def.power > 0 ? getTypeMultiplier(def.type, defTypes) : undefined;
+      const rangeLabel: 'PERTO' | 'LONGE' | 'STATUS' =
+        def.category === 'physical' ? 'PERTO' : def.category === 'special' ? 'LONGE' : 'STATUS';
+      const baseCd = getMoveCooldown(def);
+      return {
+        slotIndex: slotDesc.index,
+        keyLabel: slotDesc.label,
+        keyHint: slotDesc.hint,
+        moveId: def.id,
+        name: def.name,
+        type: def.type,
+        typeBg: pal.bg,
+        typeAccent: pal.accent,
+        category: def.category,
+        rangeLabel,
+        power: def.power,
+        cooldown: s.moveCooldowns[slotDesc.index] ?? 0,
+        maxCooldown: s.moveMaxCooldowns[slotDesc.index] || baseCd,
+        effectivenessMultiplier: effMult,
+        description: def.description,
+      };
+    });
+
+    const newlyUnlockedMoves: Record<number, string[]> = {};
+    for (const [pokeId, list] of this.newlyUnlockedMovesByPokemonId.entries()) {
+      if (list.length > 0) newlyUnlockedMoves[pokeId] = list;
+    }
 
     this.callbacks.onHudUpdate({
       elapsedSeconds: s.elapsed,
@@ -1278,57 +1592,15 @@ export class ArenaGameLoop {
         active: m.id === s.opponent.pokemon.id,
       })),
       opponentMoveBanner: s.opponentMoveBanner,
-      abilities: [
-        {
-          key: 'SPACE',
-          keyLabel: 'SPACE',
-          name: 'Dash',
-          typeColor: '#38bdf8',
-          cooldown: s.cooldowns.dash,
-          maxCooldown: DASH_COOLDOWN,
-        },
-        {
-          key: 'LMB',
-          keyLabel: 'LMB',
-          name: 'DISPARO',
-          typeColor: getTypeColor(primaryType),
-          cooldown: s.cooldowns.lmb,
-          maxCooldown: LMB_COOLDOWN / atkSpeed,
-          effectivenessMultiplier: primaryMult,
-        },
-        {
-          key: 'RMB',
-          keyLabel: 'RMB',
-          name: 'ESFERA',
-          typeColor: s.player.pokemon.species.type_secondary
-            ? getTypeColor(secondaryType)
-            : '#c084fc',
-          cooldown: s.cooldowns.rmb,
-          maxCooldown: RMB_COOLDOWN / atkSpeed,
-          effectivenessMultiplier: secondaryMult,
-        },
-        {
-          key: 'Q',
-          keyLabel: 'Q',
-          name: 'Onda Tática',
-          typeColor: '#06b6d4',
-          cooldown: s.cooldowns.q,
-          maxCooldown: Q_COOLDOWN / atkSpeed,
-          effectivenessMultiplier: primaryMult,
-        },
-        {
-          key: 'E',
-          keyLabel: 'E',
-          name: 'ULTIMATE',
-          typeColor: '#e5c158',
-          cooldown: 0,
-          maxCooldown: 1,
-          charge: Math.floor(s.ultimateCharge),
-          effectivenessMultiplier: ultMult,
-        },
-      ],
+      dash: {
+        cooldown: s.cooldowns.dash,
+        maxCooldown: DASH_COOLDOWN,
+      },
+      moves,
+      abilities: [],
       statusMessage: null,
       expRewards: s.expRewards.length > 0 ? s.expRewards : undefined,
+      newlyUnlockedMoves: Object.keys(newlyUnlockedMoves).length > 0 ? newlyUnlockedMoves : undefined,
       pendingEvolutions: s.pendingEvolutions.length > 0 ? s.pendingEvolutions : undefined,
     });
   }
