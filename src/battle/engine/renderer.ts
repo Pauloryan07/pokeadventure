@@ -118,7 +118,10 @@ export class ArenaRenderer {
       this.drawGroundDecals(ctx, state.decals);
     }
 
-    // 3. Telegraphs e efeitos de chão
+    // 3. Indicador visual de mira (alcance Físico perto + Especial longe), telegraphs e efeitos de chão
+    if (state.status === 'ONGOING' && state.player.hp > 0 && state.player.anim.state !== 'FAINT') {
+      this.drawAimIndicator(ctx, state);
+    }
     if (state.telegraphs.length > 0) {
       this.drawTelegraphs(ctx, state.telegraphs);
     }
@@ -677,29 +680,140 @@ export class ArenaRenderer {
     }
   }
 
+  private drawAimIndicator(ctx: CanvasRenderingContext2D, state: ArenaState): void {
+    const p = state.player;
+    const aim = state.aimPreview;
+    const dx = state.mouseWorld.x - p.x;
+    const dy = state.mouseWorld.y - p.y;
+    const dist = Math.hypot(dx, dy);
+    const angle = Math.atan2(dy, dx);
+
+    ctx.save();
+
+    // 1. Indicador de Curto Alcance (Físico - arco frontal translúcido na direção do cursor)
+    const showPhysical = aim.highlightCategory
+      ? aim.highlightCategory === 'physical'
+      : aim.hasPhysical;
+    if (showPhysical) {
+      const r =
+        aim.highlightCategory === 'physical' && aim.highlightRange
+          ? aim.highlightRange
+          : aim.physicalRange;
+      const spread = Math.PI * 0.62;
+      const accent =
+        aim.highlightCategory === 'physical' && aim.highlightColor
+          ? aim.highlightColor
+          : '#f97316';
+      const isHighlighted = aim.highlightCategory === 'physical';
+
+      ctx.globalAlpha = isHighlighted ? 0.24 : 0.11;
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.arc(p.x, p.y, r, angle - spread * 0.5, angle + spread * 0.5);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.globalAlpha = isHighlighted ? 0.72 : 0.34;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = isHighlighted ? 2.5 : 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, angle - spread * 0.5, angle + spread * 0.5);
+      ctx.stroke();
+      ctx.setLineDash(EMPTY_DASH);
+    }
+
+    // 2. Indicador de Longo Alcance (Especial - linha pontilhada + ponto de mira até o alcance máximo)
+    const showSpecial = aim.highlightCategory
+      ? aim.highlightCategory === 'special'
+      : aim.hasSpecial;
+    if (showSpecial) {
+      const maxRange =
+        aim.highlightCategory === 'special' && aim.highlightRange
+          ? aim.highlightRange
+          : aim.specialRange;
+      const accent =
+        aim.highlightCategory === 'special' && aim.highlightColor
+          ? aim.highlightColor
+          : '#38bdf8';
+      const isHighlighted = aim.highlightCategory === 'special';
+      const clampedDist = Math.min(dist, maxRange);
+      const endX = p.x + Math.cos(angle) * clampedDist;
+      const endY = p.y + Math.sin(angle) * clampedDist;
+
+      ctx.globalAlpha = isHighlighted ? 0.65 : 0.28;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = isHighlighted ? 2.2 : 1.5;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(p.x + Math.cos(angle) * (p.radius + 8), p.y + Math.sin(angle) * (p.radius + 8));
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+      ctx.setLineDash(EMPTY_DASH);
+
+      // Ponto/anel no alvo mirado dentro do alcance máximo
+      ctx.globalAlpha = isHighlighted ? 0.75 : 0.38;
+      ctx.beginPath();
+      ctx.arc(endX, endY, isHighlighted ? 12 : 8, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 3. Indicador de Status (onda direcional ou anel no usuário quando em hover)
+    if (aim.highlightCategory === 'status') {
+      const accent = aim.highlightColor ?? '#cbd5e1';
+      if (aim.highlightRange && aim.highlightRange > 0) {
+        const spread = Math.PI * 0.56;
+        ctx.globalAlpha = 0.2;
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.arc(p.x, p.y, aim.highlightRange, angle - spread * 0.5, angle + spread * 0.5);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.globalAlpha = 0.55;
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 44, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
   private drawAreaEffects(ctx: CanvasRenderingContext2D, effects: AreaEffect[]): void {
     const prevAlpha = ctx.globalAlpha;
     for (let i = 0; i < effects.length; i++) {
       const fx = effects[i];
       const alpha = Math.max(0, fx.life / fx.maxLife);
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = alpha * 0.58;
       if (fx.kind === 'CONE') {
-        const grad = ctx.createRadialGradient(fx.x, fx.y, 12, fx.x, fx.y, fx.radius);
-        grad.addColorStop(0, fx.color);
-        grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        ctx.fillStyle = grad;
+        ctx.fillStyle = fx.color;
         ctx.beginPath();
         ctx.moveTo(fx.x, fx.y);
         ctx.arc(fx.x, fx.y, fx.radius, fx.angle - fx.spread * 0.5, fx.angle + fx.spread * 0.5);
         ctx.closePath();
         ctx.fill();
+
+        // Borda externa brilhante para leitura nítida da hitbox no momento do golpe
+        ctx.globalAlpha = alpha * 0.95;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, fx.radius, fx.angle - fx.spread * 0.5, fx.angle + fx.spread * 0.5);
+        ctx.stroke();
       } else if (fx.kind === 'RING') {
+        ctx.globalAlpha = alpha;
         ctx.strokeStyle = fx.color;
         ctx.lineWidth = 5;
         ctx.beginPath();
         ctx.arc(fx.x, fx.y, fx.radius * (1.2 - alpha * 0.4), 0, Math.PI * 2);
         ctx.stroke();
       } else if (fx.kind === 'FLASH') {
+        ctx.globalAlpha = alpha;
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.arc(fx.x, fx.y - 12, fx.radius * alpha, 0, Math.PI * 2);
