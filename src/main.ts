@@ -1609,9 +1609,9 @@ class RouteScene extends Phaser.Scene {
     const panelLeft = centerX - panelWidth / 2;
     const panelBottom = centerY + (this.scale.height - 24 - centerY) / Math.max(0.01, this.cameras.main.zoom);
     const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
-    box.add(this.add.rectangle(viewWidth / 2, panelBottom - 48, panelWidth, 96, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
+    box.add(this.add.rectangle(centerX, panelBottom - 41, panelWidth, 82, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
     box.add(this.add.text(panelLeft + 40, panelBottom - 68, title, { fontFamily: 'monospace', fontSize: '18px', color: '#b6e58c' }));
-    box.add(this.add.text(panelLeft + 36, panelBottom - 62, message, {
+    box.add(this.add.text(panelLeft + 40, panelBottom - 49, message, {
       fontFamily: 'sans-serif',
       fontSize: '26px',
       color: '#f2f0dc',
