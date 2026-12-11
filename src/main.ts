@@ -426,7 +426,6 @@ class RouteScene extends Phaser.Scene {
     this.inventoryScreen = document.getElementById('inventory-screen') ?? undefined;
     this.inventoryContent = document.getElementById('inventory-content') ?? undefined;
     this.partyGrid = document.getElementById('party-grid') ?? undefined;
-<<<<<<< HEAD
     this.setupAudio();
     if (openingFrame) {
       const introUrl = new URL('/anims/Poke%20Adventure%20%E2%80%93%20Anima%C3%A7%C3%A3o%20de%20abertura.html', window.location.origin);
@@ -434,12 +433,10 @@ class RouteScene extends Phaser.Scene {
       introUrl.searchParams.set('muted', this.musicMuted ? '1' : '0');
       openingFrame.src = introUrl.pathname + introUrl.search;
     }
-=======
     this.starterScreen = document.getElementById('starter-screen') ?? undefined;
     document.getElementById('starter-close')?.addEventListener('click', () => this.closeStarterModal());
     document.getElementById('starter-cancel')?.addEventListener('click', () => this.closeStarterModal());
     document.getElementById('starter-confirm')?.addEventListener('click', () => void this.confirmStarterSelection());
->>>>>>> 1ccaa4f597607257711674e0232752cc817403e0
     void this.refreshPartyIndicator();
     this.loadMoney();
     this.trainer = loadTrainer();
@@ -1460,13 +1457,9 @@ class RouteScene extends Phaser.Scene {
   }
 
   private interact() {
-<<<<<<< HEAD
-    if (!this.gameStarted || this.menuOpen || this.battleOverlay.isOpen()) return;
+    if (!this.gameStarted || this.menuOpen || this.starterModalOpen || this.battleOverlay.isOpen()) return;
     // Space can arrive midway through a run tween; cancel it and show the idle frame.
     this.stopPlayer();
-=======
-    if (!this.gameStarted || this.menuOpen || this.starterModalOpen || this.battleOverlay.isOpen()) return;
->>>>>>> 1ccaa4f597607257711674e0232752cc817403e0
     if (this.inventoryOpen) { this.closeInventory(); return; }
 
     // Confirma encontros selvagens e desafios de treinadores do fluxo novo de batalha.
@@ -1490,30 +1483,6 @@ class RouteScene extends Phaser.Scene {
       return;
     }
 
-<<<<<<< HEAD
-    const trainer = this.findAdjacentTrainer();
-    if (trainer) {
-      this.pendingEncounter = { type: 'TRAINER', trainerName: trainer.name };
-      const { width: viewWidth, height: viewHeight } = this.getHudViewport();
-      const panelWidth = Math.min(900, viewWidth - 40);
-      const centerX = this.scale.width / 2;
-      const centerY = this.scale.height / 2;
-      const panelLeft = centerX - panelWidth / 2;
-      const panelBottom = centerY + (this.scale.height - 24 - centerY) / Math.max(0.01, this.cameras.main.zoom);
-      const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
-      box.add(this.add.rectangle(centerX, panelBottom - 46, panelWidth, 92, 0x17252a, 0.96).setStrokeStyle(2, 0xfca5a5));
-      box.add(this.add.text(panelLeft + 40, panelBottom - 76, `TREINADOR · ${trainer.name.toUpperCase()}`, {
-        fontFamily: 'monospace', fontSize: '18px', color: '#fca5a5',
-      }));
-      box.add(this.add.text(panelLeft + 40, panelBottom - 56, trainer.challengeText, {
-        fontFamily: 'sans-serif', fontSize: '25px', color: '#f2f0dc', wordWrap: { width: panelWidth - 120 },
-      }));
-      box.add(this.add.text(panelLeft + panelWidth - 145, panelBottom - 20, 'ESPAÇO · BATALHAR ›', {
-        fontFamily: 'monospace', fontSize: '16px', color: '#fca5a5',
-      }));
-      this.messageBox = box;
-      return;
-=======
     if (!this.inBuildingInterior) {
       const trainer = this.findAdjacentTrainer();
       if (trainer) {
@@ -1527,23 +1496,24 @@ class RouteScene extends Phaser.Scene {
         this.pendingEncounter = { type: 'TRAINER', trainerName: trainer.name };
         const { width: viewWidth, height: viewHeight } = this.getHudViewport();
         const panelWidth = Math.min(900, viewWidth - 40);
-        const panelLeft = (viewWidth - panelWidth) / 2;
-        const panelBottom = viewHeight - 24;
+        const centerX = this.scale.width / 2;
+        const centerY = this.scale.height / 2;
+        const panelLeft = centerX - panelWidth / 2;
+        const panelBottom = centerY + (this.scale.height - 24 - centerY) / Math.max(0.01, this.cameras.main.zoom);
         const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
-        box.add(this.add.rectangle(viewWidth / 2, panelBottom - 46, panelWidth, 92, 0x17252a, 0.96).setStrokeStyle(2, 0xfca5a5));
+        box.add(this.add.rectangle(centerX, panelBottom - 46, panelWidth, 92, 0x17252a, 0.96).setStrokeStyle(2, 0xfca5a5));
         box.add(this.add.text(panelLeft + 40, panelBottom - 76, `TREINADOR · ${trainer.name.toUpperCase()}`, {
-          fontFamily: 'monospace', fontSize: '14px', color: '#fca5a5',
+          fontFamily: 'monospace', fontSize: '18px', color: '#fca5a5',
         }));
         box.add(this.add.text(panelLeft + 40, panelBottom - 56, trainer.challengeText, {
-          fontFamily: 'sans-serif', fontSize: '19px', color: '#f2f0dc', wordWrap: { width: panelWidth - 120 },
+          fontFamily: 'sans-serif', fontSize: '25px', color: '#f2f0dc', wordWrap: { width: panelWidth - 120 },
         }));
         box.add(this.add.text(panelLeft + panelWidth - 145, panelBottom - 20, 'ESPAÇO · BATALHAR ›', {
-          fontFamily: 'monospace', fontSize: '12px', color: '#fca5a5',
+          fontFamily: 'monospace', fontSize: '16px', color: '#fca5a5',
         }));
         this.messageBox = box;
         return;
       }
->>>>>>> 1ccaa4f597607257711674e0232752cc817403e0
     }
 
     if (!this.inBuildingInterior && this.location === STATION.location
@@ -1639,22 +1609,15 @@ class RouteScene extends Phaser.Scene {
     const panelLeft = centerX - panelWidth / 2;
     const panelBottom = centerY + (this.scale.height - 24 - centerY) / Math.max(0.01, this.cameras.main.zoom);
     const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
-<<<<<<< HEAD
-    box.add(this.add.rectangle(centerX, panelBottom - 41, panelWidth, 82, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
-    box.add(this.add.text(panelLeft + 40, panelBottom - 68, title, { fontFamily: 'monospace', fontSize: '18px', color: '#b6e58c' }));
-    box.add(this.add.text(panelLeft + 40, panelBottom - 49, message, { fontFamily: 'sans-serif', fontSize: '26px', color: '#f2f0dc' }));
-    box.add(this.add.text(panelLeft + panelWidth - 112, panelBottom - 20, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '16px', color: '#a6c2a4' }));
-=======
     box.add(this.add.rectangle(viewWidth / 2, panelBottom - 48, panelWidth, 96, 0x17252a, 0.96).setStrokeStyle(2, 0x90b889));
-    box.add(this.add.text(panelLeft + 36, panelBottom - 84, title, { fontFamily: 'monospace', fontSize: '14px', color: '#b6e58c' }));
+    box.add(this.add.text(panelLeft + 40, panelBottom - 68, title, { fontFamily: 'monospace', fontSize: '18px', color: '#b6e58c' }));
     box.add(this.add.text(panelLeft + 36, panelBottom - 62, message, {
       fontFamily: 'sans-serif',
-      fontSize: '18px',
+      fontSize: '26px',
       color: '#f2f0dc',
       wordWrap: { width: panelWidth - 110 },
     }));
-    box.add(this.add.text(panelLeft + panelWidth - 108, panelBottom - 18, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '12px', color: '#a6c2a4' }));
->>>>>>> 1ccaa4f597607257711674e0232752cc817403e0
+    box.add(this.add.text(panelLeft + panelWidth - 112, panelBottom - 20, 'ESPAÇO  ›', { fontFamily: 'monospace', fontSize: '16px', color: '#a6c2a4' }));
     this.messageBox = box;
   }
 
