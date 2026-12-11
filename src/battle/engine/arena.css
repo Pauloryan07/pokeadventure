@@ -495,10 +495,37 @@
   color: #e5c158;
 }
 
+.th-ab-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  z-index: 2;
+}
+
 .th-ab-name {
   font-size: 8px;
   color: #f8fafc;
   z-index: 2;
+}
+
+.th-eff-pill {
+  flex-shrink: 0;
+  padding: 2px 4px;
+  font-size: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.th-eff-pill--super {
+  background: #15803d;
+  color: #dcfce7;
+  border-color: #4ade80;
+}
+
+.th-eff-pill--weak {
+  background: #334155;
+  color: #cbd5e1;
+  border-color: #64748b;
 }
 
 .th-ab-cd {
@@ -698,6 +725,22 @@
 
 .th-stat-gain.is-up strong {
   color: #4ade80;
+}
+
+.th-evo-ready-banner {
+  margin-top: 8px;
+  padding: 6px 8px;
+  background: linear-gradient(90deg, rgba(21, 128, 61, 0.45) 0%, rgba(229, 193, 88, 0.32) 100%);
+  border: 1px solid #fde047;
+  color: #fef08a;
+  font-size: 7px;
+  text-align: center;
+  animation: th-evo-glow 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes th-evo-glow {
+  from { border-color: #e5c158; box-shadow: 0 0 6px rgba(253, 224, 71, 0.2); }
+  to { border-color: #ffffff; box-shadow: 0 0 12px rgba(253, 224, 71, 0.55); }
 }
 
 .th-end-actions,

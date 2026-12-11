@@ -1,4 +1,8 @@
-import { computeActionDamage, computeAttackSpeedFactor, hasLineOfSight } from './physics';
+import {
+  computeActionDamageResult,
+  computeAttackSpeedFactor,
+  hasLineOfSight,
+} from './physics';
 import { ArenaState } from './types';
 
 export interface AiCallbacks {
@@ -10,6 +14,7 @@ export interface AiCallbacks {
     speed: number;
     radius: number;
     damage: number;
+    typeMultiplier: number;
     color: string;
     glowColor: string;
     knockback: number;
@@ -87,13 +92,14 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
   const canSeePlayer = hasLineOfSight(enemy.x, enemy.y, player.x, player.y, state.obstacles);
   const atkSpeed = computeAttackSpeedFactor(enemy.pokemon.speed);
 
-  // Ataque básico físico direcional quando há linha de visão
+  // Ataque básico físico direcional quando há linha de visão (usa o tipo primário do inimigo)
   if (state.enemyAi.basicCd <= 0 && canSeePlayer && dist < 560) {
-    const damage = computeActionDamage({
+    const basicHit = computeActionDamageResult({
       attacker: enemy,
       defender: player,
       power: 26,
       category: 'PHYSICAL',
+      attackType: enemy.pokemon.species.type_primary,
     });
     cb.spawnProjectile({
       owner: 'OPPONENT',
@@ -101,8 +107,9 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
       y: enemy.y + Math.sin(angleToPlayer) * (enemy.radius + 8),
       angle: angleToPlayer,
       speed: 440,
-      radius: 10,
-      damage,
+      radius: 7,
+      damage: basicHit.damage,
+      typeMultiplier: basicHit.typeMultiplier,
       color: '#fb7185',
       glowColor: 'rgba(244, 63, 94, 0.55)',
       knockback: 140,
@@ -115,11 +122,16 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
   // Ataque forte com Telegraph (Cone = Físico, Círculo = Especial)
   if (state.enemyAi.heavyCd <= 0 && dist < 440) {
     const useCone = dist < 240;
-    const damage = computeActionDamage({
+    const heavyType =
+      !useCone && enemy.pokemon.species.type_secondary
+        ? enemy.pokemon.species.type_secondary
+        : enemy.pokemon.species.type_primary;
+    const heavyHit = computeActionDamageResult({
       attacker: enemy,
       defender: player,
       power: 44,
       category: useCone ? 'PHYSICAL' : 'SPECIAL',
+      attackType: heavyType,
     });
     const moveName = useCone ? 'INVESTIDA BRUTAL' : 'IMPACTO SISMICO';
 
@@ -135,7 +147,8 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
       elapsed: 0,
       duration: 0.75,
       moveName,
-      damage,
+      damage: heavyHit.damage,
+      typeMultiplier: heavyHit.typeMultiplier,
       knockback: 260,
       color: '#ef4444',
     });

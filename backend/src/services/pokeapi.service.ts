@@ -1,3 +1,4 @@
+import { EVOLUTION_SPECIES_FALLBACK } from '../data/evolutions.js';
 import { PokemonSpecies } from '../models/types.js';
 import { speciesRepository, UpsertSpeciesInput } from '../repositories/species.repository.js';
 import { estimateBaseExp } from '../utils/stats.js';
@@ -168,6 +169,11 @@ export class PokeApiService {
       );
 
       if (params.pokedexNumber) {
+        const offlineEvolutionSpec = EVOLUTION_SPECIES_FALLBACK.get(params.pokedexNumber);
+        if (offlineEvolutionSpec) {
+          return await speciesRepository.upsert(offlineEvolutionSpec);
+        }
+
         const safeName = capitalize(params.name || `Pokemon-${params.pokedexNumber}`);
         return await speciesRepository.upsert({
           pokedex_number: params.pokedexNumber,

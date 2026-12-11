@@ -9,6 +9,7 @@ import { moveRepository } from '../repositories/move.repository.js';
 import { pokemonRepository } from '../repositories/pokemon.repository.js';
 import { speciesRepository, UpsertSpeciesInput } from '../repositories/species.repository.js';
 import { trainerProgressRepository } from '../repositories/trainerProgress.repository.js';
+import { evolutionService } from '../services/evolution.service.js';
 import { pokeApiService } from '../services/pokeapi.service.js';
 import {
   calculatePokemonStats,
@@ -149,6 +150,7 @@ async function getTableColumns(tableName: string): Promise<Set<string>> {
 export async function runMigrations(): Promise<void> {
   if (env.databaseUrl) {
     await runPostgresMigrations();
+    await evolutionService.ensureLocalRulesSeeded();
     return;
   }
 
@@ -242,6 +244,9 @@ export async function runMigrations(): Promise<void> {
     await trainerProgressRepository.ensureRow(1);
     console.log('[DB] Progresso inicial criado (0 Pokémon — aguardando escolha no Laboratório).');
   }
+
+  // Garante tabela local de evoluções (Iniciais Gen 1–9 + selvagens do mapa) no SQLite
+  await evolutionService.ensureLocalRulesSeeded();
 }
 
 export async function runSeed(): Promise<void> {

@@ -1,4 +1,11 @@
-import { BattleStateDTO, BattleStatus, ExpRewardSummary, PlayerPokemon } from '../types';
+import { getTypeMultiplier } from '../typeEffectiveness';
+import {
+  BattleStateDTO,
+  BattleStatus,
+  ExpRewardSummary,
+  PendingEvolution,
+  PlayerPokemon,
+} from '../types';
 import { updateEnemyAi } from './ai';
 import {
   createDefaultFighterAnim,
@@ -24,7 +31,7 @@ import {
 } from './particles';
 import {
   clamp,
-  computeActionDamage,
+  computeActionDamageResult,
   computeAttackSpeedFactor,
   computeMoveSpeed,
   hitTestProjectileFighter,
@@ -219,13 +226,21 @@ export class ArenaGameLoop {
       opponentMoveBannerTimer: 0,
       defeatedOpponents: [],
       expRewards: [],
+      pendingEvolutions: [],
       nextEntityId: 1,
     };
   }
 
-  public applyAuthoritativeRewards(rewards: ExpRewardSummary[]): void {
-    if (!rewards || rewards.length === 0) return;
-    this.state.expRewards = rewards;
+  public applyAuthoritativeRewards(
+    rewards: ExpRewardSummary[],
+    pendingEvolutions?: PendingEvolution[]
+  ): void {
+    if (rewards && rewards.length > 0) {
+      this.state.expRewards = rewards;
+    }
+    if (pendingEvolutions && pendingEvolutions.length > 0) {
+      this.state.pendingEvolutions = pendingEvolutions;
+    }
     this.emitHud();
   }
 
@@ -420,19 +435,31 @@ export class ArenaGameLoop {
     spawnGroundDecal(this.state, p.x, p.y + 4, 18, 'DUST_RING');
   }
 
+  private pickUltimateAttackType(attacker: Fighter, defender: Fighter): string {
+    const primary = attacker.pokemon.species.type_primary;
+    const secondary = attacker.pokemon.species.type_secondary;
+    if (!secondary) return primary;
+    const defTypes = [defender.pokemon.species.type_primary, defender.pokemon.species.type_secondary];
+    const multPrimary = getTypeMultiplier(primary, defTypes);
+    const multSecondary = getTypeMultiplier(secondary, defTypes);
+    return multSecondary > multPrimary ? secondary : primary;
+  }
+
   private castLmb(): void {
     const p = this.state.player;
     if (this.state.cooldowns.lmb > 0 || p.anim.state === 'FAINT') return;
     const angle = this.getAimAngle();
-    const color = getTypeColor(p.pokemon.species.type_primary);
+    const attackType = p.pokemon.species.type_primary;
+    const color = getTypeColor(attackType);
     const isCrit = Math.random() < 0.14;
-    const baseDmg = computeActionDamage({
+    const hit = computeActionDamageResult({
       attacker: p,
       defender: this.state.opponent,
       power: 24,
       category: 'PHYSICAL',
+      attackType,
     });
-    const damage = isCrit ? Math.round(baseDmg * 1.45) : baseDmg;
+    const damage = isCrit ? Math.round(hit.damage * 1.45) : hit.damage;
 
     const ox = p.x + Math.cos(angle) * (p.radius + 10);
     const oy = p.y + Math.sin(angle) * (p.radius + 10);
@@ -447,6 +474,7 @@ export class ArenaGameLoop {
       vy: Math.sin(angle) * 650,
       radius: 7,
       damage,
+      typeMultiplier: hit.typeMultiplier,
       isCrit,
       color,
       glowColor: color,
@@ -467,14 +495,17 @@ export class ArenaGameLoop {
     const p = this.state.player;
     if (this.state.cooldowns.rmb > 0 || p.anim.state === 'FAINT') return;
     const angle = this.getAimAngle();
+    const attackType = p.pokemon.species.type_secondary || p.pokemon.species.type_primary;
+    const color = p.pokemon.species.type_secondary ? getTypeColor(attackType) : '#c084fc';
     const isCrit = Math.random() < 0.18;
-    const baseDmg = computeActionDamage({
+    const hit = computeActionDamageResult({
       attacker: p,
       defender: this.state.opponent,
       power: 46,
       category: 'SPECIAL',
+      attackType,
     });
-    const damage = isCrit ? Math.round(baseDmg * 1.45) : baseDmg;
+    const damage = isCrit ? Math.round(hit.damage * 1.45) : hit.damage;
 
     const ox = p.x + Math.cos(angle) * (p.radius + 12);
     const oy = p.y + Math.sin(angle) * (p.radius + 12);
@@ -489,9 +520,10 @@ export class ArenaGameLoop {
       vy: Math.sin(angle) * 490,
       radius: 12,
       damage,
+      typeMultiplier: hit.typeMultiplier,
       isCrit,
-      color: '#c084fc',
-      glowColor: '#a855f7',
+      color,
+      glowColor: color,
       knockback: 270,
       slowDuration: 0,
       life: 1.45,
@@ -501,7 +533,7 @@ export class ArenaGameLoop {
     });
 
     triggerAttackAnim(p, angle, -0.85); // Recuo tático de disparo pesado
-    spawnMuzzleFlash(this.state, ox, oy, angle, '#c084fc', 22);
+    spawnMuzzleFlash(this.state, ox, oy, angle, color, 22);
     this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.32 };
     this.state.screenShake = Math.max(this.state.screenShake, 0.28);
     this.state.cooldowns.rmb = RMB_COOLDOWN / computeAttackSpeedFactor(p.pokemon.speed);
@@ -539,16 +571,18 @@ export class ArenaGameLoop {
     );
 
     if (isTargetInCone({ originX: p.x, originY: p.y, angle, radius, spread, target: this.state.opponent })) {
-      const damage = computeActionDamage({
+      const hit = computeActionDamageResult({
         attacker: p,
         defender: this.state.opponent,
         power: 36,
         category: 'SPECIAL',
+        attackType: p.pokemon.species.type_primary,
       });
-      this.applyDamage(this.state.opponent, damage, angle, 320, {
+      this.applyDamage(this.state.opponent, hit.damage, angle, 320, {
         slowDuration: 2.2,
         heavy: true,
         decal: 'CRATER',
+        typeMultiplier: hit.typeMultiplier,
       });
       this.state.ultimateCharge = Math.min(100, this.state.ultimateCharge + 18);
       spawnStatusText(this.state, this.state.opponent.x, this.state.opponent.y - 54, 'SLOW!', '#38bdf8', 0.9);
@@ -564,11 +598,13 @@ export class ArenaGameLoop {
     if (this.state.ultimateCharge < 100 || p.anim.state === 'FAINT') return;
     const angle = this.getAimAngle();
     const useSpecial = (p.pokemon.sp_attack ?? p.pokemon.attack) >= p.pokemon.attack;
-    const damage = computeActionDamage({
+    const attackType = this.pickUltimateAttackType(p, this.state.opponent);
+    const hit = computeActionDamageResult({
       attacker: p,
       defender: this.state.opponent,
       power: 84,
       category: useSpecial ? 'SPECIAL' : 'PHYSICAL',
+      attackType,
     });
 
     this.state.ultimateCharge = 0;
@@ -604,7 +640,8 @@ export class ArenaGameLoop {
       vx: Math.cos(angle) * 730,
       vy: Math.sin(angle) * 730,
       radius: 20,
-      damage,
+      damage: hit.damage,
+      typeMultiplier: hit.typeMultiplier,
       isCrit: true,
       color: '#facc15',
       glowColor: '#facc15',
@@ -633,10 +670,12 @@ export class ArenaGameLoop {
       isCrit?: boolean;
       heavy?: boolean;
       decal?: 'SCORCH' | 'CRATER';
+      typeMultiplier?: number;
     }
   ): void {
     if (target.hp <= 0 || target.invulnTimer > 0 || target.anim.state === 'FAINT') return;
 
+    const mult = opts?.typeMultiplier ?? 1;
     target.hp = Math.max(0, target.hp - damage);
     target.knockVx += Math.cos(hitAngle) * knockback;
     target.knockVy += Math.sin(hitAngle) * knockback;
@@ -655,7 +694,7 @@ export class ArenaGameLoop {
     }
 
     // Hitstop (~35–50ms) e screen shake proporcional ao dano/impacto
-    if (opts?.heavy || opts?.isCrit || target.hp <= 0) {
+    if (opts?.heavy || opts?.isCrit || mult >= 2 || target.hp <= 0) {
       this.state.hitstopTimer = Math.max(this.state.hitstopTimer, target.hp <= 0 ? 0.055 : 0.038);
     }
     const shakeStrength = clamp(damage / 28, 0.22, 0.95);
@@ -665,8 +704,38 @@ export class ArenaGameLoop {
       spawnGroundDecal(this.state, target.x, target.y + 6, opts.heavy ? 34 : 24, opts.decal);
     }
 
-    spawnImpactBurst(this.state, target.x, target.y, target.side === 'PLAYER' ? '#fb7185' : '#fde047', opts?.heavy ? 18 : 11);
-    spawnDamagePopup(this.state, target.x, target.y, damage, Boolean(opts?.isCrit), target.side === 'PLAYER');
+    const burstColor =
+      mult >= 2 ? '#4ade80' : target.side === 'PLAYER' ? '#fb7185' : '#fde047';
+    spawnImpactBurst(this.state, target.x, target.y, burstColor, opts?.heavy || mult >= 2 ? 18 : 11);
+    spawnDamagePopup(
+      this.state,
+      target.x,
+      target.y,
+      damage,
+      Boolean(opts?.isCrit),
+      target.side === 'PLAYER',
+      mult
+    );
+
+    if (mult >= 2) {
+      spawnStatusText(
+        this.state,
+        target.x,
+        target.y - 60,
+        mult >= 4 ? 'SUPER EFETIVO 4x!' : 'SUPER EFETIVO!',
+        '#4ade80',
+        0.92
+      );
+    } else if (mult <= 0.5) {
+      spawnStatusText(
+        this.state,
+        target.x,
+        target.y - 60,
+        'POUCO EFETIVO',
+        '#94a3b8',
+        0.8
+      );
+    }
 
     if (target.hp <= 0) {
       triggerFaintAnim(target);
@@ -904,6 +973,7 @@ export class ArenaGameLoop {
             vy: Math.sin(opts.angle) * opts.speed,
             radius: opts.radius,
             damage: opts.damage,
+            typeMultiplier: opts.typeMultiplier,
             color: opts.color,
             glowColor: opts.glowColor,
             knockback: opts.knockback,
@@ -1097,7 +1167,10 @@ export class ArenaGameLoop {
 
       if (hit) {
         const hitAngle = Math.atan2(target.y - t.y, target.x - t.x);
-        this.applyDamage(target, t.damage, hitAngle, t.knockback, { heavy: true });
+        this.applyDamage(target, t.damage, hitAngle, t.knockback, {
+          heavy: true,
+          typeMultiplier: t.typeMultiplier,
+        });
       }
 
       spawnImpactBurst(s, t.x, t.y, '#ef4444', 16);
@@ -1145,6 +1218,7 @@ export class ArenaGameLoop {
           isCrit: proj.isCrit,
           heavy: proj.heavy || proj.isUltimate,
           decal: proj.isUltimate ? 'SCORCH' : proj.heavy ? 'CRATER' : undefined,
+          typeMultiplier: proj.typeMultiplier,
         });
         if (proj.owner === 'PLAYER' && proj.ultGain > 0) {
           s.ultimateCharge = Math.min(100, s.ultimateCharge + proj.ultGain);
@@ -1159,6 +1233,16 @@ export class ArenaGameLoop {
     const pExp = s.player.pokemon.exp ?? expForLevel(s.player.pokemon.level);
     const expProg = getLevelExpProgress(s.player.pokemon.level, pExp);
     const atkSpeed = computeAttackSpeedFactor(s.player.pokemon.speed);
+    const defTypes = [
+      s.opponent.pokemon.species.type_primary,
+      s.opponent.pokemon.species.type_secondary,
+    ];
+    const primaryType = s.player.pokemon.species.type_primary;
+    const secondaryType = s.player.pokemon.species.type_secondary || primaryType;
+    const ultType = this.pickUltimateAttackType(s.player, s.opponent);
+    const primaryMult = getTypeMultiplier(primaryType, defTypes);
+    const secondaryMult = getTypeMultiplier(secondaryType, defTypes);
+    const ultMult = getTypeMultiplier(ultType, defTypes);
 
     this.callbacks.onHudUpdate({
       elapsedSeconds: s.elapsed,
@@ -1207,17 +1291,21 @@ export class ArenaGameLoop {
           key: 'LMB',
           keyLabel: 'LMB',
           name: 'DISPARO',
-          typeColor: '#34d399',
+          typeColor: getTypeColor(primaryType),
           cooldown: s.cooldowns.lmb,
           maxCooldown: LMB_COOLDOWN / atkSpeed,
+          effectivenessMultiplier: primaryMult,
         },
         {
           key: 'RMB',
           keyLabel: 'RMB',
           name: 'ESFERA',
-          typeColor: '#c084fc',
+          typeColor: s.player.pokemon.species.type_secondary
+            ? getTypeColor(secondaryType)
+            : '#c084fc',
           cooldown: s.cooldowns.rmb,
           maxCooldown: RMB_COOLDOWN / atkSpeed,
+          effectivenessMultiplier: secondaryMult,
         },
         {
           key: 'Q',
@@ -1226,6 +1314,7 @@ export class ArenaGameLoop {
           typeColor: '#06b6d4',
           cooldown: s.cooldowns.q,
           maxCooldown: Q_COOLDOWN / atkSpeed,
+          effectivenessMultiplier: primaryMult,
         },
         {
           key: 'E',
@@ -1235,10 +1324,12 @@ export class ArenaGameLoop {
           cooldown: 0,
           maxCooldown: 1,
           charge: Math.floor(s.ultimateCharge),
+          effectivenessMultiplier: ultMult,
         },
       ],
       statusMessage: null,
       expRewards: s.expRewards.length > 0 ? s.expRewards : undefined,
+      pendingEvolutions: s.pendingEvolutions.length > 0 ? s.pendingEvolutions : undefined,
     });
   }
 }

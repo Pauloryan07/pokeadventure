@@ -111,6 +111,44 @@ export interface StatGains {
   speed: number;
 }
 
+export interface PokemonStatsSnapshot {
+  max_hp: number;
+  attack: number;
+  defense: number;
+  sp_attack: number;
+  sp_defense: number;
+  speed: number;
+}
+
+export interface PendingEvolution {
+  pokemonId: number;
+  currentName: string;
+  currentSpeciesName: string;
+  currentPokedexNumber: number;
+  currentSpriteUrl: string;
+  targetSpecies: PokemonSpecies;
+  targetPokedexNumber: number;
+  targetName: string;
+  targetSpriteUrl: string;
+  minLevel: number;
+  level: number;
+  statsBefore: PokemonStatsSnapshot;
+  statsAfter: PokemonStatsSnapshot;
+  statGains: StatGains;
+}
+
+export interface EvolutionConfirmResponse {
+  evolvedPokemon: PlayerPokemon;
+  previousName: string;
+  previousSpeciesName: string;
+  previousPokedexNumber: number;
+  statsBefore: PokemonStatsSnapshot;
+  statsAfter: PokemonStatsSnapshot;
+  statGains: StatGains;
+  nextEvolution: PendingEvolution | null;
+  team: PlayerPokemon[];
+}
+
 export interface ExpRewardSummary {
   pokemonId: number;
   nickname: string;
@@ -136,6 +174,7 @@ export interface BattleStateDTO {
   mustSwitch: boolean;
   turnEvents?: TurnEvent[];
   expRewards?: ExpRewardSummary[];
+  pendingEvolutions?: PendingEvolution[];
 }
 
 export interface StartBattleParams {

@@ -1,4 +1,5 @@
 import { OpponentType, PokemonSpecies, StatGains } from '../models/types.js';
+import { getTypeMultiplier } from './typeEffectiveness.js';
 
 export const MIN_LEVEL = 1;
 export const MAX_LEVEL = 100;
@@ -150,7 +151,8 @@ export function applyExperienceGain(params: {
 }
 
 /**
- * Calcula dano físico/especial simplificado com leve variação aleatória (0.85 a 1.00).
+ * Calcula dano físico/especial com multiplicador de tipos (2x, 0.5x, 1x, 4x, 0.25x)
+ * e leve variação aleatória (0.85 a 1.00).
  * Se o alvo estiver em postura defensiva (usou Defesa na rodada), reduz o dano em 45%.
  */
 export function calculateDamage(params: {
@@ -159,8 +161,18 @@ export function calculateDamage(params: {
   defenderDefense: number;
   movePower: number;
   defenderGuarding?: boolean;
+  attackType?: string;
+  defenderTypes?: Array<string | null | undefined>;
 }): number {
-  const { attackerLevel, attackerAttack, defenderDefense, movePower, defenderGuarding } = params;
+  const {
+    attackerLevel,
+    attackerAttack,
+    defenderDefense,
+    movePower,
+    defenderGuarding,
+    attackType,
+    defenderTypes,
+  } = params;
   if (movePower <= 0) return 0;
 
   const baseDamage =
@@ -170,6 +182,8 @@ export function calculateDamage(params: {
 
   const variance = 0.85 + Math.random() * 0.15;
   const guardMultiplier = defenderGuarding ? 0.55 : 1;
+  const typeMultiplier =
+    attackType && defenderTypes ? getTypeMultiplier(attackType, defenderTypes) : 1.0;
 
-  return Math.max(1, Math.floor(baseDamage * variance * guardMultiplier));
+  return Math.max(1, Math.floor(baseDamage * variance * guardMultiplier * typeMultiplier));
 }

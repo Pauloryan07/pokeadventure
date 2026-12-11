@@ -5,6 +5,7 @@ import {
   Gender,
   Move,
   OpponentType,
+  PendingEvolution,
   PlayerPokemon,
   TurnEvent,
 } from '../models/types.js';
@@ -13,6 +14,7 @@ import { inventoryRepository } from '../repositories/inventory.repository.js';
 import { moveRepository } from '../repositories/move.repository.js';
 import { pokemonRepository } from '../repositories/pokemon.repository.js';
 import { speciesRepository } from '../repositories/species.repository.js';
+import { evolutionService } from './evolution.service.js';
 import { pokeApiService } from './pokeapi.service.js';
 import { AppError } from '../utils/errors.js';
 import {
@@ -22,6 +24,7 @@ import {
   calculatePokemonStats,
   expForLevel,
 } from '../utils/stats.js';
+import { getEffectivenessLogSuffix, getTypeMultiplier } from '../utils/typeEffectiveness.js';
 
 export interface StartBattleInput {
   playerTrainerId?: number;
@@ -180,7 +183,8 @@ export class BattleService {
     battleId: number,
     trainerId?: number,
     turnEvents?: TurnEvent[],
-    expRewards?: ExpRewardSummary[]
+    expRewards?: ExpRewardSummary[],
+    pendingEvolutions?: PendingEvolution[]
   ): Promise<BattleStateDTO> {
     const battle = await battleRepository.findById(battleId);
     if (!battle) {
@@ -226,6 +230,8 @@ export class BattleService {
       mustSwitch,
       turnEvents,
       expRewards,
+      pendingEvolutions:
+        pendingEvolutions && pendingEvolutions.length > 0 ? pendingEvolutions : undefined,
     };
   }
 
@@ -251,6 +257,7 @@ export class BattleService {
 
     const turnNumber = battle.current_turn;
     const events: TurnEvent[] = [];
+    const pendingEvolutions: PendingEvolution[] = [];
 
     const recordEvent = async (ev: TurnEvent) => {
       events.push(ev);
@@ -291,7 +298,7 @@ export class BattleService {
         opponentHpAfter: activeOpponent.current_hp,
       });
 
-      return this.getBattleState(battle.id, trainerId, events);
+      return this.getBattleState(battle.id, trainerId, events, undefined, pendingEvolutions);
     }
 
     const opponentMove = this.pickOpponentMove(moves);
@@ -357,6 +364,12 @@ export class BattleService {
         speed: prog.newStats.speed,
       });
       activePlayer = (await pokemonRepository.findById(activePlayer!.id)) ?? activePlayer;
+      if (prog.leveledUp && activePlayer) {
+        const evo = await evolutionService.checkPendingEvolution(activePlayer);
+        if (evo && !pendingEvolutions.some((e) => e.pokemonId === evo.pokemonId)) {
+          pendingEvolutions.push(evo);
+        }
+      }
       await recordEvent({
         actor: 'SYSTEM',
         actionType: 'SYSTEM',
@@ -429,22 +442,31 @@ export class BattleService {
       }
 
       const isSpecial = move.category === 'SPECIAL';
+      const defenderTypes = [defender.species.type_primary, defender.species.type_secondary];
+      const attackType =
+        move.type && move.type.toLowerCase() !== 'normal'
+          ? move.type
+          : attacker.species.type_primary;
+      const typeMultiplier = getTypeMultiplier(attackType, defenderTypes);
       const damage = calculateDamage({
         attackerLevel: attacker.level,
         attackerAttack: isSpecial ? attacker.sp_attack : attacker.attack,
         defenderDefense: isSpecial ? defender.sp_defense : defender.defense,
         movePower: move.power,
         defenderGuarding,
+        attackType,
+        defenderTypes,
       });
 
       const newHp = Math.max(0, defender.current_hp - damage);
       defender.current_hp = newHp;
       await pokemonRepository.updateHp(defender.id, newHp);
 
+      const effectivenessSuffix = getEffectivenessLogSuffix(typeMultiplier);
       await recordEvent({
         actor,
         actionType: 'FIGHT',
-        message: `${attacker.nickname} usou ${move.name}! Causou ${damage} de dano.`,
+        message: `${attacker.nickname} usou ${move.name}! Causou ${damage} de dano.${effectivenessSuffix}`,
         damage,
         target: targetSide,
         playerHpAfter: activePlayer!.current_hp,
@@ -491,7 +513,7 @@ export class BattleService {
             playerHpAfter: activePlayer.current_hp,
             opponentHpAfter: activeOpponent.current_hp,
           });
-          return this.getBattleState(battle.id, trainerId, events);
+          return this.getBattleState(battle.id, trainerId, events, undefined, pendingEvolutions);
         }
 
         await recordEvent({
@@ -610,7 +632,7 @@ export class BattleService {
             playerHpAfter: activePlayer.current_hp,
             opponentHpAfter: activeOpponent.current_hp,
           });
-          return this.getBattleState(battle.id, trainerId, events);
+          return this.getBattleState(battle.id, trainerId, events, undefined, pendingEvolutions);
         }
 
         await recordEvent({
@@ -665,7 +687,7 @@ export class BattleService {
       });
     }
 
-    return this.getBattleState(battle.id, trainerId, events);
+    return this.getBattleState(battle.id, trainerId, events, undefined, pendingEvolutions);
   }
 
   async finishBattle(
@@ -719,6 +741,7 @@ export class BattleService {
 
     // Calcula e persiste EXP + Level Up (Gen 3 / FireRed) apenas uma vez ao encerrar batalha ONGOING
     const expRewards: ExpRewardSummary[] = [];
+    const pendingEvolutions: PendingEvolution[] = [];
     if (wasOngoing) {
       const activeOpp = await pokemonRepository.findById(battle.active_opponent_pokemon_id);
       const opponentTeam =
@@ -790,6 +813,16 @@ export class BattleService {
           speed: prog.newStats.speed,
         });
 
+        if (prog.leveledUp) {
+          const updatedTarget = await pokemonRepository.findById(target.id);
+          if (updatedTarget) {
+            const pendingEvo = await evolutionService.checkPendingEvolution(updatedTarget);
+            if (pendingEvo) {
+              pendingEvolutions.push(pendingEvo);
+            }
+          }
+        }
+
         expRewards.push({
           pokemonId: target.id,
           nickname: target.nickname,
@@ -837,7 +870,7 @@ export class BattleService {
       message: input.summary || defaultMsg,
     });
 
-    return this.getBattleState(battle.id, trainerId, undefined, expRewards);
+    return this.getBattleState(battle.id, trainerId, undefined, expRewards, pendingEvolutions);
   }
 
   private pickOpponentMove(moves: Move[]): Move {

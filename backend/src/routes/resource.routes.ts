@@ -12,3 +12,8 @@ resourceRouter.post('/team/heal', (req, res, next) => resourceController.healTea
 resourceRouter.get('/inventory', (req, res, next) => resourceController.getInventory(req, res, next));
 resourceRouter.get('/starter/status', (req, res, next) => resourceController.getStarterStatus(req, res, next));
 resourceRouter.post('/starter/choose', (req, res, next) => resourceController.chooseStarter(req, res, next));
+resourceRouter.get('/evolutions/pending', (req, res, next) => resourceController.getPendingEvolutions(req, res, next));
+resourceRouter.get('/evolutions/species/:pokedexNumber', (req, res, next) =>
+  resourceController.getSpeciesEvolutions(req, res, next)
+);
+resourceRouter.post('/pokemons/:id/evolve', (req, res, next) => resourceController.evolvePokemon(req, res, next));

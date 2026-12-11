@@ -1,3 +1,10 @@
+import { getCachedOrPrimaryDisplaySprite } from '../spriteStandard';
+import {
+  formatMultiplierBadge,
+  formatPokemonTypePT,
+  getEffectivenessTier,
+  getTypePalette,
+} from '../typeEffectiveness';
 import { ExpRewardSummary } from '../types';
 import { expForLevel, getLevelExpProgress } from './progression';
 import { AbilitySlotState, ArenaHudSnapshot } from './types';
@@ -17,26 +24,12 @@ function formatClock(seconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-const TYPE_BG: Record<string, string> = {
-  normal: '#57534e',
-  fire: '#c2410c',
-  water: '#0369a1',
-  grass: '#15803d',
-  electric: '#a16207',
-  bug: '#4d7c0f',
-  flying: '#0284c7',
-  poison: '#7e22ce',
-  ground: '#92400e',
-  rock: '#57534e',
-  psychic: '#be185d',
-  ghost: '#4338ca',
-  fighting: '#b91c1c',
-  dark: '#334155',
-  fairy: '#be185d',
-};
-
 function typeBg(typeName: string): string {
-  return TYPE_BG[typeName.toLowerCase()] || '#1f3a34';
+  return getTypePalette(typeName).bg;
+}
+
+function typeLabelPT(typeName: string): string {
+  return formatPokemonTypePT(typeName).toUpperCase();
 }
 
 function dualLayerHpHtml(hp: number, trailHp: number, maxHp: number): string {
@@ -166,6 +159,13 @@ export class BattleHud {
           ? 100 - ultPct
           : Math.min(100, (ab.cooldown / Math.max(0.01, ab.maxCooldown)) * 100);
 
+        const effMult = ab.effectivenessMultiplier;
+        const effTier = effMult !== undefined ? getEffectivenessTier(effMult) : 'NORMAL';
+        const effBadgeHtml =
+          effMult !== undefined && effTier !== 'NORMAL'
+            ? `<span class="th-eff-pill th-eff-pill--${effTier.toLowerCase()}">${formatMultiplierBadge(effMult)}</span>`
+            : '';
+
         return `
           <div class="th-ab-slot ${ready ? 'is-ready' : 'is-cooling'} ${isUlt && ready ? 'is-ult-ready' : ''}" style="--ab-accent:${ab.typeColor}">
             <div class="th-ab-bar-accent"></div>
@@ -175,12 +175,20 @@ export class BattleHud {
                 ${isUlt ? `${ultPct}%` : ab.cooldown > 0.05 ? `${ab.cooldown.toFixed(1)}s` : 'PRONTO'}
               </span>
             </div>
-            <div class="th-ab-name">${esc(ab.name)}</div>
+            <div class="th-ab-foot">
+              <div class="th-ab-name">${esc(ab.name)}</div>
+              ${effBadgeHtml}
+            </div>
             ${!ready ? `<div class="th-ab-cd" style="height:${cdPct}%"></div>` : ''}
           </div>
         `;
       })
       .join('');
+
+    const pendingEvoById = new Map(
+      (snap.pendingEvolutions ?? []).map((e) => [e.pokemonId, e])
+    );
+    const hasPendingEvolutions = pendingEvoById.size > 0;
 
     const expRewardsHtml =
       snap.status === 'PLAYER_WON' && snap.expRewards && snap.expRewards.length > 0
@@ -190,6 +198,7 @@ export class BattleHud {
               .map((r, idx) => {
                 const startProg = getLevelExpProgress(r.levelBefore, r.expBefore);
                 const g = r.statGains;
+                const pendingEvo = pendingEvoById.get(r.pokemonId);
                 const statCell = (label: string, val: number) =>
                   `<div class="th-stat-gain ${val > 0 ? 'is-up' : ''}"><span>${label}</span><strong>+${val}</strong></div>`;
                 return `
@@ -227,6 +236,11 @@ export class BattleHud {
                         `
                         : ''
                     }
+                    ${
+                      pendingEvo
+                        ? `<div class="th-evo-ready-banner">✦ ${esc(pendingEvo.currentName.toUpperCase())} ESTÁ PRONTO PARA EVOLUIR! ✦</div>`
+                        : ''
+                    }
                   </div>
                 `;
               })
@@ -260,7 +274,7 @@ export class BattleHud {
               ${expRewardsHtml}
               <div class="th-end-actions">
                 <button type="button" class="th-btn th-btn--primary" data-hud-action="return-map">
-                  VOLTAR AO MAPA (ESPACO)
+                  ${hasPendingEvolutions ? 'INICIAR EVOLUÇÃO (ESPAÇO)' : 'VOLTAR AO MAPA (ESPACO)'}
                 </button>
                 <button type="button" class="th-btn th-btn--secondary" data-hud-action="heal-team">
                   CURAR EQUIPE
@@ -271,6 +285,15 @@ export class BattleHud {
         `
         : '';
 
+    const pPortraitUrl = getCachedOrPrimaryDisplaySprite(p.pokemon.species.pokedex_number, {
+      preferAnimated: false,
+      fallbackUrl: p.pokemon.species.sprite_front_url,
+    });
+    const oPortraitUrl = getCachedOrPrimaryDisplaySprite(o.pokemon.species.pokedex_number, {
+      preferAnimated: false,
+      fallbackUrl: o.pokemon.species.sprite_front_url,
+    });
+
     const html = `
       <div class="th-top-row">
         <!-- Topo Esquerdo: Placa Tática Chanfrada do Jogador -->
@@ -278,7 +301,7 @@ export class BattleHud {
           <div class="th-plate-wrap th-plate-wrap--player">
             <div class="th-plate th-plate--player">
               <div class="th-hex-frame" style="--type-bg:${pTypeBg}">
-                <img src="${esc(p.pokemon.species.sprite_front_url)}" alt="${esc(p.pokemon.nickname)}" />
+                <img src="${esc(pPortraitUrl)}" alt="${esc(p.pokemon.nickname)}" />
               </div>
               <div class="th-plate-body">
                 <div class="th-plate-head">
@@ -286,10 +309,10 @@ export class BattleHud {
                   <span class="th-poke-lv">LV.${p.pokemon.level}</span>
                 </div>
                 <div class="th-types">
-                  <span class="th-type-tag" style="background:${pTypeBg}">${esc(p.pokemon.species.type_primary.toUpperCase())}</span>
+                  <span class="th-type-tag" style="background:${pTypeBg}">${esc(typeLabelPT(p.pokemon.species.type_primary))}</span>
                   ${
                     p.pokemon.species.type_secondary
-                      ? `<span class="th-type-tag" style="background:${typeBg(p.pokemon.species.type_secondary)}">${esc(p.pokemon.species.type_secondary.toUpperCase())}</span>`
+                      ? `<span class="th-type-tag" style="background:${typeBg(p.pokemon.species.type_secondary)}">${esc(typeLabelPT(p.pokemon.species.type_secondary))}</span>`
                       : ''
                   }
                 </div>
@@ -338,10 +361,10 @@ export class BattleHud {
                 </div>
                 <div class="th-types th-types--right">
                   ${oppPipsHtml}
-                  <span class="th-type-tag" style="background:${oTypeBg}">${esc(o.pokemon.species.type_primary.toUpperCase())}</span>
+                  <span class="th-type-tag" style="background:${oTypeBg}">${esc(typeLabelPT(o.pokemon.species.type_primary))}</span>
                   ${
                     o.pokemon.species.type_secondary
-                      ? `<span class="th-type-tag" style="background:${typeBg(o.pokemon.species.type_secondary)}">${esc(o.pokemon.species.type_secondary.toUpperCase())}</span>`
+                      ? `<span class="th-type-tag" style="background:${typeBg(o.pokemon.species.type_secondary)}">${esc(typeLabelPT(o.pokemon.species.type_secondary))}</span>`
                       : ''
                   }
                 </div>
@@ -352,7 +375,7 @@ export class BattleHud {
                 </div>
               </div>
               <div class="th-hex-frame th-hex-frame--opp" style="--type-bg:${oTypeBg}">
-                <img src="${esc(o.pokemon.species.sprite_front_url)}" alt="${esc(o.pokemon.nickname)}" />
+                <img src="${esc(oPortraitUrl)}" alt="${esc(o.pokemon.nickname)}" />
               </div>
             </div>
           </div>

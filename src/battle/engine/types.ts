@@ -1,4 +1,10 @@
-import { BattleStatus, ExpRewardSummary, OpponentType, PlayerPokemon } from '../types';
+import {
+  BattleStatus,
+  ExpRewardSummary,
+  OpponentType,
+  PendingEvolution,
+  PlayerPokemon,
+} from '../types';
 
 export type ArenaTheme = 'GRASS' | 'CAVE' | 'ROUTE';
 export type ObstacleKind = 'TREE' | 'LOG' | 'ROCK' | 'PILLAR';
@@ -120,6 +126,7 @@ export interface Projectile {
   vy: number;
   radius: number;
   damage: number;
+  typeMultiplier?: number;
   isCrit?: boolean;
   color: string;
   glowColor: string;
@@ -159,6 +166,7 @@ export interface Telegraph {
   duration: number;
   moveName: string;
   damage: number;
+  typeMultiplier?: number;
   knockback: number;
   color: string;
 }
@@ -218,6 +226,7 @@ export interface AbilitySlotState {
   cooldown: number;
   maxCooldown: number;
   charge?: number; // 0..100 para Ultimate
+  effectivenessMultiplier?: number;
 }
 
 export interface ArenaHudSnapshot {
@@ -247,6 +256,7 @@ export interface ArenaHudSnapshot {
   abilities: AbilitySlotState[];
   statusMessage: string | null;
   expRewards?: ExpRewardSummary[];
+  pendingEvolutions?: PendingEvolution[];
 }
 
 export interface ArenaState {
@@ -298,5 +308,6 @@ export interface ArenaState {
   opponentMoveBannerTimer: number;
   defeatedOpponents: Array<{ opponentPokemonId: number; victorPlayerPokemonId: number }>;
   expRewards: ExpRewardSummary[];
+  pendingEvolutions: PendingEvolution[];
   nextEntityId: number;
 }

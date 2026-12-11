@@ -1,5 +1,7 @@
 import { battleApi } from '../battleApi';
-import { BattleStatus, StartBattleParams } from '../types';
+import { EvolutionOverlay } from '../evolution/EvolutionOverlay';
+import { preloadPokemonDisplaySprite } from '../spriteStandard';
+import { BattleStatus, PendingEvolution, StartBattleParams } from '../types';
 import './arena.css';
 import { BattleHud } from './BattleHud';
 import { ArenaGameLoop } from './gameLoop';
@@ -11,6 +13,7 @@ export interface ArenaStartParams extends StartBattleParams {
 
 export interface ArenaFinishResult {
   status: BattleStatus | 'CANCELLED';
+  evolvedPokedexNumbers?: number[];
 }
 
 export interface ArenaOpenOptions {
@@ -23,11 +26,15 @@ export class BattleArena {
   private root: HTMLElement;
   private loop: ArenaGameLoop | null = null;
   private hud: BattleHud | null = null;
+  private evolutionOverlay = new EvolutionOverlay();
   private onFinishCallback: ((result: ArenaFinishResult) => void) | null = null;
   private lastParams: ArenaStartParams | null = null;
   private lastOptions: ArenaOpenOptions = {};
   private onBattleEndCallback?: (status: BattleStatus) => void;
   private finishedStatus: BattleStatus | null = null;
+  private pendingEvolutions: PendingEvolution[] = [];
+  private finishPersistPromise: Promise<void> | null = null;
+  private closingOrEvolving = false;
   private openSessionId = 0;
   private loopStarted = false;
 
@@ -54,6 +61,9 @@ export class BattleArena {
     this.onFinishCallback = onFinish;
     this.onBattleEndCallback = options.onBattleEnd;
     this.finishedStatus = null;
+    this.pendingEvolutions = [];
+    this.finishPersistPromise = null;
+    this.closingOrEvolving = false;
     this.root.classList.add('is-open');
     this.root.classList.toggle('is-preparing', Boolean(options.hiddenUntilReveal));
     this.root.innerHTML = '';
@@ -114,7 +124,7 @@ export class BattleArena {
     this.hud = new BattleHud(hudLayer, {
       onSwitchPokemon: (id) => this.loop?.switchPlayerPokemon(id),
       onFlee: () => this.loop?.attemptFlee(),
-      onReturnToMap: () => this.close(this.finishedStatus ?? 'CANCELLED'),
+      onReturnToMap: () => void this.close(this.finishedStatus ?? 'CANCELLED'),
       onHealTeam: async () => {
         try {
           const res = await battleApi.healTeam();
@@ -128,24 +138,44 @@ export class BattleArena {
     this.loop = new ArenaGameLoop(canvas, battleData, params.location, params.trainerName, {
       onHudUpdate: (snap) => this.hud?.render(snap),
       onNotice: (msg) => this.hud?.showNotice(msg),
-      onBattleEnd: async (result) => {
+      onBattleEnd: (result) => {
         this.finishedStatus = result.status;
         this.onBattleEndCallback?.(result.status);
-        try {
-          const persisted = await battleApi.finishBattle(battleData.battle.id, {
-            status: result.status === 'ONGOING' ? 'ESCAPED' : result.status,
-            activePlayerPokemonId: result.activePlayerPokemonId,
-            playerTeamHp: result.playerTeamHp,
-            opponentTeamHp: result.opponentTeamHp,
-            defeatedOpponents: result.defeatedOpponents,
-            durationSeconds: result.durationSeconds,
-          });
-          if (persisted.expRewards && persisted.expRewards.length > 0) {
-            this.loop?.applyAuthoritativeRewards(persisted.expRewards);
+        this.finishPersistPromise = (async () => {
+          try {
+            const persisted = await battleApi.finishBattle(battleData.battle.id, {
+              status: result.status === 'ONGOING' ? 'ESCAPED' : result.status,
+              activePlayerPokemonId: result.activePlayerPokemonId,
+              playerTeamHp: result.playerTeamHp,
+              opponentTeamHp: result.opponentTeamHp,
+              defeatedOpponents: result.defeatedOpponents,
+              durationSeconds: result.durationSeconds,
+            });
+            const pendingEvos = persisted.pendingEvolutions ?? [];
+            this.pendingEvolutions = pendingEvos;
+
+            // Pré-carrega sprites FireRed/Emerald das formas evoluídas ainda na tela de vitória
+            for (const evo of pendingEvos) {
+              void preloadPokemonDisplaySprite(evo.currentPokedexNumber, {
+                preferAnimated: true,
+                fallbackUrl: evo.currentSpriteUrl,
+              });
+              void preloadPokemonDisplaySprite(evo.targetPokedexNumber, {
+                preferAnimated: true,
+                fallbackUrl: evo.targetSpriteUrl,
+              });
+            }
+
+            if (
+              (persisted.expRewards && persisted.expRewards.length > 0) ||
+              pendingEvos.length > 0
+            ) {
+              this.loop?.applyAuthoritativeRewards(persisted.expRewards ?? [], pendingEvos);
+            }
+          } catch (err) {
+            console.warn('[BattleArena] Falha ao persistir resultado final:', err);
           }
-        } catch (err) {
-          console.warn('[BattleArena] Falha ao persistir resultado final:', err);
-        }
+        })();
       },
     });
 
@@ -181,7 +211,7 @@ export class BattleArena {
     `;
 
     this.root.querySelector('[data-err-action="close"]')?.addEventListener('click', () => {
-      this.close('CANCELLED');
+      void this.close('CANCELLED');
     });
 
     this.root.querySelector('[data-err-action="heal-retry"]')?.addEventListener('click', async () => {
@@ -202,11 +232,11 @@ export class BattleArena {
   }
 
   private handleGlobalEndKeys = (e: KeyboardEvent): void => {
-    if (!this.isOpen() || !this.finishedStatus) return;
+    if (!this.isOpen() || !this.finishedStatus || this.closingOrEvolving) return;
     if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault();
       e.stopPropagation();
-      this.close(this.finishedStatus);
+      void this.close(this.finishedStatus);
     }
   };
 
@@ -218,14 +248,47 @@ export class BattleArena {
     this.hud = null;
   }
 
-  private close(status: BattleStatus | 'CANCELLED'): void {
+  private async close(status: BattleStatus | 'CANCELLED'): Promise<void> {
+    if (this.closingOrEvolving) return;
+    this.closingOrEvolving = true;
+
+    // Aguarda conclusão do POST /finish para garantir que evoluções pendentes nunca sejam perdidas
+    if (this.finishPersistPromise) {
+      await this.finishPersistPromise.catch(() => {});
+      this.finishPersistPromise = null;
+    }
+
+    const evolutionsToRun = [...this.pendingEvolutions];
+    this.pendingEvolutions = [];
+
     this.cleanupSession();
     this.root.classList.remove('is-open', 'is-preparing');
     this.root.innerHTML = '';
     this.finishedStatus = null;
     this.onBattleEndCallback = undefined;
+
+    const evolvedPokedexNumbers: number[] = [];
+    if (evolutionsToRun.length > 0 && status !== 'CANCELLED') {
+      try {
+        const outcomes = await this.evolutionOverlay.runQueue(evolutionsToRun);
+        for (const out of outcomes) {
+          if (out.evolved && out.response) {
+            evolvedPokedexNumbers.push(out.response.evolvedPokemon.species.pokedex_number);
+          }
+        }
+      } catch (err) {
+        console.warn('[BattleArena] Erro durante sequência de evolução:', err);
+      }
+    }
     const cb = this.onFinishCallback;
     this.onFinishCallback = null;
-    if (cb) cb({ status });
+    this.closingOrEvolving = false;
+    if (cb) {
+      cb({
+        status,
+        evolvedPokedexNumbers:
+          evolvedPokedexNumbers.length > 0 ? evolvedPokedexNumbers : undefined,
+      });
+    }
   }
 }

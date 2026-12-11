@@ -1,9 +1,13 @@
 import './wildEncounterIntro.css';
 
 export interface WildEncounterOptions {
-  kind?: 'WILD' | 'TRAINER';
+  kind?: 'WILD' | 'TRAINER' | 'PLAYER';
   nome: string;
   spriteUrl: string;
+  fallbackSpriteUrl?: string;
+  opponentSpriteUrl?: string;
+  playerAvatarUrl?: string;
+  opponentAvatarUrl?: string;
   message?: string;
   nomeDoJogador: string;
   nomeDoRival: string;
@@ -15,11 +19,9 @@ export interface WildEncounterOptions {
 interface ActiveRun {
   root: HTMLElement;
   active: boolean;
-  menuVisible: boolean;
-  selected: number;
+  versusStarted: boolean;
   timers: Set<() => void>;
   animations: Set<Animation>;
-  onKeydown: (event: KeyboardEvent) => void;
   audio: CinematicAudio | null;
 }
 
@@ -271,23 +273,6 @@ function animate(run: ActiveRun, element: Element, keyframes: Keyframe[], option
   });
 }
 
-function textElement(root: HTMLElement, role: string) {
-  return root.querySelector<HTMLElement>(`[data-role="${role}"]`)!;
-}
-
-function typeText(run: ActiveRun, text: string, target: HTMLElement): Promise<boolean> {
-  target.textContent = '';
-  return (async () => {
-    for (let i = 0; i < text.length; i++) {
-      if (!run.active) return false;
-      target.textContent += text[i];
-      if (run.audio && i % 2 === 0) run.audio.typing();
-      if (!await wait(run, 38)) return false;
-    }
-    return true;
-  })();
-}
-
 function makeMarkup(): HTMLElement {
   const root = document.createElement('div');
   root.className = 'wild-encounter';
@@ -300,19 +285,17 @@ function makeMarkup(): HTMLElement {
       <div class="wild-encounter__sky"></div><div class="wild-encounter__field"></div>
       <div class="wild-encounter__platform"></div><div class="wild-encounter__player-platform"></div>
       <div class="wild-encounter__slot"><img data-role="sprite" alt=""></div>
-      <div class="wild-encounter__dialog"><span data-role="dialogue"></span></div>
-      <nav class="wild-encounter__commands" aria-label="Ações do encontro" hidden>
-        <button type="button" data-action="battle" aria-pressed="true">BATALHAR</button>
-        <button type="button" data-action="run" aria-pressed="false">CORRER</button>
-      </nav>
     </section>
     <section class="wild-encounter__versus" aria-hidden="true">
       <div class="wild-encounter__versus-shake">
         <div class="wild-encounter__side wild-encounter__side--blue"><div class="wild-encounter__stripes"></div></div>
         <div class="wild-encounter__side wild-encounter__side--red"><div class="wild-encounter__stripes"></div></div>
         <span class="wild-encounter__tag wild-encounter__tag--left">DESAFIANTE</span>
+        <img class="wild-encounter__portrait wild-encounter__portrait--left" data-role="player-avatar" alt="Foto do desafiante" />
         <span class="wild-encounter__name wild-encounter__name--left" data-role="player-name"></span>
         <span class="wild-encounter__tag wild-encounter__tag--right">ADVERSÁRIO</span>
+        <img class="wild-encounter__portrait wild-encounter__portrait--right" data-role="opponent-avatar" alt="Foto do adversário" />
+        <img class="wild-encounter__opponent-sprite" data-role="opponent-sprite" alt="Pokémon adversário" hidden />
         <span class="wild-encounter__name wild-encounter__name--right" data-role="rival-name"></span>
         <strong class="wild-encounter__vs">VS</strong>
       </div>
@@ -338,7 +321,6 @@ function cleanup(run: ActiveRun) {
   run.timers.clear();
   run.animations.forEach((animation) => animation.cancel());
   run.animations.clear();
-  document.removeEventListener('keydown', run.onKeydown, true);
   run.audio?.dispose();
   run.root.remove();
   if (currentRun === run) currentRun = null;
@@ -365,33 +347,38 @@ export function iniciarEncontro(options: WildEncounterOptions): { cancelar: () =
   const run: ActiveRun = {
     root,
     active: true,
-    menuVisible: false,
-    selected: 0,
+    versusStarted: false,
     timers: new Set(),
     animations: new Set(),
-    onKeydown: () => undefined,
     audio: audioContext ? new CinematicAudio(audioContext) : null,
   };
   currentRun = run;
   const spriteImage = root.querySelector<HTMLImageElement>('[data-role="sprite"]')!;
   spriteImage.alt = options.nome;
-  spriteImage.classList.toggle('is-trainer', options.kind === 'TRAINER');
+  spriteImage.classList.toggle('is-trainer', options.kind === 'TRAINER' || options.kind === 'PLAYER');
   mostrarSprite(options.spriteUrl);
 
-  const flash = textElement(root, 'dialogue').closest('.wild-encounter')!.querySelector('.wild-encounter__flash')!;
+  const flash = root.querySelector<HTMLElement>('.wild-encounter__flash')!;
   const scene = root.querySelector<HTMLElement>('.wild-encounter__scene')!;
   const slot = root.querySelector<HTMLElement>('.wild-encounter__slot')!;
-  const dialogue = textElement(root, 'dialogue');
-  const commands = root.querySelector<HTMLElement>('.wild-encounter__commands')!;
-  const buttons = Array.from(commands.querySelectorAll<HTMLButtonElement>('button'));
   const muteButton = root.querySelector<HTMLButtonElement>('.wild-encounter__mute')!;
   const versus = root.querySelector<HTMLElement>('.wild-encounter__versus')!;
-  const escapeMessage = root.querySelector<HTMLElement>('.wild-encounter__escape')!;
-  if (options.kind === 'TRAINER') {
-    root.setAttribute('aria-label', 'Desafio de treinador');
-    buttons[1].textContent = 'VOLTAR';
-    escapeMessage.textContent = 'DESAFIO CANCELADO';
-  }
+  const playerAvatar = root.querySelector<HTMLImageElement>('[data-role="player-avatar"]')!;
+  const opponentAvatar = root.querySelector<HTMLImageElement>('[data-role="opponent-avatar"]')!;
+  const opponentSprite = root.querySelector<HTMLImageElement>('[data-role="opponent-sprite"]')!;
+  const isPokemonEncounter = options.kind !== 'TRAINER' && options.kind !== 'PLAYER';
+  root.classList.toggle('is-pokemon', isPokemonEncounter);
+  root.setAttribute('aria-label', isPokemonEncounter ? 'Encontro com Pokémon' : options.kind === 'PLAYER' ? 'Desafio de jogador' : 'Desafio de treinador');
+  playerAvatar.src = options.playerAvatarUrl ?? '/assets/profile-avatars/avatar-01.png';
+  playerAvatar.alt = `Foto de ${options.nomeDoJogador || 'Treinador'}`;
+  opponentAvatar.hidden = isPokemonEncounter;
+  if (!isPokemonEncounter && options.opponentAvatarUrl) opponentAvatar.src = options.opponentAvatarUrl;
+  opponentSprite.hidden = !isPokemonEncounter;
+  opponentSprite.src = options.opponentSpriteUrl ?? options.spriteUrl;
+  opponentSprite.onerror = () => {
+    opponentSprite.onerror = null;
+    opponentSprite.src = options.fallbackSpriteUrl ?? options.spriteUrl;
+  };
 
   muteButton.textContent = muted ? 'SOM: MUDO' : 'SOM: LIGADO';
   muteButton.setAttribute('aria-label', muted ? 'Ativar áudio' : 'Silenciar áudio');
@@ -403,40 +390,18 @@ export function iniciarEncontro(options: WildEncounterOptions): { cancelar: () =
     muteButton.setAttribute('aria-label', muted ? 'Ativar áudio' : 'Silenciar áudio');
   });
 
-  const choose = (index: number) => {
-    run.selected = (index + buttons.length) % buttons.length;
-    buttons.forEach((button, buttonIndex) => {
-      button.setAttribute('aria-pressed', String(buttonIndex === run.selected));
-      button.classList.toggle('is-selected', buttonIndex === run.selected);
-    });
-  };
-  buttons[0].addEventListener('click', () => void startVersus());
-  buttons[1].addEventListener('click', () => void escape());
-  run.onKeydown = (event) => {
-    if (!run.active || !run.menuVisible) return;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') { event.preventDefault(); choose(run.selected + 1); }
-    else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') { event.preventDefault(); choose(run.selected - 1); }
-    else if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      if (run.selected === 0) void startVersus();
-      else void escape();
-    }
-  };
-  document.addEventListener('keydown', run.onKeydown, true);
-
   async function startVersus() {
-    if (!run.active || !run.menuVisible) return;
-    run.menuVisible = false;
+    if (!run.active || run.versusStarted) return;
+    run.versusStarted = true;
     if (audioContext?.state === 'suspended') void audioContext.resume();
     run.audio?.versus();
-    commands.hidden = true;
     scene.style.display = 'none';
     scene.setAttribute('aria-hidden', 'true');
     versus.style.display = 'block';
     versus.setAttribute('aria-hidden', 'false');
     root.classList.add('is-versus');
-    textElement(root, 'player-name').textContent = options.nomeDoJogador || 'Treinador';
-    textElement(root, 'rival-name').textContent = options.nomeDoRival || options.nome;
+    root.querySelector<HTMLElement>('[data-role="player-name"]')!.textContent = options.nomeDoJogador || 'Treinador';
+    root.querySelector<HTMLElement>('[data-role="rival-name"]')!.textContent = options.nomeDoRival || options.nome;
     void versus.offsetWidth;
     versus.classList.add('is-playing');
     await animate(run, flash, [{ opacity: 0 }, { opacity: 1 }], { duration: 90, fill: 'forwards' });
@@ -453,18 +418,6 @@ export function iniciarEncontro(options: WildEncounterOptions): { cancelar: () =
     if (await wait(run, 2800)) finish(run, 'battle', options);
   }
 
-  async function escape() {
-    if (!run.active || !run.menuVisible) return;
-    run.menuVisible = false;
-    if (audioContext?.state === 'suspended') void audioContext.resume();
-    run.audio?.escape();
-    commands.hidden = true;
-    scene.style.display = 'none';
-    escapeMessage.hidden = false;
-    await wait(run, 3000);
-    if (run.active) finish(run, 'run', options);
-  }
-
   void (async () => {
     run.audio?.encounterFlash();
     if (!await animate(run, flash, [{ opacity: 0 }, { opacity: 1 }], { duration: 700, easing: 'ease-in', fill: 'forwards' })) return;
@@ -474,16 +427,8 @@ export function iniciarEncontro(options: WildEncounterOptions): { cancelar: () =
     run.audio?.appear();
     slot.classList.add('is-entering');
     if (!await animate(run, flash, [{ opacity: 1 }, { opacity: 0 }], { duration: 1000, easing: 'ease-out', fill: 'forwards' })) return;
-    if (!await wait(run, 420)) return;
-    const introduction = options.message
-      ?? (options.kind === 'TRAINER' ? `${options.nome} quer batalhar!` : `Um ${options.nome} selvagem apareceu!`);
-    if (!await typeText(run, introduction, dialogue)) return;
-    if (!await wait(run, 700)) return;
-    if (!await typeText(run, 'O que voce vai fazer?', dialogue)) return;
-    run.menuVisible = true;
-    commands.hidden = false;
-    choose(0);
-    buttons[0].focus({ preventScroll: true });
+    if (!await wait(run, 620)) return;
+    await startVersus();
   })();
 
   return { cancelar: () => cleanup(run) };
