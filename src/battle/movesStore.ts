@@ -152,7 +152,7 @@ export function ensurePokemonMoves(pokemon: PlayerPokemon): PokemonMovesState {
     return fresh;
   }
 
-  const fixedEquipped = normalizeFixedSlots(existing.equipped);
+  const fixedEquipped: (PokemonMoveSlot | null)[] = normalizeFixedSlots(existing.equipped);
   const unlockedSet = new Set(existing.unlocked.filter((id) => Boolean(getMoveById(id))));
   for (const slot of fixedEquipped) {
     if (slot) unlockedSet.add(slot.moveId);
@@ -169,7 +169,7 @@ export function ensurePokemonMoves(pokemon: PlayerPokemon): PokemonMovesState {
     }
   }
 
-  if (fixedEquipped.every((s) => s === null)) {
+  if (fixedEquipped.every((s): boolean => s === null)) {
     fixedEquipped[0] = createSlot(shouldUnlockIds[0] ?? 'tackle');
   }
 
