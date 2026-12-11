@@ -143,6 +143,18 @@ export interface UpdateProgressionInput {
   speed: number;
 }
 
+export interface EvolvePokemonInput {
+  species_id: number;
+  nickname: string;
+  current_hp: number;
+  max_hp: number;
+  attack: number;
+  defense: number;
+  sp_attack: number;
+  sp_defense: number;
+  speed: number;
+}
+
 export class PokemonRepository {
   async create(input: CreatePokemonInput): Promise<PlayerPokemon> {
     const result = await execute(
@@ -229,6 +241,41 @@ export class PokemonRepository {
         id,
       ]
     );
+  }
+
+  async evolvePokemon(id: number, input: EvolvePokemonInput): Promise<PlayerPokemon> {
+    await execute(
+      `UPDATE player_pokemons
+       SET species_id = ?,
+           nickname = ?,
+           current_hp = ?,
+           max_hp = ?,
+           attack = ?,
+           defense = ?,
+           sp_attack = ?,
+           sp_defense = ?,
+           speed = ?,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [
+        input.species_id,
+        input.nickname,
+        Math.max(0, Math.min(Math.floor(input.max_hp), Math.floor(input.current_hp))),
+        Math.max(1, Math.floor(input.max_hp)),
+        Math.max(1, Math.floor(input.attack)),
+        Math.max(1, Math.floor(input.defense)),
+        Math.max(1, Math.floor(input.sp_attack)),
+        Math.max(1, Math.floor(input.sp_defense)),
+        Math.max(1, Math.floor(input.speed)),
+        id,
+      ]
+    );
+
+    const updated = await this.findById(id);
+    if (!updated) {
+      throw new Error(`Pokémon #${id} não encontrado após evolução.`);
+    }
+    return updated;
   }
 
   async setActiveForTrainer(trainerId: number, pokemonId: number): Promise<void> {

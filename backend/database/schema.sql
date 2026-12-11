@@ -123,3 +123,25 @@ CREATE TABLE IF NOT EXISTS trainer_progress (
   starter_chosen_at TEXT NULL,
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 8. Tabela de Evoluções (regras locais garantidas + cache automático da PokéAPI)
+CREATE TABLE IF NOT EXISTS pokemon_evolutions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  from_pokedex_number INTEGER NOT NULL,
+  to_pokedex_number INTEGER NOT NULL,
+  to_species_name TEXT NOT NULL,
+  min_level INTEGER NOT NULL,
+  source TEXT NOT NULL DEFAULT 'LOCAL' CHECK (source IN ('LOCAL', 'POKEAPI')),
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (from_pokedex_number, to_pokedex_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_pokemon_evolutions_from ON pokemon_evolutions(from_pokedex_number);
+
+-- 9. Cache de consulta de cadeia evolutiva da PokéAPI (evita chamadas repetidas para espécies sem evolução por nível)
+CREATE TABLE IF NOT EXISTS pokemon_evolution_cache (
+  pokedex_number INTEGER PRIMARY KEY,
+  has_level_evolution INTEGER NOT NULL DEFAULT 0,
+  fetched_at TEXT DEFAULT CURRENT_TIMESTAMP
+);

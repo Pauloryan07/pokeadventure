@@ -6,6 +6,7 @@ import { moveRepository } from '../repositories/move.repository.js';
 import { pokemonRepository } from '../repositories/pokemon.repository.js';
 import { speciesRepository } from '../repositories/species.repository.js';
 import { trainerProgressRepository } from '../repositories/trainerProgress.repository.js';
+import { evolutionService } from '../services/evolution.service.js';
 import { pokeApiService } from '../services/pokeapi.service.js';
 import { AppError } from '../utils/errors.js';
 import { calculatePokemonStats, expForLevel, STARTER_LEVEL } from '../utils/stats.js';
@@ -13,6 +14,10 @@ import { calculatePokemonStats, expForLevel, STARTER_LEVEL } from '../utils/stat
 const chooseStarterSchema = z.object({
   trainerId: z.number().int().positive().optional(),
   pokedexNumber: z.number().int().positive(),
+});
+
+const evolvePokemonSchema = z.object({
+  targetPokedexNumber: z.number().int().positive().optional(),
 });
 
 export class ResourceController {
@@ -145,6 +150,50 @@ export class ResourceController {
         hasChosenStarter: true,
         starterPokedexNumber: starterSpec.pokedex_number,
         pokemon: created,
+        team,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getPendingEvolutions(req: Request, res: Response, next: NextFunction) {
+    try {
+      const trainerId = Number(req.query.trainerId || 1);
+      const pendingEvolutions = await evolutionService.checkTeamPendingEvolutions(trainerId);
+      res.json({ pendingEvolutions });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getSpeciesEvolutions(req: Request, res: Response, next: NextFunction) {
+    try {
+      const pokedexNumber = Number(req.params.pokedexNumber);
+      if (!Number.isInteger(pokedexNumber) || pokedexNumber <= 0) {
+        throw new AppError('Número da Pokédex inválido.', 400);
+      }
+      const rules = await evolutionService.getEvolutionOptions(pokedexNumber);
+      res.json({ pokedexNumber, rules });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async evolvePokemon(req: Request, res: Response, next: NextFunction) {
+    try {
+      const pokemonId = Number(req.params.id);
+      if (!Number.isInteger(pokemonId) || pokemonId <= 0) {
+        throw new AppError('ID de Pokémon inválido.', 400);
+      }
+      const parsed = evolvePokemonSchema.parse(req.body ?? {});
+      const result = await evolutionService.confirmEvolution(
+        pokemonId,
+        parsed.targetPokedexNumber
+      );
+      const team = await pokemonRepository.findByTrainer(result.evolvedPokemon.trainer_id);
+      res.json({
+        ...result,
         team,
       });
     } catch (err) {

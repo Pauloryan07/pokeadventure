@@ -1,28 +1,12 @@
+import { preloadPokemonDisplaySprite } from '../spriteStandard';
+import { getTypePalette } from '../typeEffectiveness';
 import { BattleStateDTO } from '../types';
 import { sharedThemeRenderer } from './arenaTheme';
 import { computeArenaBounds, resolveArenaTheme } from './obstacles';
 import { sharedPixelAssets } from './pixelArt';
 
-const TYPE_COLORS: Record<string, string> = {
-  normal: '#a8a29e',
-  fire: '#f97316',
-  water: '#38bdf8',
-  grass: '#34d399',
-  electric: '#facc15',
-  bug: '#84cc16',
-  flying: '#7dd3fc',
-  poison: '#c084fc',
-  ground: '#d97706',
-  rock: '#a8a29e',
-  psychic: '#f472b6',
-  ghost: '#818cf8',
-  fighting: '#ef4444',
-  dark: '#64748b',
-  fairy: '#f9a8d4',
-};
-
 export function getTypeAccentColor(typeName: string): string {
-  return TYPE_COLORS[typeName.toLowerCase()] || '#34d399';
+  return getTypePalette(typeName).accent;
 }
 
 function nextFrame(): Promise<void> {
@@ -73,11 +57,19 @@ export async function preloadBattleAssets(
     sharedPixelAssets.getPlayerTrainerSheet() !== null;
 
   if (!alreadyWarm) {
-    // Dispara carregamento e decodificação paralela de treinadores + lutadores ativos
+    // Dispara carregamento e decodificação paralela de treinadores + lutadores ativos + retratos FireRed/Emerald
     const assetLoads = Promise.all([
       sharedPixelAssets.preloadTrainerSheets(),
       sharedPixelAssets.preloadPokemonAsync(playerDex, playerColor),
       sharedPixelAssets.preloadPokemonAsync(oppDex, oppColor),
+      preloadPokemonDisplaySprite(playerDex, {
+        preferAnimated: false,
+        fallbackUrl: activePlayer.species.sprite_front_url,
+      }),
+      preloadPokemonDisplaySprite(oppDex, {
+        preferAnimated: false,
+        fallbackUrl: activeOpp.species.sprite_front_url,
+      }),
     ]);
 
     // Aguarda 1 frame para garantir que a tela de "Carregando..." já pintou antes do bake offscreen

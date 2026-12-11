@@ -604,16 +604,24 @@ export class ArenaRenderer {
       const { drawW, drawH } = this.computeSpriteSize(frame.width, frame.height);
       visualHeight = drawH;
 
+      // Ciclo estilo Pokémon Emerald (2 frames de pulso + leve flutuação) para sprites estáticos FireRed/Emerald
+      const emeraldStep = !fallback.isLocalSheet && a.state !== 'FAINT'
+        ? Math.floor(fighter.animTime * 2.8) % 2
+        : 0;
+      const emeraldSX = emeraldStep === 1 ? 1.035 : 1.0;
+      const emeraldSY = emeraldStep === 1 ? 0.965 : 1.0;
+      const emeraldLiftY = emeraldStep === 1 ? -1.5 : 0;
+
       const shouldFlip = fallback.isLocalSheet
         ? fighter.facingDir === 'right' || (!fighter.flipX && fighter.facingDir !== 'left')
         : fighter.flipX && fighter.facingDir !== 'up';
 
-      ctx.scale((shouldFlip ? -1 : 1) * a.scaleX, a.scaleY);
+      ctx.scale((shouldFlip ? -1 : 1) * a.scaleX * emeraldSX, a.scaleY * emeraldSY);
       const atlas =
         fighter.hitFlashTimer > 0 && fallback.asset.flashSheet
           ? fallback.asset.flashSheet
           : fallback.asset.sheet;
-      ctx.drawImage(atlas, frame.sx, frame.sy, frame.sw, frame.sh, -drawW * 0.5, -drawH, drawW, drawH);
+      ctx.drawImage(atlas, frame.sx, frame.sy, frame.sw, frame.sh, -drawW * 0.5, -drawH + emeraldLiftY, drawW, drawH);
     } else {
       ctx.fillStyle = fighter.hitFlashTimer > 0 ? '#ffffff' : isPlayer ? '#34d399' : '#f43f5e';
       ctx.beginPath();

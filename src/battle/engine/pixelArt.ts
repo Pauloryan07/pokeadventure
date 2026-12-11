@@ -705,7 +705,13 @@ export class PixelArtAssets {
   }
 
   public getCleanPixelSpriteUrl(pokedexNumber: number, back: boolean, fallbackUrl: string): string {
-    if (pokedexNumber > 0 && pokedexNumber <= 386) {
+    // Padrão FireRed/LeafGreen (Gen 1) + Emerald (Gen 2–3) com nitidez 64x64
+    if (pokedexNumber > 0 && pokedexNumber <= 151) {
+      return back
+        ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-iii/firered-leafgreen/back/${pokedexNumber}.png`
+        : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-iii/firered-leafgreen/${pokedexNumber}.png`;
+    }
+    if (pokedexNumber > 151 && pokedexNumber <= 386) {
       return back
         ? `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-iii/emerald/back/${pokedexNumber}.png`
         : `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-iii/emerald/${pokedexNumber}.png`;

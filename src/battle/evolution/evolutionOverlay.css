@@ -1,0 +1,438 @@
+/* ============================================================================
+   POKEADVENTURE — CENA DE EVOLUÇÃO CLÁSSICA GBA (FIRERED / EMERALD)
+   ============================================================================ */
+
+.evo-overlay-root {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 20px 22px;
+  font-family: 'Press Start 2P', monospace;
+  color: #f8fafc;
+  user-select: none;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 44%, #183a36 0%, #0d1f24 44%, #060b10 100%);
+  animation: evo-fade-in 0.28s ease-out;
+}
+
+@keyframes evo-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Faixas pixeladas estilo cinema GBA (topo/rodapé) */
+.evo-scanlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(255, 255, 255, 0.022) 0px,
+    rgba(255, 255, 255, 0.022) 2px,
+    transparent 2px,
+    transparent 4px
+  );
+  z-index: 1;
+}
+
+.evo-fx-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  image-rendering: pixelated;
+  z-index: 2;
+}
+
+.evo-topbar {
+  position: relative;
+  z-index: 5;
+  width: min(740px, 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.evo-stage-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  background: rgba(11, 22, 22, 0.88);
+  border: 2px solid #e5c158;
+  font-size: 8px;
+  color: #fde047;
+  letter-spacing: 0.05em;
+}
+
+.evo-cancel-btn {
+  padding: 6px 11px;
+  background: rgba(20, 29, 34, 0.9);
+  border: 2px solid #64748b;
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 7px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, opacity 0.2s ease;
+}
+
+.evo-cancel-btn:hover {
+  border-color: #fb7185;
+  background: rgba(127, 29, 29, 0.92);
+  color: #fff;
+}
+
+.evo-cancel-btn.is-locked {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ============================================================================
+   PALCO CENTRAL DO SPRITE (64x64 NORMALIZADO + AURA + SILHUETA BRANCA)
+   ============================================================================ */
+.evo-stage {
+  position: relative;
+  z-index: 4;
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.evo-pedestal {
+  position: relative;
+  width: 240px;
+  height: 224px;
+  display: grid;
+  place-items: center;
+}
+
+.evo-ground-ring {
+  position: absolute;
+  bottom: 18px;
+  width: 176px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(110, 231, 183, 0.34) 0%,
+    rgba(56, 189, 248, 0.16) 52%,
+    transparent 76%
+  );
+  border: 2px solid rgba(167, 243, 208, 0.32);
+  box-shadow: 0 0 24px rgba(52, 211, 153, 0.25);
+  transition: transform 0.25s ease, border-color 0.25s ease;
+}
+
+.evo-pedestal.is-charging .evo-ground-ring {
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 36px rgba(255, 255, 255, 0.55);
+  animation: evo-ring-pulse 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes evo-ring-pulse {
+  from { transform: scale(0.96); opacity: 0.75; }
+  to { transform: scale(1.1); opacity: 1; }
+}
+
+.evo-aura {
+  position: absolute;
+  width: 184px;
+  height: 184px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.85) 0%,
+    rgba(186, 230, 253, 0.45) 38%,
+    rgba(52, 211, 153, 0.14) 64%,
+    transparent 76%
+  );
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 0.35s ease, transform 0.35s ease;
+  pointer-events: none;
+}
+
+.evo-aura.is-active {
+  opacity: 0.92;
+  animation: evo-aura-pulse 0.55s ease-in-out infinite alternate;
+}
+
+.evo-aura.is-celebrate {
+  opacity: 0.78;
+  background: radial-gradient(
+    circle,
+    rgba(254, 240, 138, 0.65) 0%,
+    rgba(52, 211, 153, 0.28) 48%,
+    transparent 74%
+  );
+  animation: evo-aura-pulse 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes evo-aura-pulse {
+  from { transform: scale(0.88); }
+  to { transform: scale(1.18); }
+}
+
+/* Container normalizado 64x64 em escala 3x (192x192) para consistência Gen 1–9 */
+.evo-sprite-frame {
+  position: relative;
+  z-index: 3;
+  width: 192px;
+  height: 192px;
+  display: grid;
+  place-items: center;
+  transform-origin: 50% 82%;
+  transition: transform 0.045s linear;
+}
+
+/* Ciclo Emerald 2-frames + squash-and-stretch / flutuação orgânica */
+.evo-sprite-frame.is-emerald-idle {
+  animation: evo-emerald-bounce 0.76s steps(2, end) infinite, evo-emerald-float 1.52s ease-in-out infinite;
+}
+
+@keyframes evo-emerald-bounce {
+  0% { transform: scale(1, 1) translateY(0px); }
+  50% { transform: scale(1.045, 0.955) translateY(2px); }
+  100% { transform: scale(0.975, 1.035) translateY(-3px); }
+}
+
+@keyframes evo-emerald-float {
+  0%, 100% { filter: drop-shadow(0 6px 0 rgba(0, 0, 0, 0.36)); }
+  50% { filter: drop-shadow(0 10px 0 rgba(0, 0, 0, 0.24)); }
+}
+
+.evo-sprite-img {
+  position: absolute;
+  width: 168px;
+  height: 168px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  transition: filter 0.35s ease, opacity 0.04s linear;
+}
+
+.evo-sprite-img.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* Silhueta branca brilhante (brightness(10)) da evolução GBA */
+.evo-sprite-img.is-silhouette {
+  filter: brightness(10) saturate(0) drop-shadow(0 0 12px rgba(255, 255, 255, 0.95));
+}
+
+/* Badges de tipo reveladas após evolução */
+.evo-reveal-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.32s ease, transform 0.32s ease;
+}
+
+.evo-reveal-meta.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.evo-reveal-name {
+  font-size: 11px;
+  color: #fde047;
+  text-shadow: 0 2px 0 #091311;
+}
+
+.evo-reveal-types {
+  display: flex;
+  gap: 6px;
+}
+
+.evo-type-pill {
+  font-size: 7px;
+  padding: 4px 8px;
+  color: #f8fafc;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  text-transform: uppercase;
+}
+
+/* ============================================================================
+   PAINEL DE GANHO DOS 6 ATRIBUTOS (REVELADO NO CLARÃO FINAL)
+   ============================================================================ */
+.evo-stats-panel {
+  width: min(640px, 100%);
+  padding: 12px 14px;
+  background: rgba(13, 25, 23, 0.94);
+  border: 2px solid #e5c158;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  display: none;
+  animation: evo-stats-pop 0.32s ease-out;
+}
+
+.evo-stats-panel.is-visible {
+  display: block;
+}
+
+@keyframes evo-stats-pop {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.evo-stats-title {
+  font-size: 8px;
+  color: #fde047;
+  text-align: center;
+  margin-bottom: 10px;
+}
+
+.evo-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+
+@media (max-width: 560px) {
+  .evo-stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.evo-stat-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: #0a1412;
+  border: 1px solid #2b4741;
+  font-size: 7px;
+}
+
+.evo-stat-cell.is-up {
+  border-color: #34d399;
+}
+
+.evo-stat-label {
+  color: #94a3b8;
+}
+
+.evo-stat-vals {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #f8fafc;
+}
+
+.evo-stat-delta {
+  color: #4ade80;
+}
+
+.evo-stat-delta.is-neg {
+  color: #fb7185;
+}
+
+/* ============================================================================
+   CAIXA DE DIÁLOGO CLÁSSICA GBA
+   ============================================================================ */
+.evo-bottom {
+  position: relative;
+  z-index: 5;
+  width: min(740px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.evo-gba-box {
+  position: relative;
+  min-height: 92px;
+  padding: 16px 20px;
+  background: #f8fafc;
+  color: #1e293b;
+  border: 4px solid #1e3a34;
+  box-shadow:
+    inset 0 0 0 3px #e5c158,
+    0 10px 30px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.evo-gba-text {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.8;
+  color: #0f172a;
+}
+
+.evo-gba-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.evo-gba-hint {
+  font-size: 7px;
+  color: #475569;
+}
+
+.evo-continue-btn {
+  padding: 8px 14px;
+  background: #15803d;
+  border: 2px solid #0f172a;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 8px;
+  cursor: pointer;
+  display: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.evo-continue-btn.is-visible {
+  display: inline-flex;
+}
+
+.evo-continue-btn:hover {
+  background: #16a34a;
+}
+
+.evo-caret {
+  display: inline-block;
+  animation: evo-caret-bob 0.65s ease-in-out infinite alternate;
+}
+
+@keyframes evo-caret-bob {
+  from { transform: translateY(0); }
+  to { transform: translateY(3px); }
+}
+
+/* Clarão branco final em tela cheia */
+.evo-flash-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.62s ease-out;
+}
+
+.evo-flash-curtain.is-flash {
+  opacity: 1;
+  transition: opacity 0.08s ease-in;
+}

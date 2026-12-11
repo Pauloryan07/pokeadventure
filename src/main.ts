@@ -2376,7 +2376,10 @@ class RouteScene extends Phaser.Scene {
         sprite.src = `https://archives.bulbagarden.net/wiki/Special:FilePath/Ani${String(id).padStart(3, '0')}MS.png`;
         sprite.addEventListener('error', () => sprite.remove(), { once: true });
         const name = document.createElement('span');
-        name.textContent = `#${String(id).padStart(3, '0')}  ${SPECIES[id] ?? 'Pokémon'}`;
+        const teamMatch = this.playerTeam.find((p) => p.species.pokedex_number === id);
+        const starterMatch = ALL_STARTER_OPTIONS.find((s) => s.pokedexNumber === id);
+        const dexName = SPECIES[id] ?? teamMatch?.species.name ?? starterMatch?.name ?? 'Pokémon';
+        name.textContent = `#${String(id).padStart(3, '0')}  ${dexName}`;
         row.append(sprite, name);
         content.append(row);
       });
@@ -2515,11 +2518,16 @@ class RouteScene extends Phaser.Scene {
             location: this.location,
           };
 
-    void this.battleOverlay.open(params, () => {
+    void this.battleOverlay.open(params, (result) => {
       this.battleOpen = false;
       document.getElementById('party-indicator')?.classList.remove('is-hidden');
       this.pendingEncounter = null;
       this.lastEncounter = this.time.now;
+      if (result.evolvedPokedexNumbers) {
+        for (const dexNum of result.evolvedPokedexNumbers) {
+          this.discoveredPokemon.add(dexNum);
+        }
+      }
       void this.refreshPartyIndicator();
       this.tweens.resumeAll();
       this.startBackgroundMusic();

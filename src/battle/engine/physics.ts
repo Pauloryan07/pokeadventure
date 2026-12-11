@@ -1,3 +1,4 @@
+import { getTypeMultiplier } from '../typeEffectiveness';
 import { ArenaBounds, Fighter, Obstacle, Projectile } from './types';
 
 export function clamp(value: number, min: number, max: number): number {
@@ -25,17 +26,24 @@ export function computeAttackSpeedFactor(speedStat: number): number {
   return clamp(1 + (speedStat - 10) * 0.012, 0.88, 1.55);
 }
 
+export interface ActionDamageResult {
+  damage: number;
+  typeMultiplier: number;
+}
+
 /**
- * Fórmula de dano em tempo real baseada nos 6 status escalonados pelo nível:
+ * Fórmula de dano em tempo real baseada nos 6 status escalonados pelo nível
+ * e no multiplicador oficial de vantagem/desvantagem de tipos (4x, 2x, 1x, 0.5x, 0.25x):
  * - PHYSICAL: attack vs defense
  * - SPECIAL: sp_attack vs sp_defense
  */
-export function computeActionDamage(params: {
+export function computeActionDamageResult(params: {
   attacker: Fighter;
   defender: Fighter;
   power: number;
   category?: 'PHYSICAL' | 'SPECIAL';
-}): number {
+  attackType?: string;
+}): ActionDamageResult {
   const { attacker, defender, power, category = 'PHYSICAL' } = params;
   const isSpecial = category === 'SPECIAL';
   const offense = Math.max(
@@ -48,9 +56,27 @@ export function computeActionDamage(params: {
   );
   const level = Math.max(1, attacker.pokemon.level);
 
+  const attackType = params.attackType ?? attacker.pokemon.species.type_primary;
+  const typeMultiplier = getTypeMultiplier(attackType, [
+    defender.pokemon.species.type_primary,
+    defender.pokemon.species.type_secondary,
+  ]);
+
   const raw = (((2 * level) / 5 + 2) * power * (offense / mitigation)) / 42 + 2;
   const variance = 0.9 + Math.random() * 0.2;
-  return Math.max(2, Math.round(raw * variance));
+  const damage = Math.max(1, Math.round(raw * variance * typeMultiplier));
+
+  return { damage, typeMultiplier };
+}
+
+export function computeActionDamage(params: {
+  attacker: Fighter;
+  defender: Fighter;
+  power: number;
+  category?: 'PHYSICAL' | 'SPECIAL';
+  attackType?: string;
+}): number {
+  return computeActionDamageResult(params).damage;
 }
 
 /**

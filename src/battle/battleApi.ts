@@ -1,4 +1,10 @@
-import { BattleStateDTO, PlayerPokemon, StartBattleParams } from './types';
+import {
+  BattleStateDTO,
+  EvolutionConfirmResponse,
+  PendingEvolution,
+  PlayerPokemon,
+  StartBattleParams,
+} from './types';
 
 const CONFIGURED_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 const DIRECT_BACKEND_FALLBACK = 'http://localhost:3001';
@@ -142,6 +148,24 @@ export const battleApi = {
     return request<BattleStateDTO>(`/battles/${battleId}/finish`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  getPendingEvolutions(trainerId = 1): Promise<{ pendingEvolutions: PendingEvolution[] }> {
+    return request<{ pendingEvolutions: PendingEvolution[] }>(
+      `/evolutions/pending?trainerId=${trainerId}`
+    );
+  },
+
+  confirmEvolution(
+    pokemonId: number,
+    targetPokedexNumber?: number
+  ): Promise<EvolutionConfirmResponse> {
+    return request<EvolutionConfirmResponse>(`/pokemons/${pokemonId}/evolve`, {
+      method: 'POST',
+      body: JSON.stringify(
+        targetPokedexNumber ? { targetPokedexNumber } : {}
+      ),
     });
   },
 };

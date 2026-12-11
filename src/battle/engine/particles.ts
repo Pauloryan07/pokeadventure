@@ -243,17 +243,46 @@ export function spawnDamagePopup(
   y: number,
   damage: number,
   isCrit: boolean,
-  isPlayerTarget: boolean
+  isPlayerTarget: boolean,
+  typeMultiplier = 1
 ): void {
+  const isSuper = typeMultiplier > 1.01;
+  const isWeak = typeMultiplier < 0.99;
+
+  const multTag =
+    typeMultiplier >= 4
+      ? ' 4x!'
+      : typeMultiplier >= 2
+      ? ' 2x!'
+      : typeMultiplier <= 0.25
+      ? ' 0.25x'
+      : typeMultiplier <= 0.5
+      ? ' 0.5x'
+      : '';
+
+  const color = isCrit
+    ? '#fde047'
+    : isSuper
+    ? isPlayerTarget
+      ? '#fb7185'
+      : '#4ade80'
+    : isWeak
+    ? '#94a3b8'
+    : isPlayerTarget
+    ? '#fb7185'
+    : '#ffffff';
+
+  const scale = isCrit ? 1.3 : isSuper ? 1.18 : isWeak ? 0.86 : 1.0;
+
   state.floatingTexts.push({
     x: x + (Math.random() - 0.5) * 20,
     y: y - 38,
     z: 24,
-    text: isCrit ? `CRIT -${damage}!` : `-${damage}`,
-    color: isCrit ? '#fde047' : isPlayerTarget ? '#fb7185' : '#ffffff',
-    scale: isCrit ? 1.28 : 1.0,
-    life: 0.92,
-    maxLife: 0.92,
+    text: isCrit ? `CRIT -${damage}${multTag}` : `-${damage}${multTag}`,
+    color,
+    scale,
+    life: 0.96,
+    maxLife: 0.96,
   });
 }
 
