@@ -19,6 +19,7 @@ interface JoinedPokemonRow {
   speed: number;
   is_active: number;
   slot_position: number;
+  held_item: string | null;
   s_id: number;
   s_pokedex_number: number;
   s_name: string;
@@ -40,7 +41,7 @@ const BASE_SELECT = `
   SELECT
     p.id, p.trainer_id, p.species_id, p.nickname, p.level, p.exp, p.gender,
     p.current_hp, p.max_hp, p.attack, p.defense, p.sp_attack, p.sp_defense, p.speed,
-    p.is_active, p.slot_position,
+    p.is_active, p.slot_position, p.held_item,
     s.id AS s_id, s.pokedex_number AS s_pokedex_number, s.name AS s_name,
     s.type_primary AS s_type_primary, s.type_secondary AS s_type_secondary,
     s.base_hp AS s_base_hp, s.base_attack AS s_base_attack, s.base_defense AS s_base_defense,
@@ -109,6 +110,7 @@ function mapRow(row: JoinedPokemonRow): PlayerPokemon {
     speed: Number(row.speed),
     is_active: Boolean(row.is_active),
     slot_position: Number(row.slot_position),
+    held_item: row.held_item ? String(row.held_item) : null,
     species,
   };
 }
@@ -211,6 +213,25 @@ export class PokemonRepository {
     await execute(
       `UPDATE player_pokemons SET current_hp = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [safeHp, id]
+    );
+  }
+
+  async giveHeldItem(id: number, trainerId: number, itemName: string): Promise<boolean> {
+    const result = await execute(
+      `UPDATE player_pokemons
+       SET held_item = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND trainer_id = ? AND held_item IS NULL`,
+      [itemName, id, trainerId]
+    );
+    return result.changes > 0;
+  }
+
+  async clearHeldItem(id: number, trainerId: number): Promise<void> {
+    await execute(
+      `UPDATE player_pokemons
+       SET held_item = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND trainer_id = ?`,
+      [id, trainerId]
     );
   }
 

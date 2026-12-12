@@ -112,6 +112,27 @@ export const battleApi = {
     return request<InventoryItem[]>('/inventory');
   },
 
+  useInventoryItem(itemId: number, pokemonId: number): Promise<{ message: string }> {
+    return request(`/inventory/${itemId}/use`, {
+      method: 'POST',
+      body: JSON.stringify({ pokemonId }),
+    });
+  },
+
+  giveInventoryItem(itemId: number, pokemonId: number): Promise<{ message: string }> {
+    return request(`/inventory/${itemId}/give`, {
+      method: 'POST',
+      body: JSON.stringify({ pokemonId }),
+    });
+  },
+
+  trashInventoryItem(itemId: number, quantity: number): Promise<{ message: string }> {
+    return request(`/inventory/${itemId}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ quantity }),
+    });
+  },
+
   getTeam(): Promise<PlayerPokemon[]> {
     return request<PlayerPokemon[]>('/team');
   },

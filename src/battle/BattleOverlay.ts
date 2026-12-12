@@ -376,7 +376,7 @@ export class BattleOverlay {
 
       return `
         <div class="bo-modal-backdrop" ${this.state.mustSwitch ? '' : 'data-action="close-modal"'}>
-          <div class="bo-modal" onclick="event.stopPropagation()">
+          <div class="bo-modal bo-modal--party" onclick="event.stopPropagation()">
             <div class="bo-modal-head">
               <div>
                 <h3>Equipe Pokémon</h3>

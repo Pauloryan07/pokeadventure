@@ -3494,3 +3494,179 @@ body.fullscreen-layout .page-shell {
   padding: 0;
   zoom: 1;
 }
+
+/* Perfil e conta no mesmo formato de Pokédex da tela de acesso. */
+#account-screen.account-screen {
+  padding: clamp(6px, 1.5vw, 18px);
+  background: rgba(0, 0, 0, .72);
+  backdrop-filter: blur(4px);
+}
+#account-screen .account-panel {
+  width: min(1320px, 100%);
+  height: min(94%, 820px);
+  border: 6px solid #090909;
+  border-radius: 15px;
+  background: #c3262d;
+  box-shadow: 0 8px 0 #6d1217, 0 24px 60px #000a;
+  font-family: 'Courier New', monospace;
+}
+#account-screen .account-header {
+  position: relative;
+  flex: 0 0 auto;
+  min-height: 76px;
+  padding: 8px 18px 8px 122px;
+  border-bottom: 5px solid #090909;
+  background: #b3232a;
+}
+#account-screen .account-header::before {
+  position: absolute;
+  top: 13px;
+  left: 18px;
+  width: 42px;
+  height: 42px;
+  border: 5px solid #f1eee8;
+  border-radius: 50%;
+  background: #3ba7e8;
+  box-shadow: 0 0 0 4px #090909, inset -7px -7px 0 #2476b3;
+  content: '';
+}
+#account-screen .account-header::after {
+  position: absolute;
+  top: 28px;
+  left: 78px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #090909;
+  border-radius: 50%;
+  background: #ff6b6b;
+  box-shadow: 15px 0 #e8c547, 30px 0 #52c41a;
+  content: '';
+}
+#account-screen .account-header strong { color: #fff; font: 900 21px 'Courier New', monospace; letter-spacing: .08em; }
+#account-screen .account-header span:not(.account-header-tag) { color: #ffd7d7; font: 700 11px Arial, sans-serif; }
+#account-screen .account-header .account-header-tag { border: 2px solid #090909; border-radius: 3px; background: #0d1f17; color: #8ff0a4; font: 900 9px 'Courier New', monospace; }
+#account-screen .account-layout { grid-template-columns: 190px minmax(0, 1fr); background: #b3232a; }
+#account-screen .account-sidebar {
+  gap: 9px;
+  padding: 16px 12px;
+  border-right: 5px solid #090909;
+  background: #9f2027;
+}
+#account-screen .account-nav-button {
+  min-height: 44px;
+  gap: 8px;
+  padding: 0 9px;
+  border: 2px solid #4b1115;
+  border-radius: 3px;
+  background: #7b1c21;
+  box-shadow: 0 3px 0 #5b1115;
+  color: #fff4e8;
+  font: 900 10px 'Courier New', monospace;
+}
+#account-screen .account-nav-button > span { color: #f0c766; }
+#account-screen .account-nav-button.is-active {
+  border-color: #f0c766;
+  background: #c3262d;
+  box-shadow: inset 4px 0 #f0c766, 0 3px 0 #5b1115;
+  color: #fff;
+}
+#account-screen .account-nav-button.is-active > span { color: #fff; }
+#account-screen .account-logout { margin-top: 12px; color: #ffe3df; }
+#account-screen .account-sidebar-mark {
+  right: 25px;
+  bottom: 22px;
+  left: 25px;
+  height: 84px;
+  border: 5px solid #090909;
+  background: #591a1d;
+  box-shadow: inset 0 0 0 4px #9f2027;
+  color: #e8c547;
+  font-size: 62px;
+  opacity: .85;
+}
+#account-screen .account-content {
+  min-height: 0;
+  margin: 10px;
+  padding: clamp(10px, 1.5vw, 18px);
+  border: 5px solid #090909;
+  border-radius: 8px;
+  background: #0d1f17;
+  box-shadow: inset 0 0 0 3px #13291b;
+  color: #eaffee;
+}
+#account-screen .account-card { border: 1px solid #2f7a4b; border-radius: 5px; background: #10291b; box-shadow: none; }
+#account-screen .account-avatar-frame { border: 4px solid #090909; border-radius: 5px; background: #07130d; box-shadow: 0 4px 0 #6d1217; }
+#account-screen .account-avatar-copy span { color: #e8c547; }
+#account-screen .account-avatar-copy strong,
+#account-screen .account-info-row > strong,
+#account-screen .account-character-caption strong { color: #eaffee; }
+#account-screen .account-avatar-copy small { color: #9ac5a4; }
+#account-screen .profile-avatar-option { border: 2px solid #376a43; border-radius: 3px; background: #07130d; }
+#account-screen .profile-avatar-option.is-selected { border-color: #e8c547; box-shadow: 0 0 0 2px #e8c54755; }
+#account-screen .account-section-heading > span { border: 2px solid #090909; border-radius: 3px; background: #b3232a; color: #e8c547; }
+#account-screen .account-section-heading strong { color: #d7ffe0; font: 900 10px 'Courier New', monospace; }
+#account-screen .account-info-row { border-color: #24452d; }
+#account-screen .account-info-row > span,
+#account-screen .account-id-row span,
+#account-screen .account-security-intro,
+#account-screen .account-security-note { color: #9ac5a4; }
+#account-screen .account-info-row > button,
+#account-screen .account-edit-button {
+  border: 2px solid #090909;
+  border-radius: 3px;
+  background: #1d6232;
+  box-shadow: 0 3px 0 #030805;
+  color: #eaffee;
+}
+#account-screen .account-id-row strong,
+#account-screen .account-location-row strong { color: #eaffee; }
+#account-screen .account-divider { background: #2f7a4b; }
+#account-screen .account-stat,
+#account-screen .account-location-row { border-color: #376a43; border-radius: 3px; background: #0d1f17; }
+#account-screen .account-stat > span,
+#account-screen .account-stat > strong { color: #e8c547; }
+#account-screen .account-stat > small,
+#account-screen .account-location-row small { color: #9ac5a4; }
+#account-screen .account-location-row > span { color: #e8c547; }
+#account-screen .account-security-card { border-color: #2f7a4b; background: #10291b; }
+#account-screen .account-field-label { color: #8ff0a4; font-family: 'Courier New', monospace; }
+#account-screen .account-field-input { border: 2px solid #2f7a4b; border-radius: 3px; background: #07130d; color: #eaffee; font-family: 'Courier New', monospace; }
+#account-screen .account-field-input:focus { border-color: #8ff0a4; outline: 3px solid #8ff0a455; }
+#account-screen .account-footer { min-height: 60px; border-top: 5px solid #090909; background: #9f2027; }
+#account-screen .account-footer-button {
+  min-height: 39px;
+  border: 2px solid #090909;
+  border-radius: 3px;
+  background: #7b1c21;
+  box-shadow: 0 3px 0 #5b1115;
+  color: #fff;
+  font: 900 10px 'Courier New', monospace;
+}
+#account-screen .account-save { border-color: #090909; background: #c3262d; box-shadow: 0 3px 0 #621317; }
+#account-screen .account-status { color: #fff0b8; font: 700 10px Arial, sans-serif; }
+#account-screen .profile-image-upload { border: 2px solid #090909; border-radius: 3px; background: #c3262d; box-shadow: 0 3px 0 #621317; color: #fff; font-family: 'Courier New', monospace; }
+
+@media (max-width: 780px) {
+  #account-screen .account-layout { grid-template-columns: 128px minmax(0, 1fr); }
+  #account-screen .account-header { padding-left: 108px; }
+  #account-screen .account-sidebar { padding: 12px 8px; }
+}
+@media (max-width: 560px) {
+  #account-screen.account-screen { padding: 3px; }
+  #account-screen .account-panel { width: 100%; height: 99%; border-width: 4px; border-radius: 9px; }
+  #account-screen .account-header { min-height: 54px; padding: 5px 8px 5px 81px; border-bottom-width: 4px; }
+  #account-screen .account-header::before { top: 9px; left: 10px; width: 30px; height: 30px; border-width: 4px; box-shadow: 0 0 0 2px #090909, inset -5px -5px 0 #2476b3; }
+  #account-screen .account-header::after { top: 20px; left: 51px; width: 7px; height: 7px; border-width: 1px; box-shadow: 10px 0 #e8c547, 20px 0 #52c41a; }
+  #account-screen .account-header strong { font-size: 14px; }
+  #account-screen .account-header span:not(.account-header-tag) { font-size: 8px; }
+  #account-screen .account-header-tag { display: none; }
+  #account-screen .account-layout { display: flex; flex-direction: column; }
+  #account-screen .account-sidebar { flex-direction: row; gap: 5px; overflow-x: auto; padding: 6px; border-right: 0; border-bottom: 4px solid #090909; }
+  #account-screen .account-nav-button { flex: 1 0 auto; min-height: 34px; gap: 4px; padding: 0 6px; font-size: 8px; }
+  #account-screen .account-nav-button > span { width: 15px; font-size: 13px; }
+  #account-screen .account-logout { margin-top: 0; }
+  #account-screen .account-sidebar-mark { display: none; }
+  #account-screen .account-content { margin: 6px; padding: 7px; border-width: 3px; }
+  #account-screen .account-main-grid { grid-template-columns: 1fr; gap: 7px; }
+}
+

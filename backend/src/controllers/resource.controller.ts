@@ -19,6 +19,14 @@ const evolvePokemonSchema = z.object({
   targetPokedexNumber: z.number().int().positive().optional(),
 });
 
+const inventoryPokemonSchema = z.object({
+  pokemonId: z.number().int().positive(),
+});
+
+const inventoryDiscardSchema = z.object({
+  quantity: z.number().int().positive(),
+});
+
 export class ResourceController {
   async listSpecies(_req: Request, res: Response, next: NextFunction) {
     try {
@@ -64,6 +72,82 @@ export class ResourceController {
       const trainerId = req.auth!.trainerId;
       const items = await inventoryRepository.findByTrainer(trainerId);
       res.json(items);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async useInventoryItem(req: Request, res: Response, next: NextFunction) {
+    try {
+      const itemId = Number(req.params.id);
+      const { pokemonId } = inventoryPokemonSchema.parse(req.body ?? {});
+      const trainerId = req.auth!.trainerId;
+      const item = Number.isInteger(itemId) && itemId > 0 ? await inventoryRepository.findById(itemId) : null;
+      if (!item || item.trainer_id !== trainerId) throw new AppError('Item não encontrado na sua mochila.', 404);
+      if (item.category !== 'POTION') throw new AppError('Este item não pode ser usado fora de uma batalha.', 400);
+      if (item.quantity <= 0) throw new AppError(`Você não possui mais ${item.name}.`, 400);
+
+      const pokemon = await pokemonRepository.findById(pokemonId);
+      if (!pokemon || pokemon.trainer_id !== trainerId) throw new AppError('Pokémon não encontrado na sua equipe.', 404);
+      if (pokemon.current_hp <= 0) throw new AppError('Poções não podem reviver um Pokémon desmaiado.', 400);
+      if (pokemon.current_hp >= pokemon.max_hp) throw new AppError(`${pokemon.nickname} já está com HP cheio.`, 400);
+
+      const consumed = await inventoryRepository.decrementQuantity(item.id);
+      if (!consumed) throw new AppError('O item não está mais disponível na mochila.', 409);
+      const nextHp = Math.min(pokemon.max_hp, pokemon.current_hp + Math.max(1, item.effect_value));
+      await pokemonRepository.updateHp(pokemon.id, nextHp);
+      res.json({ message: `${item.name} foi usado em ${pokemon.nickname}. HP: ${pokemon.current_hp} → ${nextHp}.` });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async giveInventoryItem(req: Request, res: Response, next: NextFunction) {
+    try {
+      const itemId = Number(req.params.id);
+      const { pokemonId } = inventoryPokemonSchema.parse(req.body ?? {});
+      const trainerId = req.auth!.trainerId;
+      const item = Number.isInteger(itemId) && itemId > 0 ? await inventoryRepository.findById(itemId) : null;
+      if (!item || item.trainer_id !== trainerId) throw new AppError('Item não encontrado na sua mochila.', 404);
+      if (item.category === 'POKEBALL') throw new AppError('Pokébolas não podem ser seguradas por Pokémon.', 400);
+      if (item.quantity <= 0) throw new AppError(`Você não possui mais ${item.name}.`, 400);
+
+      const pokemon = await pokemonRepository.findById(pokemonId);
+      if (!pokemon || pokemon.trainer_id !== trainerId) throw new AppError('Pokémon não encontrado na sua equipe.', 404);
+      if (pokemon.held_item) throw new AppError(`${pokemon.nickname} já está segurando ${pokemon.held_item}.`, 409);
+
+      const assigned = await pokemonRepository.giveHeldItem(pokemon.id, trainerId, item.name);
+      if (!assigned) throw new AppError('Este Pokémon já recebeu um item. Atualize a mochila e tente novamente.', 409);
+      try {
+        const consumed = await inventoryRepository.decrementQuantity(item.id);
+        if (!consumed) throw new AppError('O item não está mais disponível na mochila.', 409);
+      } catch (err) {
+        await pokemonRepository.clearHeldItem(pokemon.id, trainerId);
+        throw err;
+      }
+
+      res.json({ message: `${pokemon.nickname} agora está segurando ${item.name}.` });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async trashInventoryItem(req: Request, res: Response, next: NextFunction) {
+    try {
+      const itemId = Number(req.params.id);
+      const { quantity } = inventoryDiscardSchema.parse(req.body ?? {});
+      const trainerId = req.auth!.trainerId;
+      if (!Number.isInteger(itemId) || itemId <= 0) throw new AppError('Item inválido.', 400);
+      const item = await inventoryRepository.findById(itemId);
+      if (!item || item.trainer_id !== trainerId) throw new AppError('Item não encontrado na sua mochila.', 404);
+      if (quantity > item.quantity) throw new AppError('A quantidade escolhida não está mais disponível.', 409);
+      const discarded = await inventoryRepository.discardQuantityByTrainer(itemId, trainerId, quantity);
+      if (!discarded) throw new AppError('A quantidade escolhida não está mais disponível. Atualize a mochila.', 409);
+      const remaining = item.quantity - quantity;
+      const message = remaining > 0
+        ? `Você descartou ${quantity} × ${item.name}. Restam ${remaining} na mochila.`
+        : `Você descartou ${item.name} da mochila.`;
+      res.json({ message });
     } catch (err) {
       next(err);
     }

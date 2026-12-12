@@ -194,6 +194,9 @@ export async function runMigrations(): Promise<void> {
     await execute(`ALTER TABLE player_pokemons ADD COLUMN sp_defense INTEGER NOT NULL DEFAULT 10`);
     addedSpecialCols = true;
   }
+  if (!pokeCols.has('held_item')) {
+    await execute(`ALTER TABLE player_pokemons ADD COLUMN held_item TEXT NULL`);
+  }
 
   // Backfill de base_exp proporcional aos Base Stats para espécies já salvas antes da migração
   if (addedBaseExp) {

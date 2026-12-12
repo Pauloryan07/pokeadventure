@@ -507,19 +507,19 @@ class RouteScene extends Phaser.Scene {
         if (this.waitForMovementRelease && !this.isMovementKeyDown()) this.waitForMovementRelease = false;
       });
       this.input.keyboard.on('keydown-SHIFT', (event: KeyboardEvent) => {
-        if (this.changingMap || event.repeat || this.battleOpen || this.battleOverlay.isOpen() || this.isTextEntry(event.target)) return;
+        if (document.querySelector('.bag-discard-overlay') || this.changingMap || event.repeat || this.battleOpen || this.battleOverlay.isOpen() || this.isTextEntry(event.target)) return;
         this.runningToggle = !this.runningToggle;
         this.runStateLabel.setText(`CORRIDA ${this.runningToggle ? 'ON' : 'OFF'}`);
       });
       this.input.keyboard.on('keydown-SPACE', (event: KeyboardEvent) => {
-        if (!this.isTextEntry(event.target)) this.interact();
+        if (!document.querySelector('.bag-discard-overlay') && !this.isTextEntry(event.target)) this.interact();
       });
       const inventoryShortcuts: Record<string, InventoryTab> = {
         TAB: 'profile', E: 'bag', T: 'team', P: 'dex', C: 'tmhm', M: 'map', Q: 'settings',
       };
       for (const [key, tab] of Object.entries(inventoryShortcuts)) {
         this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
-          if (this.isTextEntry(event.target)) return;
+          if (document.querySelector('.bag-discard-overlay') || this.isTextEntry(event.target)) return;
           if (event.repeat || this.changingMap || !this.gameStarted || this.menuOpen || this.battleOpen || this.battleOverlay.isOpen() || this.messageBox || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || document.getElementById('account-screen')?.hidden === false) return;
           if (key === 'TAB') event.preventDefault();
           this.inventoryTab = tab;
@@ -537,13 +537,14 @@ class RouteScene extends Phaser.Scene {
         this.resolveHealConfirmChoice();
       });
       for (const key of ['LEFT', 'RIGHT']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
-        if (!this.inventoryOpen || this.isTextEntry(event.target)) return;
+        if (document.querySelector('.bag-discard-overlay') || !this.inventoryOpen || this.isTextEntry(event.target)) return;
         const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'tmhm', 'map', 'settings'];
         const step = key === 'LEFT' ? -1 : 1;
         this.inventoryTab = tabs[(tabs.indexOf(this.inventoryTab) + step + tabs.length) % tabs.length];
         this.renderInventoryTab();
       });
-      this.input.keyboard.on('keydown-ESC', () => {
+      this.input.keyboard.on('keydown-ESC', (event: KeyboardEvent) => {
+        if (document.querySelector('.bag-discard-overlay')) { event.preventDefault(); return; }
         if (this.changingMap || this.battleOpen || this.battleOverlay.isOpen() || this.pokecenterHealing) return;
         if (this.healConfirmBox) { this.closeHealConfirmDialog(true); return; }
         if (this.starterModalOpen) { this.closeStarterModal(); return; }
@@ -618,7 +619,7 @@ class RouteScene extends Phaser.Scene {
     document.getElementById('starter-cancel')?.addEventListener('click', () => this.closeStarterModal());
     document.getElementById('starter-confirm')?.addEventListener('click', () => void this.confirmStarterSelection());
     this.selectedCharacter = this.trainer?.character ?? 'brendan';
-    this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
+    this.selectedGender = this.trainer?.gender ?? (getCharacter(this.selectedCharacter).gender === 'F' ? 'F' : 'M');
     this.updateTrainerDisplays();
     this.applyTrainerCharacter();
     document.getElementById('trainer-chip')?.addEventListener('click', () => this.openAccountScreen('title'));
@@ -760,7 +761,7 @@ class RouteScene extends Phaser.Scene {
       ? { ...account.trainer, id: String(account.trainerId).slice(-5) }
       : undefined;
     this.selectedCharacter = this.trainer?.character ?? 'brendan';
-    this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
+    this.selectedGender = this.trainer?.gender ?? (getCharacter(this.selectedCharacter).gender === 'F' ? 'F' : 'M');
     this.pendingProfileImage = undefined;
     this.updateAccountControls();
     this.loadMoney();
@@ -1065,7 +1066,7 @@ class RouteScene extends Phaser.Scene {
     const nameInput = document.getElementById('account-character-name') as HTMLInputElement | null;
     if (nameInput) nameInput.value = this.trainer?.name ?? randomName();
     this.selectedCharacter = this.trainer?.character ?? this.selectedCharacter;
-    this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
+    this.selectedGender = this.trainer?.gender ?? (getCharacter(this.selectedCharacter).gender === 'F' ? 'F' : 'M');
     this.renderAccountGenderOptions();
     this.renderAccountCharacterGrid();
     this.updateAccountCharacterPreview();
@@ -1415,7 +1416,7 @@ class RouteScene extends Phaser.Scene {
       button.append(canvas, label, tagline);
       button.addEventListener('click', () => {
         this.selectedCharacter = character.id;
-        this.selectedGender = character.gender;
+        this.selectedGender = character.gender === 'F' ? 'F' : 'M';
         this.renderAccountGenderOptions();
         this.renderAccountCharacterGrid();
         this.updateAccountCharacterPreview();
@@ -3349,6 +3350,25 @@ class RouteScene extends Phaser.Scene {
       }),
       paintCharacter: (canvas, id) => this.drawCharacter(canvas, id),
       onSelectTeam: (id) => { this.selectedTeamPokemonId = id; this.renderInventoryTab(); },
+      onCloseInventory: () => this.closeInventory(),
+      onUseBagItem: async (itemId, pokemonId) => {
+        const result = await battleApi.useInventoryItem(itemId, pokemonId);
+        await this.refreshPartyIndicator();
+        this.renderInventoryTab();
+        return result.message;
+      },
+      onGiveBagItem: async (itemId, pokemonId) => {
+        const result = await battleApi.giveInventoryItem(itemId, pokemonId);
+        await this.refreshPartyIndicator();
+        this.renderInventoryTab();
+        return result.message;
+      },
+      onTrashBagItem: async (itemId, quantity) => {
+        const result = await battleApi.trashInventoryItem(itemId, quantity);
+        await this.refreshPartyIndicator();
+        this.renderInventoryTab();
+        return result.message;
+      },
       onOpenMoves: () => { this.teamSubTab = 'moves'; this.renderInventoryTab(); },
       onToggleMusic: () => this.toggleBackgroundMusic(),
       onToggleFullscreen: () => { void this.toggleFullscreen().then(() => this.renderInventoryTab()); },
@@ -3395,7 +3415,7 @@ class RouteScene extends Phaser.Scene {
     }
 
     headerRow.append(titleEl, subTabs);
-    content.append(headerRow);
+    if (this.teamSubTab === 'summary') content.append(headerRow);
 
     if (!this.playerTeam.length) {
       line('Seu time ainda está vazio.');
@@ -3453,9 +3473,12 @@ class RouteScene extends Phaser.Scene {
         });
 
         const sprite = document.createElement('img');
-        sprite.src = pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url;
+        sprite.src = pokemon.species.sprite_front_url || pokemon.species.sprite_icon_url;
         sprite.alt = pokemon.nickname;
         sprite.loading = 'lazy';
+        sprite.onerror = () => {
+          if (sprite.src !== pokemon.species.sprite_icon_url) sprite.src = pokemon.species.sprite_icon_url;
+        };
 
         const info = document.createElement('div');
         info.className = 'inventory-pokemon-info';
@@ -3596,33 +3619,6 @@ class RouteScene extends Phaser.Scene {
     }
 
     // === ABA MOVES ===
-    const pickerStrip = document.createElement('div');
-    pickerStrip.className = 'team-picker-strip';
-    pickerStrip.setAttribute('role', 'tablist');
-    pickerStrip.setAttribute('aria-label', 'Selecionar Pokémon do time');
-    for (const pokemon of this.playerTeam) {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      const isSelected = pokemon.id === selected.id;
-      chip.className = `team-picker-chip${isSelected ? ' is-active' : ''}`;
-      chip.setAttribute('role', 'tab');
-      chip.setAttribute('aria-selected', String(isSelected));
-      const icon = document.createElement('img');
-      icon.src = pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url;
-      icon.alt = '';
-      const txt = document.createElement('span');
-      txt.textContent = `${pokemon.nickname} · Nv.${pokemon.level}`;
-      chip.append(icon, txt);
-      chip.addEventListener('click', () => {
-        if (this.selectedTeamPokemonId === pokemon.id) return;
-        this.playButtonClick();
-        this.selectedTeamPokemonId = pokemon.id;
-        this.renderInventoryTab();
-      });
-      pickerStrip.append(chip);
-    }
-    content.append(pickerStrip);
-
     const moveState = ensurePokemonMoves(selected);
     const learnset = getLearnsetForSpecies(
       selected.species.pokedex_number,
@@ -3663,10 +3659,50 @@ class RouteScene extends Phaser.Scene {
     focusTypes.className = 'team-summary-types';
     appendTypeBadges(focusTypes, selected.species.type_primary, selected.species.type_secondary);
     focusBar.append(focusSprite, focusInfo, focusTypes);
-    content.append(focusBar);
 
-    // Seção 1: 4 Slots Fixos de Combate (Botão E, Botão D, Q, E)
-    heading(`SLOTS DE COMBATE (${equippedCount} / ${MAX_ACTIVE_MOVES}) · BOTÃO E · BOTÃO D · Q · E`);
+    // Tela de golpes: ataques à esquerda, ficha do Pokémon à direita.
+    const movesLayout = document.createElement('div');
+    movesLayout.className = 'moves-handheld-layout moves-redesign-screen';
+    const equippedPanel = document.createElement('section');
+    equippedPanel.className = 'moves-handheld-panel moves-handheld-equipped moves-attack-panel';
+    const equippedHeading = document.createElement('h3');
+    equippedHeading.className = 'moves-handheld-heading';
+    equippedHeading.textContent = `ATAQUES · ${equippedCount} / ${MAX_ACTIVE_MOVES}`;
+    equippedPanel.append(equippedHeading);
+
+    const pokemonPanel = document.createElement('section');
+    pokemonPanel.className = 'moves-handheld-panel moves-pokemon-panel';
+    const pokemonHeading = document.createElement('h3');
+    pokemonHeading.className = 'moves-handheld-heading';
+    pokemonHeading.textContent = 'POKÉMON';
+    pokemonPanel.append(pokemonHeading, focusBar);
+    const selectedHp = Math.max(0, Math.min(selected.max_hp, selected.current_hp));
+    const hpPercent = Math.round(selectedHp / Math.max(1, selected.max_hp) * 100);
+    const hpInfo = document.createElement('div');
+    hpInfo.className = 'moves-pokemon-hp';
+    hpInfo.innerHTML = `<span>HP</span><div class="moves-pokemon-hp-track"><i style="width:${hpPercent}%"></i></div><strong>${selectedHp}/${selected.max_hp}</strong>`;
+    const stats = document.createElement('dl');
+    stats.className = 'moves-pokemon-stats';
+    for (const [label, value] of [
+      ['ATQ', selected.attack], ['DEF', selected.defense],
+      ['ATQ ESP', selected.sp_attack ?? selected.attack], ['DEF ESP', selected.sp_defense ?? selected.defense],
+      ['VEL', selected.speed],
+    ] as Array<[string, number]>) {
+      const cell = document.createElement('div');
+      cell.innerHTML = `<dt>${label}</dt><dd>${value}</dd>`;
+      stats.append(cell);
+    }
+    pokemonPanel.append(hpInfo, stats);
+    const backToSummary = document.createElement('button');
+    backToSummary.type = 'button';
+    backToSummary.className = 'moves-detail-back moves-summary-back';
+    backToSummary.textContent = '← VOLTAR AO TIME';
+    backToSummary.addEventListener('click', () => {
+      this.playButtonClick();
+      this.teamSubTab = 'summary';
+      this.renderInventoryTab();
+    });
+    pokemonPanel.append(backToSummary);
 
     const activeGrid = document.createElement('div');
     activeGrid.className = 'moves-active-grid';
@@ -3696,7 +3732,7 @@ class RouteScene extends Phaser.Scene {
         continue;
       }
 
-      const card = document.createElement('div');
+      const card = document.createElement('article');
       card.className = 'move-slot-card';
       const palette = getTypePalette(def.type);
       card.style.setProperty('--move-accent', palette.accent);
@@ -3733,10 +3769,53 @@ class RouteScene extends Phaser.Scene {
       card.append(bindingRow, cardTop, metaRow, desc);
       activeGrid.append(card);
     }
-    content.append(activeGrid);
+    // A lista completa de aprendizado abre como uma tela separada pelo botão abaixo.
+    const learnsetPanel = document.createElement('section');
+    learnsetPanel.className = 'moves-learnset-screen';
+    learnsetPanel.hidden = true;
+    const learnsetBack = document.createElement('button');
+    learnsetBack.type = 'button';
+    learnsetBack.className = 'moves-detail-back';
+    learnsetBack.textContent = '← VOLTAR AOS ATAQUES';
+    learnsetBack.addEventListener('click', () => { learnsetPanel.hidden = true; });
+    const learnsetHeading = document.createElement('h3');
+    learnsetHeading.className = 'moves-learnset-title';
+    learnsetHeading.textContent = `APRENDER GOLPES · ${selected.species.name.toUpperCase()}`;
+    learnsetPanel.append(learnsetBack, learnsetHeading);
 
-    // Seção 2: Progressão por Nível (Learnset completo da espécie)
-    heading(`PROGRESSÃO POR NÍVEL · LEARNSET DE ${selected.species.name.toUpperCase()}`);
+    const currentMoves = document.createElement('section');
+    currentMoves.className = 'moves-current-summary';
+    const currentTitle = document.createElement('h3');
+    currentTitle.textContent = 'ATAQUES EQUIPADOS AGORA';
+    currentMoves.append(currentTitle);
+    const currentGrid = document.createElement('div');
+    currentGrid.className = 'moves-current-grid';
+    for (const slotDesc of COMBAT_SLOTS) {
+      const slot = moveState.equipped[slotDesc.index];
+      const move = slot ? getMoveById(slot.moveId) : undefined;
+      const card = document.createElement('article');
+      card.className = `moves-current-card${move ? '' : ' is-empty'}`;
+      const binding = document.createElement('span');
+      binding.className = 'moves-current-binding';
+      binding.textContent = slotDesc.label;
+      const key = document.createElement('small');
+      key.textContent = slotDesc.hint;
+      const name = document.createElement('strong');
+      name.textContent = move?.name ?? 'Vazio';
+      card.append(binding, key, name);
+      if (move) {
+        const type = document.createElement('span');
+        type.className = 'move-type-badge';
+        const palette = getTypePalette(move.type);
+        type.style.background = palette.bg;
+        type.style.borderColor = palette.accent;
+        type.textContent = formatPokemonTypePT(move.type).toUpperCase();
+        card.append(type);
+      }
+      currentGrid.append(card);
+    }
+    currentMoves.append(currentGrid);
+    learnsetPanel.append(currentMoves);
 
     const learnsetList = document.createElement('div');
     learnsetList.className = 'learnset-list';
@@ -3828,7 +3907,16 @@ class RouteScene extends Phaser.Scene {
       learnsetList.append(row);
     }
 
-    content.append(learnsetList);
+    learnsetPanel.append(learnsetList);
+    const manageMoves = document.createElement('button');
+    manageMoves.type = 'button';
+    manageMoves.className = 'moves-open-learnset';
+    manageMoves.textContent = 'APRENDER / TROCAR ATAQUES';
+    manageMoves.addEventListener('click', () => { learnsetPanel.hidden = false; });
+    equippedPanel.append(activeGrid, manageMoves);
+    movesLayout.append(equippedPanel, pokemonPanel);
+    content.append(movesLayout);
+    content.append(learnsetPanel);
   }
 
   private closeInventory() {

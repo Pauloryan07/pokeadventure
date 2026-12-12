@@ -32,6 +32,10 @@ export type InventoryViewContext = {
   largeSprite(pokemon: PlayerPokemon): string;
   paintCharacter(canvas: HTMLCanvasElement, characterId: string): void;
   onSelectTeam(id: number): void;
+  onCloseInventory(): void;
+  onUseBagItem(itemId: number, pokemonId: number): Promise<string>;
+  onGiveBagItem(itemId: number, pokemonId: number): Promise<string>;
+  onTrashBagItem(itemId: number, quantity: number): Promise<string>;
   onOpenMoves(): void;
   onToggleMusic(): void;
   onToggleFullscreen(): void;
@@ -149,13 +153,19 @@ const empty = (art: HTMLElement, heading: string, text: string) => {
 /* ------------------------------------------------------------------ estado */
 let bagPocketIndex = 0;
 let bagItemIndex = 0;
+let bagActionMode: 'use' | 'give' | null = null;
+let bagDiscardItem: { id: number; name: string; quantity: number } | null = null;
+let bagDiscardQuantity = 1;
+let bagDiscardBusy = false;
+let bagFeedback = '';
+let dexSelectedId: number | null = null;
 let current: { content: HTMLElement; tab: InventoryTabId; ctx: InventoryViewContext } | undefined;
 const rerender = () => { if (current) renderInventoryScreen(current.content, current.tab, current.ctx); };
 
 export function renderInventoryScreen(content: HTMLElement, tab: InventoryTabId, ctx: InventoryViewContext) {
   const sameTab = current?.tab === tab && current.content === content;
   const scrollTop = sameTab ? content.scrollTop : 0;
-  if (!sameTab) { bagItemIndex = 0; }
+  if (!sameTab) { bagItemIndex = 0; bagActionMode = null; bagDiscardItem = null; bagDiscardBusy = false; bagFeedback = ''; }
   current = { content, tab, ctx };
   content.replaceChildren();
   const root = el('div', `inv2 inv2-${tab}`);
@@ -177,17 +187,23 @@ function buildProfile(root: HTMLElement, ctx: InventoryViewContext) {
   const card = el('section', 'tcard');
 
   const head = el('header', 'tcard-head');
-  head.append(el('span', 'tcard-title', 'CARTÃO DE TREINADOR'), el('span', 'tcard-id', `Nº ${ctx.trainerId}`));
-
-  const identity = el('div', 'tcard-identity');
-  const avatar = el('img', 'tcard-avatar');
-  avatar.alt = '';
-  avatar.src = ctx.avatarUrl;
-  const names = el('div', 'tcard-names');
-  names.append(el('strong', '', ctx.trainerName), el('span', '', `${ctx.characterName} · ${ctx.characterTagline}`));
-  identity.append(avatar, names);
+  head.append(el('span', 'tcard-title', 'CARTÃO DO TREINADOR'), el('span', 'tcard-id', `ID Nº ${ctx.trainerId}`));
 
   const body = el('div', 'tcard-body');
+  const left = el('div', 'tcard-left');
+  const details = el('div', 'tcard-details');
+  const detail = (label: string, value: string) => {
+    const row = el('div', 'tcard-detail');
+    row.append(el('span', '', label), el('strong', '', value));
+    return row;
+  };
+  details.append(
+    detail('NOME', ctx.trainerName),
+    detail('DINHEIRO', `₽ ${money(ctx.money)}`),
+    detail('POKÉDEX', String(ctx.discovered.size)),
+    detail('EQUIPE', `${ctx.team.length} / 6`),
+  );
+
   const party = el('div', 'tcard-party');
   for (let i = 0; i < 6; i++) {
     const pokemon = ctx.team[i];
@@ -205,7 +221,8 @@ function buildProfile(root: HTMLElement, ctx: InventoryViewContext) {
   canvas.width = 16; canvas.height = 32;
   ctx.paintCharacter(canvas, ctx.characterId);
   figure.append(canvas);
-  body.append(party, figure);
+  left.append(details, party);
+  body.append(left, figure);
 
   const badges = el('footer', 'tcard-badges');
   badges.append(el('span', 'tcard-badges-label', 'INSÍGNIAS'));
@@ -217,101 +234,201 @@ function buildProfile(root: HTMLElement, ctx: InventoryViewContext) {
   });
   badges.append(row);
 
-  card.append(head, identity, body, badges);
-
-  const stats = el('div', 'stat-tiles');
-  const tile = (label: string, value: string) => {
-    const node = el('div', 'stat-tile');
-    node.append(el('span', '', label), el('strong', '', value));
-    return node;
-  };
-  stats.append(
-    tile('DINHEIRO', `₽ ${money(ctx.money)}`),
-    tile('POKÉDEX', `${ctx.discovered.size} registros`),
-    tile('TIME', `${ctx.team.length} / 6`),
-    tile('LOCAL', ctx.location),
-  );
-  root.append(card, stats);
+  card.append(head, body, badges);
+  root.append(card);
 }
 
 /* -------------------------------------------------------------------- TIME */
 function buildTeam(root: HTMLElement, ctx: InventoryViewContext) {
-  const top = el('div', 'pty-top');
-  top.append(title(`SEU TIME · ${ctx.team.length} / 6`));
-  const sub = el('div', 'pty-subtabs');
-  const summary = button('is-active', 'RESUMO');
-  const moves = button('', 'MOVES');
-  moves.addEventListener('click', () => { ctx.onClick(); ctx.onOpenMoves(); });
-  sub.append(summary, moves);
-  top.append(sub);
-  root.append(top);
-
-  if (!ctx.team.length) {
-    root.append(empty(icon(BALL, 'svg-icon big'), 'Seu time ainda está vazio', 'Escolha seu Pokémon inicial no laboratório do Carlos Henrique, em Littleroot.'));
-    return;
-  }
-
+  root.append(el('h2', 'pty-visually-hidden', `Seu time: ${ctx.team.length} de 6 Pokémon`));
   const selected = ctx.team.find((p) => p.id === ctx.selectedTeamId) ?? ctx.team.find((p) => p.is_active) ?? ctx.team[0];
   const grid = el('div', 'pty-grid');
-
-  /* cartão grande do Pokémon selecionado */
-  const main = el('article', 'pty-main');
-  const head = el('header', 'pty-main-head');
-  head.append(el('strong', '', selected.nickname), el('span', '', `Nv. ${selected.level}`));
-  const stage = el('div', 'pty-stage');
-  stage.append(el('span', 'pty-ground'));
-  const sprite = el('img');
-  stage.append(withFallback(sprite, ctx.largeSprite(selected), selected.species.sprite_front_url));
-  const { current: hp, max } = hpInfo(selected);
-  const hpRow = el('div', 'pty-hp');
-  hpRow.append(el('span', '', 'HP'), hpBar(selected), el('strong', '', `${hp} / ${max}`));
-  const stats = el('div', 'pty-stats');
-  const statList: Array<[string, number]> = [
-    ['ATQ', selected.attack], ['DEF', selected.defense],
-    ['ATQ ESP', selected.sp_attack ?? selected.attack], ['DEF ESP', selected.sp_defense ?? selected.defense],
-    ['VEL', selected.speed],
-  ];
-  for (const [label, value] of statList) {
-    const chip = el('div', 'pty-stat');
-    chip.append(el('span', '', label), el('strong', '', String(value)));
-    stats.append(chip);
-  }
-  const state = el('div', 'pty-status');
-  state.append(el('span', `pill${hp <= 0 ? ' is-bad' : ''}`, hp <= 0 ? 'DERROTADO' : selected.is_active ? 'EM USO' : 'NO TIME'));
-  const condition = selected.status_condition?.trim();
-  if (condition) state.append(el('span', 'pill is-bad', condition.toUpperCase().replace(/[_-]+/g, ' ')));
-  const manage = button('pty-manage', 'GERENCIAR MOVES →');
-  manage.addEventListener('click', () => { ctx.onClick(); ctx.onOpenMoves(); });
-  main.append(head, typeBadges(selected), stage, hpRow, stats, state, manage);
-
-  /* lista dos 6 slots (estilo tela de time do GBA) */
-  const list = el('div', 'pty-list');
+  grid.setAttribute('role', 'group');
+  grid.setAttribute('aria-label', 'Pokémon do seu time');
   for (let i = 0; i < 6; i++) {
     const pokemon = ctx.team[i];
     if (!pokemon) {
       const slot = el('div', 'pty-row is-empty');
-      slot.append(icon(BALL, 'svg-icon ghost'), el('span', '', `SLOT ${i + 1} · VAZIO`));
-      list.append(slot);
+      slot.append(icon(BALL, 'pty-empty-ball'), el('span', 'pty-empty-label', `SLOT ${i + 1} · VAZIO`));
+      grid.append(slot);
       continue;
     }
-    const row = button(`pty-row${pokemon.id === selected.id ? ' is-selected' : ''}`);
+    const isSelected = pokemon.id === selected?.id;
+    const row = button(`pty-row${isSelected ? ' is-selected' : ''}${pokemon.is_active ? ' is-active' : ''}`);
+    row.title = `${pokemon.nickname} · Nv. ${pokemon.level} · Clique novamente para abrir os moves`;
     const image = el('img');
     const info = el('div', 'pty-row-info');
     const line = el('div', 'pty-row-line');
-    line.append(el('strong', '', pokemon.nickname), el('span', '', `Nv. ${pokemon.level}`));
+    const identity = el('span', 'pty-identity');
+    identity.append(
+      el('strong', '', pokemon.nickname),
+      el('span', `pty-gender${pokemon.gender === 'F' ? ' is-female' : pokemon.gender === 'M' ? ' is-male' : ''}`, pokemon.gender === 'F' ? '♀' : pokemon.gender === 'M' ? '♂' : '·'),
+    );
+    line.append(identity, el('span', 'pty-level', `Nv. ${pokemon.level}`));
     const hpLine = el('div', 'pty-row-hp');
     const h = hpInfo(pokemon);
-    hpLine.append(el('span', '', 'HP'), hpBar(pokemon), el('em', '', `${h.current}/${h.max}`));
+    hpLine.append(hpBar(pokemon), el('em', '', `${h.current}/${h.max}`));
     info.append(line, hpLine);
     row.append(withFallback(image, pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url), info);
-    row.addEventListener('click', () => { ctx.onClick(); ctx.onSelectTeam(pokemon.id); });
-    list.append(row);
+    row.setAttribute('aria-pressed', String(isSelected));
+    row.setAttribute('aria-label', `${pokemon.nickname}, ${pokemon.gender === 'F' ? 'fêmea' : pokemon.gender === 'M' ? 'macho' : 'sem gênero'}, nível ${pokemon.level}, HP ${h.current} de ${h.max}`);
+    row.addEventListener('click', () => {
+      ctx.onClick();
+      if (ctx.selectedTeamId === pokemon.id) ctx.onOpenMoves();
+      else ctx.onSelectTeam(pokemon.id);
+    });
+    grid.append(row);
   }
-  grid.append(main, list);
-  root.append(grid, el('div', 'pty-msg', 'Escolha um POKÉMON.'));
+
+  const footer = el('footer', 'pty-msg');
+  footer.append(el('span', 'pty-prompt', 'Escolha um Pokémon.'));
+  const back = button('pty-back', 'VOLTAR');
+  back.addEventListener('click', () => { ctx.onClick(); ctx.onCloseInventory(); });
+  footer.append(back);
+  root.append(grid, footer);
 }
 
 /* ----------------------------------------------------------------- MOCHILA */
+function buildBagDiscardModal(ctx: InventoryViewContext): HTMLElement | null {
+  const item = bagDiscardItem;
+  if (!item) return null;
+
+  const overlay = el('div', 'bag-discard-overlay');
+  const modal = el('section', 'bag-discard-modal');
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-labelledby', 'bag-discard-title');
+  modal.tabIndex = -1;
+
+  const closeModal = () => {
+    if (bagDiscardBusy) return;
+    ctx.onClick();
+    bagDiscardItem = null;
+    bagDiscardQuantity = 1;
+    rerender();
+  };
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) closeModal();
+  });
+  overlay.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeModal();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusable = [...modal.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)')];
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+
+  const header = el('header', 'bag-discard-header');
+  const title = el('h2', '', 'DESCARTAR ITENS');
+  title.id = 'bag-discard-title';
+  const close = button('bag-discard-close', '×');
+  close.setAttribute('aria-label', 'Cancelar descarte');
+  close.addEventListener('click', closeModal);
+  header.append(title, close);
+
+  const description = el('p', 'bag-discard-description', `Escolha a quantidade de ${item.name} para descartar.`);
+  description.id = 'bag-discard-description';
+  modal.setAttribute('aria-describedby', description.id);
+  const stock = el('span', 'bag-discard-stock', `DISPONÍVEL · ×${item.quantity}`);
+  const quantityLabel = el('label', 'bag-discard-quantity-label', 'QUANTIDADE');
+  const quantity = el('input', 'bag-discard-quantity') as HTMLInputElement;
+  quantity.type = 'number';
+  quantity.id = 'bag-discard-quantity';
+  quantity.min = '1';
+  quantity.max = String(item.quantity);
+  quantity.step = '1';
+  quantity.value = String(bagDiscardQuantity);
+  quantity.setAttribute('inputmode', 'numeric');
+  quantity.setAttribute('aria-label', 'Quantidade para descartar');
+  quantityLabel.htmlFor = quantity.id;
+
+  const stepper = el('div', 'bag-discard-stepper');
+  const decrease = button('bag-discard-step', '−');
+  decrease.setAttribute('aria-label', 'Diminuir quantidade');
+  const increase = button('bag-discard-step', '+');
+  increase.setAttribute('aria-label', 'Aumentar quantidade');
+  stepper.append(decrease, quantity, increase);
+  const remaining = el('p', 'bag-discard-remaining');
+
+  const actions = el('div', 'bag-discard-actions');
+  const cancel = button('bag-action-button is-muted', 'CANCELAR');
+  cancel.addEventListener('click', closeModal);
+  const confirm = button('bag-action-button is-danger bag-discard-confirm');
+  actions.append(cancel, confirm);
+
+  const updateSelection = () => {
+    const parsed = Number(quantity.value);
+    const valid = Number.isInteger(parsed) && parsed >= 1 && parsed <= item.quantity;
+    if (valid) bagDiscardQuantity = parsed;
+    decrease.disabled = bagDiscardBusy || bagDiscardQuantity <= 1;
+    increase.disabled = bagDiscardBusy || bagDiscardQuantity >= item.quantity;
+    quantity.disabled = bagDiscardBusy;
+    cancel.disabled = bagDiscardBusy;
+    close.disabled = bagDiscardBusy;
+    confirm.disabled = bagDiscardBusy || !valid;
+    confirm.textContent = bagDiscardBusy ? 'DESCARTANDO…' : `DESCARTAR ×${bagDiscardQuantity}`;
+    remaining.textContent = valid
+      ? bagDiscardQuantity === item.quantity
+        ? 'A pilha inteira será removida da mochila.'
+        : `Restará${item.quantity - bagDiscardQuantity === 1 ? '' : 'ão'} ${item.quantity - bagDiscardQuantity} na mochila.`
+      : `Digite um número entre 1 e ${item.quantity}.`;
+  };
+  quantity.addEventListener('input', updateSelection);
+  quantity.addEventListener('change', updateSelection);
+  decrease.addEventListener('click', () => {
+    ctx.onClick();
+    bagDiscardQuantity = Math.max(1, bagDiscardQuantity - 1);
+    quantity.value = String(bagDiscardQuantity);
+    updateSelection();
+  });
+  increase.addEventListener('click', () => {
+    ctx.onClick();
+    bagDiscardQuantity = Math.min(item.quantity, bagDiscardQuantity + 1);
+    quantity.value = String(bagDiscardQuantity);
+    updateSelection();
+  });
+  confirm.addEventListener('click', () => {
+    if (bagDiscardBusy) return;
+    const selectedQuantity = Number(quantity.value);
+    if (!Number.isInteger(selectedQuantity) || selectedQuantity < 1 || selectedQuantity > item.quantity) return;
+    ctx.onClick();
+    bagDiscardQuantity = selectedQuantity;
+    bagDiscardBusy = true;
+    updateSelection();
+    void ctx.onTrashBagItem(item.id, selectedQuantity).then((message) => {
+      bagDiscardItem = null;
+      bagDiscardQuantity = 1;
+      bagDiscardBusy = false;
+      bagFeedback = message;
+      rerender();
+    }).catch((error: unknown) => {
+      bagDiscardItem = null;
+      bagDiscardQuantity = 1;
+      bagDiscardBusy = false;
+      bagFeedback = error instanceof Error ? error.message : 'Não foi possível descartar os itens.';
+      rerender();
+    });
+  });
+
+  updateSelection();
+  modal.append(header, description, stock, quantityLabel, stepper, remaining, actions);
+  overlay.append(modal);
+  return overlay;
+}
+
 function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
   bagPocketIndex = Math.max(0, Math.min(bagPocketIndex, ctx.pockets.length - 1));
   const pocket = ctx.pockets[bagPocketIndex];
@@ -325,7 +442,7 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
     const tab = button(`bag-pocket${index === bagPocketIndex ? ' is-active' : ''}`);
     const spriteName = entry.items[0]?.name ?? DEFAULT_POCKET_SPRITE[entry.icon];
     tab.append(itemSpriteImage(ctx, spriteName, DEFAULT_POCKET_SPRITE[entry.icon], 'pocket-item-sprite'), el('span', '', entry.name), el('em', '', String(entry.items.length)));
-    tab.addEventListener('click', () => { ctx.onClick(); bagPocketIndex = index; bagItemIndex = 0; rerender(); });
+    tab.addEventListener('click', () => { ctx.onClick(); bagPocketIndex = index; bagItemIndex = 0; bagActionMode = null; bagDiscardItem = null; bagDiscardQuantity = 1; bagDiscardBusy = false; bagFeedback = ''; rerender(); });
     tabs.append(tab);
   });
   top.append(wallet, tabs);
@@ -340,7 +457,7 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
     const art = el('span', 'item-art');
     art.append(itemSpriteImage(ctx, item.name, DEFAULT_POCKET_SPRITE[pocket.icon]));
     cell.append(art, el('strong', '', item.name), el('span', 'bag-qty', `×${item.quantity}`));
-    cell.addEventListener('click', () => { ctx.onClick(); bagItemIndex = index; rerender(); });
+    cell.addEventListener('click', () => { ctx.onClick(); bagItemIndex = index; bagActionMode = null; bagDiscardItem = null; bagDiscardQuantity = 1; bagDiscardBusy = false; bagFeedback = ''; rerender(); });
     grid.append(cell);
   });
 
@@ -351,36 +468,160 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
       el('strong', '', chosen.name),
       el('p', '', chosen.description || (chosen.effect_value ? `Efeito: ${chosen.effect_value}` : 'Guardado na mochila.')),
     );
+    const canUse = chosen.category === 'POTION' && chosen.quantity > 0
+      && ctx.team.some((pokemon) => pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp);
+    const eligiblePokemon = ctx.team.filter((pokemon) => bagActionMode === 'use'
+      ? pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp
+      : !pokemon.held_item);
+
+    if (bagActionMode) {
+      const chooseTitle = el('span', 'bag-action-heading', bagActionMode === 'use' ? 'USAR EM QUAL POKÉMON?' : 'QUEM VAI SEGURAR?');
+      const targets = el('div', 'bag-target-list');
+      for (const pokemon of eligiblePokemon) {
+        const target = button('bag-target');
+        const sprite = el('img');
+        target.append(
+          withFallback(sprite, pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url),
+          el('span', '', pokemon.nickname),
+          el('small', '', bagActionMode === 'use'
+            ? `HP ${pokemon.current_hp}/${pokemon.max_hp}`
+            : `Nv. ${pokemon.level}`),
+        );
+        target.addEventListener('click', () => {
+          const action = bagActionMode;
+          if (!action) return;
+          bagActionMode = null;
+          bagFeedback = '';
+          ctx.onClick();
+          const task = action === 'use'
+            ? ctx.onUseBagItem(chosen.id, pokemon.id)
+            : ctx.onGiveBagItem(chosen.id, pokemon.id);
+          void task.then((message) => { bagFeedback = message; rerender(); })
+            .catch((error: unknown) => {
+              bagFeedback = error instanceof Error ? error.message : 'Não foi possível concluir a ação.';
+              bagActionMode = action;
+              rerender();
+            });
+        });
+        targets.append(target);
+      }
+      if (!eligiblePokemon.length) {
+        targets.append(el('span', 'bag-action-empty', bagActionMode === 'use'
+          ? 'Nenhum Pokémon ferido pode usar este item agora.'
+          : 'Todos os Pokémon já estão segurando um item.'));
+      }
+      detail.append(chooseTitle, targets);
+      const cancel = button('bag-action-button is-muted', 'VOLTAR');
+      cancel.addEventListener('click', () => { ctx.onClick(); bagActionMode = null; rerender(); });
+      detail.append(cancel);
+    } else {
+      const actions = el('div', 'bag-actions');
+      if (canUse) {
+        const use = button('bag-action-button is-primary', 'USAR');
+        use.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagActionMode = 'use'; rerender(); });
+        actions.append(use);
+      }
+      if (chosen.category !== 'POKEBALL' && chosen.quantity > 0) {
+        const give = button('bag-action-button', 'DAR');
+        give.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagActionMode = 'give'; rerender(); });
+        actions.append(give);
+      }
+      const trash = button('bag-action-button is-danger', 'LIXO');
+      trash.addEventListener('click', () => {
+        ctx.onClick();
+        bagDiscardItem = { id: chosen.id, name: chosen.name, quantity: chosen.quantity };
+        bagDiscardQuantity = 1;
+        bagDiscardBusy = false;
+        bagFeedback = '';
+        rerender();
+      });
+      actions.append(trash);
+      detail.append(actions);
+    }
   } else detail.append(el('p', '', 'Selecione um bolso para ver seus itens.'));
+  if (bagFeedback) detail.append(el('p', 'bag-action-feedback', bagFeedback));
 
   root.append(top, grid, detail);
+  const discardModal = buildBagDiscardModal(ctx);
+  if (discardModal) {
+    root.append(discardModal);
+    discardModal.querySelector<HTMLInputElement>('.bag-discard-quantity')?.focus();
+  }
 }
 
 /* ----------------------------------------------------------------- POKÉDEX */
 function buildDex(root: HTMLElement, ctx: InventoryViewContext) {
   const total = Math.max(1, ctx.dexIds.length);
   const seen = ctx.dexIds.filter((id) => ctx.discovered.has(id)).length;
-  const head = el('header', 'dex-head');
-  const counter = el('div', 'dex-counter');
-  counter.append(el('strong', '', String(ctx.discovered.size)), el('span', '', 'REGISTRADOS'));
-  const progress = el('div', 'dex-progress');
+  dexSelectedId = ctx.dexIds.includes(dexSelectedId ?? -1)
+    ? dexSelectedId
+    : ctx.dexIds.find((id) => ctx.discovered.has(id)) ?? ctx.dexIds[0] ?? null;
+
+  const device = el('section', 'dex-device');
+  const head = el('header', 'dex-device-top');
+  const lights = el('div', 'dex-device-lights');
+  lights.append(el('i', 'is-blue'), el('i', 'is-red'), el('i', 'is-green'));
+  head.append(lights, el('strong', 'dex-device-title', 'POKÉDEX'));
+
+  const progress = el('div', 'dex-device-progress');
+  const progressLabel = el('span', '', `HOENN · ${seen} / ${total} REGISTRADOS`);
   const track = el('div', 'dex-track');
   const fill = el('span');
   fill.style.width = `${Math.round((seen / total) * 100)}%`;
   track.append(fill);
-  progress.append(el('span', '', `POKÉDEX DE HOENN · ${seen} / ${total}`), track);
-  head.append(counter, progress);
+  progress.append(progressLabel, track);
+  head.append(progress);
+
+  const body = el('div', 'dex-device-body');
+  const catalog = el('section', 'dex-catalog-screen');
+  const catalogHead = el('header', 'dex-catalog-head');
+  catalogHead.append(el('strong', '', 'CATÁLOGO DE HOENN'), el('span', '', `${ctx.dexIds.length} ESPÉCIES`));
+  catalog.append(catalogHead);
 
   const grid = el('div', 'dex-grid');
   for (const id of ctx.dexIds) {
     const known = ctx.discovered.has(id);
-    const card = el('div', `dex-card${known ? '' : ' is-unknown'}`);
+    const card = button(`dex-card${known ? '' : ' is-unknown'}${id === dexSelectedId ? ' is-selected' : ''}`);
+    card.setAttribute('aria-pressed', String(id === dexSelectedId));
+    card.setAttribute('aria-label', known ? `Nº ${pad(id)} ${ctx.speciesName(id)}` : `Nº ${pad(id)} desconhecido`);
     const art = el('div', 'dex-art');
     art.append(withFallback(el('img'), ctx.dexSprite(id), ctx.dexSpriteFallback(id)));
     card.append(art, el('b', '', `#${pad(id)}`), el('span', '', known ? ctx.speciesName(id) : '? ? ?'));
+    card.addEventListener('click', () => { ctx.onClick(); dexSelectedId = id; rerender(); });
     grid.append(card);
   }
-  root.append(head, grid);
+  catalog.append(grid);
+
+  const hinge = el('div', 'dex-device-hinge');
+  const entry = el('aside', `dex-entry-screen${dexSelectedId !== null && !ctx.discovered.has(dexSelectedId) ? ' is-unknown' : ''}`);
+  const entryHead = el('header', 'dex-entry-head');
+  entryHead.append(el('span', '', 'FICHA DO POKÉMON'), el('b', '', '● ● ●'));
+  const selectedId = dexSelectedId;
+  if (selectedId !== null) {
+    const known = ctx.discovered.has(selectedId);
+    const art = el('div', 'dex-entry-art');
+    art.append(withFallback(el('img'), ctx.dexSprite(selectedId), ctx.dexSpriteFallback(selectedId)));
+    const entryInfo = el('div', 'dex-entry-info');
+    entryInfo.append(
+      el('span', 'dex-entry-number', `Nº ${pad(selectedId)}`),
+      el('strong', 'dex-entry-name', known ? ctx.speciesName(selectedId) : '? ? ?'),
+      el('span', `dex-entry-status${known ? ' is-known' : ''}`, known ? 'REGISTRADO' : 'NÃO DESCOBERTO'),
+    );
+    const description = el('p', 'dex-entry-description', known
+      ? 'Dados registrados na Pokédex da região de Hoenn.'
+      : 'Encontre este Pokémon durante a aventura para revelar sua ficha.');
+    const bar = el('div', 'dex-entry-meter');
+    bar.append(el('span'));
+    entry.append(entryHead, art, entryInfo, description, bar);
+  } else {
+    entry.append(entryHead, el('p', 'dex-entry-description', 'Nenhum registro disponível.'));
+  }
+
+  body.append(catalog, hinge, entry);
+  const footer = el('footer', 'dex-device-footer');
+  footer.append(el('span', '', 'SELECIONE UM REGISTRO PARA CONSULTAR'), el('span', '', `${ctx.discovered.size} POKÉMON ENCONTRADOS`));
+  device.append(head, body, footer);
+  root.append(device);
 }
 
 /* ---------------------------------------------------------------- TM CASE */
@@ -409,6 +650,8 @@ function buildTmCase(root: HTMLElement, ctx: InventoryViewContext) {
 /* ------------------------------------------------------------------- MAPA */
 function buildMap(root: HTMLElement, ctx: InventoryViewContext) {
   root.append(title('MAPA DE HOENN'));
+  const mapBoard = el('section', 'map-board');
+  mapBoard.setAttribute('aria-label', 'Mapa esquemático de Hoenn');
   const compass = el('div', 'compass');
   const cell = (cls: string, arrow: string, label: string | undefined, side: string) => {
     const node = el('div', `compass-cell ${cls}${label ? '' : ' is-closed'}`);
@@ -429,12 +672,42 @@ function buildMap(root: HTMLElement, ctx: InventoryViewContext) {
   const chips = el('div', 'chip-row');
   ctx.visited.forEach((name) => chips.append(el('span', `chip${name === ctx.location ? ' is-here' : ''}`, name)));
   visited.append(chips);
-  root.append(compass, visited);
+  mapBoard.append(compass, visited);
+  root.append(mapBoard);
 }
 
 /* ---------------------------------------------------------- CONFIGURAÇÕES */
 function buildSettings(root: HTMLElement, ctx: InventoryViewContext) {
-  root.append(title('CONFIGURAÇÕES'));
+  const device = el('section', 'set-pokedex');
+  device.setAttribute('aria-label', 'Configurações da Pokédex');
+
+  const hardware = el('aside', 'set-pokedex-hardware');
+  hardware.setAttribute('aria-hidden', 'true');
+  const optics = el('div', 'set-optics');
+  const lens = el('span', 'set-lens');
+  lens.append(el('i'));
+  const leds = el('span', 'set-leds');
+  leds.append(el('b', 'is-red'), el('b', 'is-yellow'), el('b', 'is-green'));
+  optics.append(lens, leds);
+  const brand = el('div', 'set-brand');
+  brand.append(el('strong', '', 'POKÉDEX'), el('span', '', 'POKEADVENTURE'));
+  const dpad = el('span', 'set-dpad');
+  const speaker = el('span', 'set-speaker');
+  for (let i = 0; i < 4; i++) speaker.append(el('i'));
+  hardware.append(optics, brand, dpad, speaker);
+
+  const shell = el('div', 'set-pokedex-shell');
+  const screenFrame = el('div', 'set-screen-frame');
+  const screen = el('div', 'set-screen');
+  const screenHeader = el('header', 'set-screen-header');
+  const heading = el('div', 'set-screen-heading');
+  heading.append(
+    el('span', 'set-kicker', 'SISTEMA · POKÉDEX'),
+    el('h2', '', 'Configurações'),
+    el('p', '', 'Ajuste sua experiência durante a aventura.'),
+  );
+  screenHeader.append(heading, el('span', 'set-screen-index', 'MENU 01'));
+
   const rows = el('div', 'set-rows');
   const toggle = (label: string, hint: string, on: boolean, action: () => void) => {
     const row = el('div', 'set-row');
@@ -454,15 +727,23 @@ function buildSettings(root: HTMLElement, ctx: InventoryViewContext) {
     toggle('Tela cheia', 'Ocupa toda a tela para jogar sem distrações.', ctx.fullscreen, ctx.onToggleFullscreen),
   );
   const keys = el('section', 'set-keys');
-  keys.append(el('h4', '', 'ATALHOS'));
+  keys.append(el('h3', '', 'ATALHOS DO TREINADOR'));
   const list: Array<[string, string]> = [
-    ['WASD / Setas', 'Mover'], ['Shift', 'Ligar/desligar corrida'], ['Espaço', 'Interagir'],
-    ['Tab', 'Abrir/fechar mochila'], ['Q / E', 'Trocar de aba'], ['Esc', 'Voltar ao menu'],
+    ['WASD / Setas', 'Mover no mapa'], ['Shift', 'Alternar corrida'], ['Espaço', 'Interagir'],
+    ['Tab', 'Abrir perfil'], ['E', 'Abrir mochila'], ['T', 'Abrir equipe Pokémon'],
+    ['P', 'Abrir Pokédex'], ['C', 'Abrir estojo TM/HM'], ['M', 'Abrir mapa'],
+    ['Q', 'Abrir configurações'], ['← / →', 'Trocar aba da mochila'], ['Esc', 'Fechar tela / voltar ao menu'],
   ];
   for (const [key, action] of list) {
     const row = el('div', 'set-key');
     row.append(el('kbd', '', key), el('span', '', action));
     keys.append(row);
   }
-  root.append(rows, keys);
+  const footer = el('footer', 'set-screen-footer');
+  footer.append(el('span', '', 'POKEADVENTURE'), el('span', '', 'SISTEMA PRONTO'));
+  screen.append(screenHeader, rows, keys, footer);
+  screenFrame.append(screen);
+  shell.append(screenFrame);
+  device.append(hardware, shell);
+  root.append(device);
 }

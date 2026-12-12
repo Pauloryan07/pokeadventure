@@ -60,6 +60,22 @@ export class InventoryRepository {
     );
     return result.changes > 0;
   }
+
+  async discardQuantityByTrainer(id: number, trainerId: number, quantity: number): Promise<boolean> {
+    const deleted = await execute(
+      `DELETE FROM inventory_items WHERE id = ? AND trainer_id = ? AND quantity = ?`,
+      [id, trainerId, quantity]
+    );
+    if (deleted.changes > 0) return true;
+
+    const updated = await execute(
+      `UPDATE inventory_items
+       SET quantity = quantity - ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND trainer_id = ? AND quantity > ?`,
+      [quantity, id, trainerId, quantity]
+    );
+    return updated.changes > 0;
+  }
 }
 
 export const inventoryRepository = new InventoryRepository();
