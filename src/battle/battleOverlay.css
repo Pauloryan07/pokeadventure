@@ -677,9 +677,10 @@
 .bo-end-card {
   width: 290px;
   padding: 16px;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
+  border: 2px solid #a92229;
+  border-radius: 4px;
+  background: #111010;
+  box-shadow: 0 5px 0 #080707, 0 14px 36px rgba(0, 0, 0, 0.55);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -688,7 +689,7 @@
 
 .bo-end-pill {
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: 2px;
   font-size: 0.82rem;
   font-weight: 800;
   letter-spacing: 0.06em;
@@ -696,6 +697,14 @@
 .bo-end-pill--player_won { background: #dcfce7; color: #166534; }
 .bo-end-pill--opponent_won { background: #fee2e2; color: #991b1b; }
 .bo-end-pill--escaped { background: #e0f2fe; color: #075985; }
+
+.bo-end-card .bo-primary-btn {
+  border: 1px solid #df5b55;
+  border-radius: 4px;
+  background: #c72926;
+  box-shadow: 0 3px 0 #751914;
+  color: #fff;
+}
 
 .bo-primary-btn {
   padding: 12px 18px;

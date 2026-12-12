@@ -88,15 +88,17 @@
               </div>
               <nav class="menu-card title-menu" aria-label="Menu">
                 <button id="start-button" class="menu-btn primary" type="button"><span class="menu-symbol" aria-hidden="true">◉</span><span class="menu-text">COMEÇAR A JORNADA</span></button>
-                <button id="trainer-profile-button" class="menu-btn" type="button"><span class="menu-symbol" aria-hidden="true">♙</span><span>PERSONALIZAR</span></button>
                 <button id="menu-settings-button" class="menu-btn" type="button"><span class="menu-symbol" aria-hidden="true">⚙</span><span>CONFIGURAÇÕES</span></button>
+                <button id="menu-personalization-button" class="menu-btn" type="button"><span class="menu-symbol" aria-hidden="true">♙</span><span>PERSONALIZAÇÃO</span></button>
                 <button id="help-button" class="menu-btn alt" type="button" aria-expanded="false"><span class="menu-symbol" aria-hidden="true">▤</span><span>COMO JOGAR</span></button>
                 <section id="menu-help" class="menu-help" hidden>
                   <strong>CONTROLES</strong>
                   <span>SETAS / WASD · MOVER</span>
                   <span>SHIFT · ALTERNAR CORRIDA</span>
                   <span>ESPAÇO · INTERAGIR</span>
-                  <span>TAB · MOCHILA &nbsp;|&nbsp; ESC · MENU</span>
+                  <span>TAB · PERFIL &nbsp;|&nbsp; E · MOCHILA &nbsp;|&nbsp; T · TIME</span>
+                  <span>P · POKÉDEX &nbsp;|&nbsp; C · TM/HM &nbsp;|&nbsp; M · MAPA</span>
+                  <span>Q · CONFIGURAÇÕES &nbsp;|&nbsp; ESC · MENU</span>
                 </section>
               </nav>
               <div class="menu-profile-group">
@@ -223,18 +225,9 @@
                   <div><h2 id="inventory-title">Mochila do treinador</h2><span id="inventory-location">Hoenn</span></div>
                 </header>
                 <div class="inv-body">
-                  <nav class="inv-tabs inventory-tabs" role="tablist" aria-label="Seções da mochila">
-                    <button class="inv-tab inventory-tab active" data-inventory-tab="profile" type="button" role="tab" aria-selected="true"><span class="tab-icon">☺</span><span class="tab-text">PERFIL</span></button>
-                    <button class="inv-tab inventory-tab" data-inventory-tab="team" type="button" role="tab" aria-selected="false"><span class="tab-icon">◓</span><span class="tab-text">TIME</span></button>
-                    <button class="inv-tab inventory-tab" data-inventory-tab="bag" type="button" role="tab" aria-selected="false"><span class="tab-icon">▤</span><span class="tab-text">MOCHILA</span></button>
-                    <button class="inv-tab inventory-tab" data-inventory-tab="dex" type="button" role="tab" aria-selected="false"><span class="tab-icon">◉</span><span class="tab-text">POKÉDEX</span></button>
-                    <button class="inv-tab inventory-tab" data-inventory-tab="tmhm" type="button" role="tab" aria-selected="false"><span class="tab-icon">▣</span><span class="tab-text">TM/HM CASE</span></button>
-                    <button class="inv-tab inventory-tab" data-inventory-tab="map" type="button" role="tab" aria-selected="false"><span class="tab-icon">⌖</span><span class="tab-text">MAPA</span></button>
-                    <button class="inv-tab inventory-tab" data-inventory-tab="settings" type="button" role="tab" aria-selected="false"><span class="tab-icon">⚙</span><span class="tab-text">CONFIGURAÇÕES</span></button>
-                  </nav>
                   <div id="inventory-content" class="inv-content inventory-content" role="tabpanel" aria-live="polite"></div>
                 </div>
-                <footer class="inv-footer inventory-footer"><span>← → ou Q / E para trocar de aba</span><button id="inventory-close" class="inv-close" type="button"><kbd>Esc</kbd> Voltar</button></footer>
+                <footer class="inv-footer inventory-footer"><span>Tab Perfil · E Mochila · T Time · P Pokédex · C TM/HM · M Mapa · Q Configurações</span><button id="inventory-close" class="inv-close" type="button"><kbd>Esc</kbd> Voltar</button></footer>
               </div>
             </section>
 
@@ -303,7 +296,7 @@
     </main>
     <div id="battle-root" class="battle-overlay-root" aria-live="polite"></div>
     <section id="opening-screen" class="frame-screen opening-screen" aria-label="Abertura do jogo">
-      <iframe id="opening-frame" title="Animação de abertura PokeAdventure" allow="autoplay" src="about:blank"></iframe>
+      <iframe id="opening-frame" title="Animação de abertura PokeAdventure" src="about:blank"></iframe>
     </section>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -42,6 +42,8 @@ import {
 } from './starters';
 import './style.css';
 import './menu-inventory.css';
+import './inventory-redesign.css';
+import { renderInventoryScreen, type InventoryViewContext } from './inventoryScreens';
 import {
   BADGES, CHARACTERS, drawCharacterPortrait, getCharacter, normalizeCharacterSheet,
   randomName, removeSpriteSheetBackdrop, resolveSprites, sanitizeName,
@@ -58,10 +60,10 @@ const POKEMON_DISPLAY_SIZE = 62;
 const MAP_FADE_MS = 180;
 const LOADING_SCREEN_URL = '/anims/Poke%20Adventure%20%E2%80%93%20Tela%20de%20carregamento.html';
 const BACKGROUND_MUSIC_URL = new URL('../sounds/Chill & Relaxing Pokémon Music Mix.mp3', import.meta.url).href;
-const INTRO_MUSIC_URL = new URL('../sounds/intro.mp3', import.meta.url).href;
 const BATTLE_MUSIC_URL = new URL('../sounds/batlle.mp3', import.meta.url).href;
 const WIN_MUSIC_URL = new URL('../sounds/winmusic.mp3', import.meta.url).href;
 const DEFEAT_MUSIC_URL = new URL('../sounds/defeatmusic.mp3', import.meta.url).href;
+const HEALING_MUSIC_URL = new URL('../sounds/pokemon-healing.mp3', import.meta.url).href;
 const BUTTON_CLICK_URL = new URL('../sounds/menubuttomclick.mp3', import.meta.url).href;
 const GRASS_INDEX = 95; // Phaser preserves Tiled's global tile ID (GID).
 const PROFILE_AVATARS = Array.from({ length: 6 }, (_, index) =>
@@ -76,9 +78,15 @@ const staticPokemonSpriteFallbackUrl = (pokedexNumber: number) =>
 const itemSpriteUrl = (name: string) => {
   const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const machine = /^(tm|hm)-?\d/.exec(slug);
+  if (machine) return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${machine[1]}-normal.png`;
   const aliases: Record<string, string> = {
     pocao: 'potion', 'super-pocao': 'super-potion', 'hiper-pocao': 'hyper-potion',
     pokebola: 'poke-ball', 'grande-bola': 'great-ball', 'ultra-bola': 'ultra-ball',
+    'bola-mestre': 'master-ball', 'bola-premier': 'premier-ball',
+    antidoto: 'antidote', despertar: 'awakening', 'cura-total': 'full-heal',
+    reviver: 'revive', repelente: 'repel', 'super-repelente': 'super-repel',
+    itemfinder: 'dowsing-machine', 'item-detector': 'dowsing-machine', detector: 'dowsing-machine',
   };
   return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${aliases[slug] ?? slug}.png`;
 };
@@ -95,16 +103,19 @@ const createInventoryItemCard = (item: InventoryItem) => {
   const sprite = document.createElement('span');
   sprite.className = 'inventory-item-sprite';
   sprite.setAttribute('aria-hidden', 'true');
-  const fallback = document.createElement('span');
+  const fallback = document.createElement('img');
   fallback.className = 'inventory-item-sprite-fallback';
-  fallback.textContent = item.category === 'POKEBALL' ? '◓' : '✚';
+  fallback.alt = '';
+  fallback.hidden = true;
+  fallback.src = itemSpriteUrl(item.category === 'POKEBALL' ? 'Pokébola' : item.category === 'POTION' ? 'Poção' : 'dowsing-machine');
+  fallback.addEventListener('error', () => fallback.remove(), { once: true });
   const image = document.createElement('img');
   image.className = 'inventory-item-sprite-image';
-  image.src = itemSpriteUrl(item.name);
   image.alt = '';
   image.loading = 'lazy';
   image.addEventListener('load', () => fallback.remove(), { once: true });
-  image.addEventListener('error', () => image.remove(), { once: true });
+  image.addEventListener('error', () => { image.remove(); fallback.hidden = false; }, { once: true });
+  image.src = itemSpriteUrl(item.name);
   sprite.append(fallback, image);
 
   const details = document.createElement('div');
@@ -410,6 +421,7 @@ class RouteScene extends Phaser.Scene {
   private battleMusic?: HTMLAudioElement;
   private winMusic?: HTMLAudioElement;
   private defeatMusic?: HTMLAudioElement;
+  private healingMusic?: HTMLAudioElement;
   private buttonClickSound?: HTMLAudioElement;
   private activeMusic?: HTMLAudioElement;
   private hoverAudioContext?: AudioContext;
@@ -437,6 +449,7 @@ class RouteScene extends Phaser.Scene {
   private tallGrassTiles = new Set<string>();
   private wildPokemon: Roamer[] = [];
   private trainers: ActiveTrainer[] = [];
+  private visitedLocations = new Set<LocationId>(['littleroot']);
   private locationLabel!: Phaser.GameObjects.Text;
   private runStateLabel!: Phaser.GameObjects.Text;
 
@@ -444,6 +457,7 @@ class RouteScene extends Phaser.Scene {
 
   preload() {
     this.load.image('hoenn-overworld', '/assets/gracidea/tileset.png');
+    this.load.image('nurse-joy-source', '/assets/characters/nurse-joy-sheet.png');
     for (const [id, location] of Object.entries(LOCATIONS)) {
       this.load.tilemapTiledJSON(`map-${id}`, `/assets/gracidea/hoenn/${location.file}.json`);
     }
@@ -500,12 +514,19 @@ class RouteScene extends Phaser.Scene {
       this.input.keyboard.on('keydown-SPACE', (event: KeyboardEvent) => {
         if (!this.isTextEntry(event.target)) this.interact();
       });
-      this.input.keyboard.on('keydown-TAB', (event: KeyboardEvent) => {
-        if (this.isTextEntry(event.target)) return;
-        event.preventDefault();
-        if (this.changingMap || !this.gameStarted || this.menuOpen || this.battleOpen || this.messageBox || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing) return;
-        this.inventoryOpen ? this.closeInventory() : this.openInventory();
-      });
+      const inventoryShortcuts: Record<string, InventoryTab> = {
+        TAB: 'profile', E: 'bag', T: 'team', P: 'dex', C: 'tmhm', M: 'map', Q: 'settings',
+      };
+      for (const [key, tab] of Object.entries(inventoryShortcuts)) {
+        this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
+          if (this.isTextEntry(event.target)) return;
+          if (event.repeat || this.changingMap || !this.gameStarted || this.menuOpen || this.battleOpen || this.battleOverlay.isOpen() || this.messageBox || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || document.getElementById('account-screen')?.hidden === false) return;
+          if (key === 'TAB') event.preventDefault();
+          this.inventoryTab = tab;
+          this.teamSubTab = 'summary';
+          this.openInventory();
+        });
+      }
       for (const key of ['LEFT', 'RIGHT', 'A', 'D']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
         if (!this.healConfirmBox || this.isTextEntry(event.target)) return;
         this.healConfirmChoice = key === 'LEFT' || key === 'A' ? 'YES' : 'NO';
@@ -515,10 +536,10 @@ class RouteScene extends Phaser.Scene {
         if (!this.healConfirmBox || this.isTextEntry(event.target)) return;
         this.resolveHealConfirmChoice();
       });
-      for (const key of ['LEFT', 'RIGHT', 'Q', 'E']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
+      for (const key of ['LEFT', 'RIGHT']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
         if (!this.inventoryOpen || this.isTextEntry(event.target)) return;
         const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'tmhm', 'map', 'settings'];
-        const step = key === 'LEFT' || key === 'Q' ? -1 : 1;
+        const step = key === 'LEFT' ? -1 : 1;
         this.inventoryTab = tabs[(tabs.indexOf(this.inventoryTab) + step + tabs.length) % tabs.length];
         this.renderInventoryTab();
       });
@@ -551,8 +572,10 @@ class RouteScene extends Phaser.Scene {
     const openingFrame = document.getElementById('opening-frame') as HTMLIFrameElement | null;
     window.addEventListener('message', (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
+      if (event.source === openingFrame?.contentWindow && event.data?.type === 'pokeadventure:intro-audio-unlock') {
+        this.startIntroMusic();
+      }
       if (event.source === openingFrame?.contentWindow && event.data?.type === 'pokeadventure:intro-finished') {
-        openingFrame.contentWindow?.postMessage({ type: 'pokeadventure:stop-intro-music' }, window.location.origin);
         openingFrame.src = 'about:blank';
         if (this.openingScreen) this.openingScreen.hidden = true;
         this.introFinished = true;
@@ -581,10 +604,13 @@ class RouteScene extends Phaser.Scene {
     this.inventoryContent = document.getElementById('inventory-content') ?? undefined;
     this.partyGrid = document.getElementById('party-grid') ?? undefined;
     this.setupAudio();
+    const resumeGameMusic = () => {
+      if (this.introFinished && !this.musicMuted) this.playMusic(this.activeMusic ?? this.bgMusic);
+    };
+    document.addEventListener('pointerdown', resumeGameMusic, true);
+    document.addEventListener('keydown', resumeGameMusic, true);
     if (openingFrame) {
       const introUrl = new URL('/anims/Poke%20Adventure%20%E2%80%93%20Anima%C3%A7%C3%A3o%20de%20abertura.html', window.location.origin);
-      introUrl.searchParams.set('music', INTRO_MUSIC_URL);
-      introUrl.searchParams.set('muted', this.musicMuted ? '1' : '0');
       openingFrame.src = introUrl.pathname + introUrl.search;
     }
     this.starterScreen = document.getElementById('starter-screen') ?? undefined;
@@ -595,7 +621,6 @@ class RouteScene extends Phaser.Scene {
     this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
     this.updateTrainerDisplays();
     this.applyTrainerCharacter();
-    document.getElementById('trainer-profile-button')?.addEventListener('click', () => this.openTrainerProfile(false));
     document.getElementById('trainer-chip')?.addEventListener('click', () => this.openAccountScreen('title'));
     document.getElementById('game-profile-button')?.addEventListener('click', () => {
       if (this.changingMap || this.menuOpen || this.inventoryOpen || this.battleOpen || this.starterModalOpen) return;
@@ -652,6 +677,7 @@ class RouteScene extends Phaser.Scene {
       this.openInventory();
     };
     document.getElementById('menu-settings-button')?.addEventListener('click', openSettings);
+    document.getElementById('menu-personalization-button')?.addEventListener('click', () => this.openAccountScreen('title'));
     document.getElementById('menu-settings-gear')?.addEventListener('click', openSettings);
     document.getElementById('game-settings-button')?.addEventListener('click', openSettings);
     document.querySelectorAll<HTMLButtonElement>('[data-fullscreen-toggle]').forEach((button) => {
@@ -663,6 +689,7 @@ class RouteScene extends Phaser.Scene {
         const tab = button.dataset.hudTab as InventoryTab | undefined;
         if (!tab) return;
         this.inventoryTab = tab;
+        if (tab !== 'team') this.teamSubTab = 'summary';
         this.openInventory();
       });
     });
@@ -671,14 +698,6 @@ class RouteScene extends Phaser.Scene {
       this.menuOpen = true;
       this.titleScreen?.classList.remove('is-hidden');
       this.setStartButtonLabel('VOLTAR AO JOGO');
-    });
-    document.querySelectorAll<HTMLButtonElement>('[data-inventory-tab]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const tab = button.dataset.inventoryTab as InventoryTab | undefined;
-        if (!tab) return;
-        this.inventoryTab = tab;
-        this.renderInventoryTab();
-      });
     });
     document.getElementById('inventory-close')?.addEventListener('click', () => this.closeInventory());
     this.updateAccountControls();
@@ -1174,8 +1193,9 @@ class RouteScene extends Phaser.Scene {
       this.fullscreenFallback = false;
     } else {
       try {
-        if (!document.documentElement.requestFullscreen) throw new Error('Fullscreen indisponível');
-        await document.documentElement.requestFullscreen();
+        const gameLayout = document.querySelector<HTMLElement>('.game-layout');
+        if (!gameLayout?.requestFullscreen) throw new Error('Fullscreen indisponível');
+        await gameLayout.requestFullscreen();
       } catch {
         this.fullscreenFallback = true;
       }
@@ -1199,7 +1219,8 @@ class RouteScene extends Phaser.Scene {
   private setupAudio() {
     this.bgMusic = new Audio(BACKGROUND_MUSIC_URL);
     this.bgMusic.loop = true;
-    this.bgMusic.volume = 0.12;
+    this.bgMusic.preload = 'auto';
+    this.bgMusic.volume = 0.32;
     this.battleMusic = new Audio(BATTLE_MUSIC_URL);
     this.battleMusic.loop = true;
     this.battleMusic.volume = 0.16;
@@ -1209,11 +1230,21 @@ class RouteScene extends Phaser.Scene {
     this.defeatMusic = new Audio(DEFEAT_MUSIC_URL);
     this.defeatMusic.loop = false;
     this.defeatMusic.volume = 0.42;
+    this.healingMusic = new Audio(HEALING_MUSIC_URL);
+    this.healingMusic.loop = true;
+    this.healingMusic.preload = 'auto';
+    this.healingMusic.volume = 0.46;
     try { this.musicMuted = localStorage.getItem('pokeadventure:music-muted') === 'true'; } catch { this.musicMuted = false; }
     this.bgMusic.muted = this.musicMuted;
     this.battleMusic.muted = this.musicMuted;
     this.winMusic.muted = this.musicMuted;
     this.defeatMusic.muted = this.musicMuted;
+    this.healingMusic.muted = this.musicMuted;
+    for (const [name, track] of [
+      ['background', this.bgMusic], ['battle', this.battleMusic], ['victory', this.winMusic], ['defeat', this.defeatMusic], ['healing', this.healingMusic],
+    ] as const) {
+      track.addEventListener('error', () => console.error(`[Audio] Falha ao carregar a faixa ${name}:`, track.error));
+    }
     this.buttonClickSound = new Audio(BUTTON_CLICK_URL);
     this.buttonClickSound.volume = 0.45;
     document.addEventListener('click', (event) => {
@@ -1232,6 +1263,11 @@ class RouteScene extends Phaser.Scene {
     this.playMusic(this.bgMusic);
   }
 
+  private startIntroMusic() {
+    if (this.musicMuted || this.introFinished) return;
+    this.playMusic(this.bgMusic);
+  }
+
   private startBattleMusic() {
     if (this.battleMusic) this.battleMusic.currentTime = 0;
     this.playMusic(this.battleMusic);
@@ -1240,6 +1276,21 @@ class RouteScene extends Phaser.Scene {
   private pauseActiveMusic() {
     this.activeMusic?.pause();
     this.activeMusic = undefined;
+  }
+
+  private startHealingMusic() {
+    this.pauseActiveMusic();
+    if (this.healingMusic) {
+      this.healingMusic.currentTime = 0;
+      this.playMusic(this.healingMusic);
+    }
+  }
+
+  private stopHealingMusic() {
+    if (!this.healingMusic) return;
+    this.healingMusic.pause();
+    this.healingMusic.currentTime = 0;
+    if (this.activeMusic === this.healingMusic) this.activeMusic = undefined;
   }
 
   private stopBattleMusic() {
@@ -1275,7 +1326,9 @@ class RouteScene extends Phaser.Scene {
     }
     track.muted = this.musicMuted;
     if (this.musicMuted || !track.paused) return;
-    void track.play().catch(() => { /* O navegador pode bloquear até haver interação. */ });
+    void track.play().catch((error: unknown) => {
+      console.warn('[Audio] Não foi possível iniciar a música. Ela será tentada novamente na próxima interação.', error);
+    });
   }
 
   private playButtonClick() {
@@ -1311,7 +1364,7 @@ class RouteScene extends Phaser.Scene {
     if (this.battleMusic) this.battleMusic.muted = this.musicMuted;
     if (this.winMusic) this.winMusic.muted = this.musicMuted;
     if (this.defeatMusic) this.defeatMusic.muted = this.musicMuted;
-    (document.getElementById('opening-frame') as HTMLIFrameElement | null)?.contentWindow?.postMessage({ type: 'pokeadventure:set-intro-muted', muted: this.musicMuted }, window.location.origin);
+    if (this.healingMusic) this.healingMusic.muted = this.musicMuted;
     try { localStorage.setItem('pokeadventure:music-muted', String(this.musicMuted)); } catch { /* preferência temporária */ }
     if (this.musicMuted) this.activeMusic?.pause();
     else if (this.gameStarted) this.playMusic(this.activeMusic ?? this.bgMusic);
@@ -1568,6 +1621,7 @@ class RouteScene extends Phaser.Scene {
     this.clearWildPokemon();
     this.clearTrainers();
     this.location = locationId;
+    this.visitedLocations.add(locationId);
 
     const tilemap = this.make.tilemap({ key: `map-${locationId}` });
     const tileset = tilemap.addTilesetImage('overworld', 'hoenn-overworld', SOURCE_TILE, SOURCE_TILE, 2, 2);
@@ -3005,6 +3059,7 @@ class RouteScene extends Phaser.Scene {
   private async executePokecenterHeal() {
     if (this.pokecenterHealing) return;
     this.pokecenterHealing = true;
+    this.startHealingMusic();
 
     // Aviso discreto durante a animação da máquina de cura
     const { width: viewWidth, height: viewHeight } = this.getHudViewport();
@@ -3037,7 +3092,7 @@ class RouteScene extends Phaser.Scene {
       const [healRes] = await Promise.all([
         battleApi.healTeam(),
         this.pokecenterHandles
-          ? this.pokecenterHandles.playHealAnimation(Math.max(1, this.playerTeam.length))
+          ? this.pokecenterHandles.playHealAnimation(this.playerTeam.map((pokemon) => pokemon.species.pokedex_number))
           : Promise.resolve(),
       ]);
       this.playerTeam = healRes.team.sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
@@ -3056,6 +3111,9 @@ class RouteScene extends Phaser.Scene {
           ? err.message
           : 'Não foi possível conectar ao servidor para salvar a cura do time.';
       this.showMessage('CENTRO POKÉMON · ERRO', msg);
+    } finally {
+      this.stopHealingMusic();
+      this.startBackgroundMusic();
     }
   }
 
@@ -3214,128 +3272,88 @@ class RouteScene extends Phaser.Scene {
     const title = document.getElementById('inventory-title');
     if (title) title.textContent = this.trainer?.name ? `Mochila de ${this.trainer.name}` : 'Mochila do treinador';
     this.renderInventoryTab();
-    document.querySelector<HTMLButtonElement>('[data-inventory-tab].active')?.focus();
   }
 
   private renderInventoryTab() {
     const content = this.inventoryContent;
     if (!content) return;
     content.dataset.view = this.inventoryTab;
-    content.replaceChildren();
-    document.querySelectorAll<HTMLButtonElement>('[data-inventory-tab]').forEach((button) => {
-      const active = button.dataset.inventoryTab === this.inventoryTab;
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-selected', String(active));
-    });
-    const heading = (text: string) => {
-      const element = document.createElement('h3');
-      element.className = 'inventory-section-title';
-      element.textContent = text;
-      content.append(element);
-    };
-    const line = (text: string) => {
-      const element = document.createElement('p');
-      element.className = 'inventory-line';
-      element.textContent = text;
-      content.append(element);
-    };
-    if (this.inventoryTab === 'profile') {
-      const trainerName = this.trainer?.name ?? 'SEM PERFIL';
-      heading(`TREINADOR · ${trainerName.toUpperCase()}`);
-      const trainerCard = document.createElement('div');
-      trainerCard.className = 'inventory-trainer-card';
-      const avatar = document.createElement('img');
-      avatar.className = 'inventory-trainer-avatar';
-      avatar.src = this.account?.profileImage || PROFILE_AVATARS[0];
-      avatar.alt = `Foto de perfil de ${trainerName}`;
-      const trainerInfo = document.createElement('div');
-      trainerInfo.className = 'inventory-trainer-info';
-      const trainerVisual = document.createElement('strong');
-      trainerVisual.textContent = `VISUAL · ${getCharacter(this.trainer?.character ?? this.selectedCharacter).name}`;
-      const trainerId = document.createElement('span');
-      trainerId.textContent = `ID · ${this.trainer?.id ?? '—'}`;
-      trainerInfo.append(trainerVisual, trainerId);
-      trainerCard.append(avatar, trainerInfo);
-      content.append(trainerCard);
-      heading('INSÍGNIAS · 0 / 8');
-      const badges = document.createElement('div');
-      badges.className = 'badge-grid';
-      BADGES.forEach((badge) => {
-        const item = document.createElement('span');
-        item.className = 'badge-chip locked';
-        item.textContent = `◇ ${badge}`;
-        badges.append(item);
-      });
-      content.append(badges);
-    } else if (this.inventoryTab === 'team') {
+    content.dataset.sub = this.inventoryTab === 'team' ? this.teamSubTab : '';
+    // Sub-aba "Moves" continua usando a tela de golpes já existente.
+    if (this.inventoryTab === 'team' && this.teamSubTab === 'moves') {
+      content.replaceChildren();
+      const heading = (text: string) => {
+        const element = document.createElement('h3');
+        element.className = 'inventory-section-title';
+        element.textContent = text;
+        content.append(element);
+      };
+      const line = (text: string) => {
+        const element = document.createElement('p');
+        element.className = 'inventory-line';
+        element.textContent = text;
+        content.append(element);
+      };
       this.renderTeamInventoryTab(content, heading, line);
-    } else if (this.inventoryTab === 'bag') {
-      const pockets = [
-        { name: 'POKÉ BOLAS', icon: 'ball', items: this.inventoryItems.filter((item) => item.category === 'POKEBALL') },
-        { name: 'ITENS', icon: 'potion', items: this.inventoryItems.filter((item) => item.category === 'POTION' || item.category === 'STATUS') },
-        { name: 'ITENS-CHAVE', icon: 'key', items: [] as InventoryItem[] },
-        { name: 'TMs E HMs', icon: 'disc', items: [] as InventoryItem[] },
-      ];
-      pockets.forEach((pocket) => {
-        heading(pocket.name);
-        if (!pocket.items.length) {
-          line('Nenhum item');
-          return;
-        }
-        pocket.items.forEach((item) => {
-          const row = document.createElement('div');
-          row.className = 'inventory-item-row';
-          const icon = document.createElement('span');
-          icon.className = `pocket-icon ${pocket.icon}`;
-          icon.setAttribute('aria-hidden', 'true');
-          const name = document.createElement('strong');
-          name.textContent = item.name;
-          const quantity = document.createElement('span');
-          quantity.className = 'inventory-item-quantity';
-          quantity.textContent = `× ${item.quantity}`;
-          row.append(icon, name, quantity);
-          content.append(row);
-        });
-      });
-    } else if (this.inventoryTab === 'dex') {
-      heading(`POKÉDEX · ${this.discoveredPokemon.size} REGISTRADOS`);
-      const ids = [...this.discoveredPokemon].sort((a, b) => a - b);
-      if (!ids.length) line('Ainda sem registros. Encontre Pokémon durante a exploração.');
-      ids.forEach((id) => {
-        const row = document.createElement('div');
-        row.className = 'inventory-pokemon-row';
-        const sprite = document.createElement('img');
-        sprite.alt = '';
-        sprite.loading = 'lazy';
-        sprite.src = `https://archives.bulbagarden.net/wiki/Special:FilePath/Ani${String(id).padStart(3, '0')}MS.png`;
-        sprite.addEventListener('error', () => sprite.remove(), { once: true });
-        const name = document.createElement('span');
-        const teamMatch = this.playerTeam.find((p) => p.species.pokedex_number === id);
-        const starterMatch = ALL_STARTER_OPTIONS.find((s) => s.pokedexNumber === id);
-        const dexName = SPECIES[id] ?? teamMatch?.species.name ?? starterMatch?.name ?? 'Pokémon';
-        name.textContent = `#${String(id).padStart(3, '0')}  ${dexName}`;
-        row.append(sprite, name);
-        content.append(row);
-      });
-    } else if (this.inventoryTab === 'settings') {
-      heading('CONFIGURAÇÕES');
-      line('MÚSICA DE FUNDO · VOLUME BAIXO');
-      const toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.className = 'music-setting-toggle';
-      toggle.setAttribute('aria-pressed', String(!this.musicMuted));
-      toggle.textContent = this.musicMuted ? 'ATIVAR MÚSICA' : 'MUTAR MÚSICA';
-      toggle.addEventListener('click', () => this.toggleBackgroundMusic());
-      content.append(toggle);
-      line(`MÚSICA: ${this.musicMuted ? 'MUTADA' : 'ATIVADA'}`);
-    } else {
-      heading('MAPA DE HOENN');
-      const exits = Object.values(EXITS[this.location] ?? {}).map((exit) => LOCATIONS[exit.location].title.toUpperCase());
-      line(`VOCÊ ESTÁ EM: ${LOCATIONS[this.location].title.toUpperCase()}`);
-      line('PRÓXIMOS CAMINHOS');
-      exits.length ? exits.forEach(line) : line('Nenhuma saída mapeada neste local.');
-      line('Atravesse as bordas da área para continuar.');
+      return;
     }
+    renderInventoryScreen(content, this.inventoryTab, this.buildInventoryContext());
+  }
+
+  private buildInventoryContext(): InventoryViewContext {
+    const character = getCharacter(this.trainer?.character ?? this.selectedCharacter);
+    const nonTm = this.inventoryItems.filter((item) => !tmHmKind(item));
+    const isBall = (item: InventoryItem) => item.category === 'POKEBALL';
+    const isMedicine = (item: InventoryItem) => item.category === 'POTION' || item.category === 'STATUS';
+    const exits: InventoryViewContext['exits'] = {};
+    for (const [side, exit] of Object.entries(EXITS[this.location] ?? {})) {
+      if (exit) exits[side as Side] = LOCATIONS[exit.location]?.title ?? exit.location;
+    }
+    const dexIds = [...new Set<number>([...Object.keys(SPECIES).map(Number), ...this.discoveredPokemon])]
+      .sort((a, b) => a - b);
+    return {
+      trainerName: this.trainer?.name ?? 'SEM PERFIL',
+      trainerId: this.trainer?.id ?? '00000',
+      characterId: character.id,
+      characterName: character.name,
+      characterTagline: character.tagline,
+      avatarUrl: this.account?.profileImage || PROFILE_AVATARS[0],
+      money: this.money,
+      location: LOCATIONS[this.location].title,
+      team: this.playerTeam,
+      selectedTeamId: this.selectedTeamPokemonId,
+      pockets: [
+        { id: 'balls', name: 'POKÉ BOLAS', icon: 'ball', items: nonTm.filter(isBall) },
+        { id: 'medicine', name: 'MEDICINA', icon: 'med', items: nonTm.filter(isMedicine) },
+        { id: 'other', name: 'ITENS', icon: 'bag', items: nonTm.filter((item) => !isBall(item) && !isMedicine(item)) },
+      ],
+      tmItems: this.inventoryItems
+        .map((item) => ({ item, kind: tmHmKind(item) }))
+        .filter((entry): entry is { item: InventoryItem; kind: 'TM' | 'HM' } => entry.kind !== null),
+      dexIds,
+      discovered: this.discoveredPokemon,
+      badges: BADGES,
+      exits,
+      visited: [...this.visitedLocations].map((id) => LOCATIONS[id]?.title ?? id),
+      musicMuted: this.musicMuted,
+      fullscreen: Boolean(document.fullscreenElement) || this.fullscreenFallback,
+      speciesName: (id) => SPECIES[id]
+        ?? this.playerTeam.find((p) => p.species.pokedex_number === id)?.species.name
+        ?? ALL_STARTER_OPTIONS.find((s) => s.pokedexNumber === id)?.name
+        ?? 'Pokémon',
+      dexSprite: staticPokemonSpriteUrl,
+      dexSpriteFallback: staticPokemonSpriteFallbackUrl,
+      itemSprite: itemSpriteUrl,
+      largeSprite: (pokemon) => getCachedOrPrimaryDisplaySprite(pokemon.species.pokedex_number, {
+        back: false, preferAnimated: true, fallbackUrl: pokemon.species.sprite_front_url,
+      }),
+      paintCharacter: (canvas, id) => this.drawCharacter(canvas, id),
+      onSelectTeam: (id) => { this.selectedTeamPokemonId = id; this.renderInventoryTab(); },
+      onOpenMoves: () => { this.teamSubTab = 'moves'; this.renderInventoryTab(); },
+      onToggleMusic: () => this.toggleBackgroundMusic(),
+      onToggleFullscreen: () => { void this.toggleFullscreen().then(() => this.renderInventoryTab()); },
+      onClick: () => this.playButtonClick(),
+    };
   }
 
   private renderTeamInventoryTab(
@@ -3950,6 +3968,22 @@ class RouteScene extends Phaser.Scene {
         this.input.keyboard.enabled = true;
         this.input.keyboard.resetKeys();
       }
+      // Restaura a câmera e a visibilidade do mapa após a batalha.
+      window.requestAnimationFrame(() => {
+        if (!this.inBuildingInterior) {
+          for (const layer of this.mapLayers) layer.setVisible(layer !== this.collisionLayer);
+          for (const art of this.mapArt) art.setVisible(true);
+          for (const wild of this.wildPokemon) wild.container.setVisible(true);
+          for (const trainer of this.trainers) trainer.container.setVisible(true);
+          this.stationArt?.setVisible(true);
+          this.labBeacon?.setVisible(true);
+          this.cameras.main.resetFX();
+          this.setOverworldCameraBounds();
+          this.updateMapZoom();
+          this.cameras.main.centerOn(this.player.x, this.player.y);
+          this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+        }
+      });
     }, {
       hiddenUntilReveal: true,
       onBattleStart: () => {

@@ -5,55 +5,20 @@ export const POKECENTER_EXIT_TILES = { xMin: 5, xMax: 6, y: 9 };
 
 export type PokecenterInteractionTarget = 'EXIT' | 'JOY' | 'PC' | 'PLANT' | 'NONE';
 
-/**
- * Sprite pixel-art 16×32 (top-down 3/4 estilo FireRed/Emerald da arena) da Enfermeira Joy:
- * cabelos rosa com coques laterais, touca branca com cruz vermelha, uniforme médico claro,
- * contornos escuros definidos e sombreamento limpo.
- */
-const JOY_SPRITE_ROWS = [
-  '.....kkkkkk.....',
-  '....kwwrrwwk....',
-  '...kwwrrrrwwk...',
-  '...kwwwrrwwwk...',
-  '..kkllllllllkk..',
-  '.kllppppppppllk.',
-  '.kllppbbbbppllk.',
-  'kllppkppppkppllk',
-  'kllpppprrppppllk',
-  'kddllppppppllddk',
-  '.kddkkbbbbkkddk.',
-  '..kk..kkkk..kk..',
-  '...kwwppppwwk...',
-  '..kwwwrrrrwwwk..',
-  '..kwwwpwwpwwwk..',
-  '.kwwwwwwwwwwwwk.',
-  '.kwwlwwwwwwlwwk.',
-  '.kwwlwwrrwwlwwk.',
-  '.kwwlwwwwwwlwwk.',
-  '.kpwlwwwwwwlwpk.',
-  '.kppwwwwwwwwppk.',
-  '..kkwllwwllwkk..',
-  '..kwwwwwwwwwwk..',
-  '..kwwwllllwwwk..',
-  '..kwwllllllwwk..',
-  '...kllllllllk...',
-  '...kppk..kppk...',
-  '...kppk..kppk...',
-  '...kwwk..kwwk...',
-  '...krrk..krrk...',
-  '..krrrk..krrrk..',
-  '..kkkk....kkkk..',
-];
+const JOY_SOURCE_TEXTURE = 'nurse-joy-source';
+const JOY_TEXTURE = 'nurse-joy-sprite-sheet';
+const JOY_FRAME_WIDTH = 120;
+const JOY_FRAME_HEIGHT = 116;
+const JOY_SOURCE_Y = 178;
 
-const JOY_PALETTE: Record<string, string> = {
-  k: '#171a24', // contorno escuro definido estilo arena
-  w: '#f8fafc', // uniforme e touca brancos iluminados
-  l: '#f6a8c6', // cabelo rosa iluminado / dobras suaves
-  p: '#f4c7a4', // pele quente clara
-  b: '#d69d78', // sombra da pele
-  d: '#c95c89', // sombra profunda do cabelo rosa
-  r: '#e23e42', // cruz vermelha / detalhes do uniforme
-};
+function drawFallbackPokeball(g: Phaser.GameObjects.Graphics, cx: number, cy: number, r: number): void {
+  g.fillStyle(0x161c24).fillCircle(cx, cy, r + 1.5);
+  g.fillStyle(0xe5483e).slice(cx, cy, r, Math.PI, Math.PI * 2, false).fillPath();
+  g.fillStyle(0xf8fafc).slice(cx, cy, r, 0, Math.PI, false).fillPath();
+  g.fillStyle(0x161c24).fillRect(cx - r, cy - 1, r * 2, 2);
+  g.fillStyle(0x161c24).fillCircle(cx, cy, 2.6);
+  g.fillStyle(0xffffff).fillCircle(cx, cy, 1.3);
+}
 
 /**
  * Vaso de planta top-down 3/4 com a mesma paleta esmeralda/contorno escuro da arena de batalha.
@@ -118,6 +83,69 @@ function ensureMatrixTexture(
   return key;
 }
 
+function ensureJoySpritesheet(scene: Phaser.Scene): string | undefined {
+  if (scene.textures.exists(JOY_TEXTURE)) return JOY_TEXTURE;
+  if (!scene.textures.exists(JOY_SOURCE_TEXTURE)) return undefined;
+
+  const source = scene.textures.get(JOY_SOURCE_TEXTURE).getSourceImage() as HTMLImageElement;
+  const width = JOY_FRAME_WIDTH * 4;
+  const texture = scene.textures.createCanvas(JOY_TEXTURE, width, JOY_FRAME_HEIGHT);
+  if (!texture) return undefined;
+
+  const context = texture.getContext();
+  context.imageSmoothingEnabled = false;
+  context.drawImage(source, 0, JOY_SOURCE_Y, width, JOY_FRAME_HEIGHT, 0, 0, width, JOY_FRAME_HEIGHT);
+
+  // Remove o fundo e os pixels quase pretos conectados à borda de cada quadro.
+  // Assim saem as sobras do fundo e o contorno preto externo, sem apagar olhos e detalhes internos.
+  const pixels = context.getImageData(0, 0, width, JOY_FRAME_HEIGHT);
+  const isNearBlack = (x: number, y: number) => {
+    const i = (y * width + x) * 4;
+    return pixels.data[i] < 44 && pixels.data[i + 1] < 44 && pixels.data[i + 2] < 50;
+  };
+  for (let frame = 0; frame < 4; frame++) {
+    const frameStart = frame * JOY_FRAME_WIDTH;
+    const seen = new Uint8Array(JOY_FRAME_WIDTH * JOY_FRAME_HEIGHT);
+    const queue = new Int32Array(JOY_FRAME_WIDTH * JOY_FRAME_HEIGHT);
+    let head = 0;
+    let tail = 0;
+    const enqueue = (x: number, y: number) => {
+      const localIndex = y * JOY_FRAME_WIDTH + x;
+      if (seen[localIndex] || !isNearBlack(frameStart + x, y)) return;
+      seen[localIndex] = 1;
+      queue[tail++] = localIndex;
+    };
+    for (let x = 0; x < JOY_FRAME_WIDTH; x++) {
+      enqueue(x, 0);
+      enqueue(x, JOY_FRAME_HEIGHT - 1);
+    }
+    for (let y = 0; y < JOY_FRAME_HEIGHT; y++) {
+      enqueue(0, y);
+      enqueue(JOY_FRAME_WIDTH - 1, y);
+    }
+    while (head < tail) {
+      const localIndex = queue[head++];
+      const x = localIndex % JOY_FRAME_WIDTH;
+      const y = Math.floor(localIndex / JOY_FRAME_WIDTH);
+      const pixelIndex = (y * width + frameStart + x) * 4;
+      pixels.data[pixelIndex + 3] = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = x + dx, ny = y + dy;
+        if (nx >= 0 && nx < JOY_FRAME_WIDTH && ny >= 0 && ny < JOY_FRAME_HEIGHT) enqueue(nx, ny);
+      }
+    }
+  }
+  context.putImageData(pixels, 0, 0);
+  texture.refresh();
+
+  const joyTexture = scene.textures.get(JOY_TEXTURE);
+  for (let frame = 0; frame < 4; frame++) {
+    joyTexture.add(`idle-${frame}`, 0, frame * JOY_FRAME_WIDTH, 0, JOY_FRAME_WIDTH, JOY_FRAME_HEIGHT);
+  }
+  return JOY_TEXTURE;
+}
+
 export function isPokecenterTileBlocked(x: number, y: number): boolean {
   if (x < 0 || x >= POKECENTER_GRID.width || y < 0 || y >= POKECENTER_GRID.height) return true;
   // Parede superior + PC no canto superior direito
@@ -165,50 +193,7 @@ export function getPokecenterInteractionTarget(
 
 export interface PokecenterInteriorHandles {
   room: Phaser.GameObjects.Container;
-  playHealAnimation: (teamSize: number) => Promise<void>;
-}
-
-function drawTinyPokeball(g: Phaser.GameObjects.Graphics, cx: number, cy: number, r: number): void {
-  g.fillStyle(0x161c24).fillCircle(cx, cy, r + 1.5);
-  g.fillStyle(0xe5483e).slice(cx, cy, r, Math.PI, Math.PI * 2, false).fillPath();
-  g.fillStyle(0xf8fafc).slice(cx, cy, r, 0, Math.PI, false).fillPath();
-  g.fillStyle(0x161c24).fillRect(cx - r, cy - 1, r * 2, 2);
-  g.fillStyle(0x161c24).fillCircle(cx, cy, 2.6);
-  g.fillStyle(0xffffff).fillCircle(cx, cy, 1.3);
-}
-
-/** Toca um breve arpejo suave de cura (5 notas) via Web Audio API sem dependências externas */
-function playHealChime(): void {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const notes = [523.25, 523.25, 523.25, 440.0, 659.25]; // C5 C5 C5 A4 E5
-    const times = [0.05, 0.24, 0.43, 0.64, 0.86];
-    const durs = [0.14, 0.14, 0.14, 0.18, 0.36];
-
-    notes.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, ctx.currentTime + times[i]);
-      gain.gain.setValueAtTime(0.001, ctx.currentTime + times[i]);
-      gain.gain.linearRampToValueAtTime(0.09, ctx.currentTime + times[i] + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + times[i] + durs[i]);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(ctx.currentTime + times[i]);
-      osc.stop(ctx.currentTime + times[i] + durs[i] + 0.02);
-    });
-
-    window.setTimeout(() => {
-      void ctx.close().catch(() => {});
-    }, 1450);
-  } catch {
-    // Áudio opcional; ignora se bloqueado pelo navegador
-  }
+  playHealAnimation: (pokemonIds: number[]) => Promise<void>;
 }
 
 /**
@@ -298,24 +283,18 @@ export function buildPokecenterInterior(
   g.fillStyle(0xfef08a).fillRect(mapX + 26, mapY + 11, 6, 4);
 
   // 4. ENFERMEIRA JOY ATRÁS DO BALCÃO (centralizada em x=6, y=2.7)
-  const joyKey = ensureMatrixTexture(scene, 'npc-nurse-joy', JOY_SPRITE_ROWS, JOY_PALETTE);
+  const joyKey = ensureJoySpritesheet(scene);
   const joyX = originX + width * 0.5;
   const joyY = originY + tile * 3.18;
   const joyShadow = scene.add.ellipse(joyX, joyY - 6, 28, 10, 0x1e2a24, 0.32);
-  const joySprite = scene.add
-    .image(joyX, joyY, joyKey)
-    .setDisplaySize(tile, tile * 2)
-    .setOrigin(0.5, 1);
-  room.add([joyShadow, joySprite]);
-
-  scene.tweens.add({
-    targets: joySprite,
-    scaleY: joySprite.scaleY * 1.022,
-    duration: 920,
-    yoyo: true,
-    repeat: -1,
-    ease: 'Sine.inOut',
-  });
+  if (joyKey) {
+    const joySprite = scene.add.image(joyX, joyY, joyKey, 'idle-0')
+      .setDisplaySize(tile * 1.5, tile * 1.6)
+      .setOrigin(0.5, 1);
+    room.add([joyShadow, joySprite]);
+  } else {
+    room.add(joyShadow);
+  }
 
   // 5. MÁQUINA DE CURA À ESQUERDA DA ENFERMEIRA JOY (atrás do balcão, x = 3.5..4.8)
   const machX = originX + tile * 3.55;
@@ -461,22 +440,39 @@ export function buildPokecenterInterior(
   counterGfx.lineStyle(2, 0xf8e6c1).strokeRect(matX + 4, matY + 4, matW - 8, matH - 8);
 
   // Animação de cura na máquina: coloca Pokébolas, acende/pulsa com brilho dourado-esmeralda!
-  const playHealAnimation = (teamSize: number): Promise<void> => {
-    const count = Math.max(1, Math.min(6, teamSize));
+  const playHealAnimation = (pokemonIds: number[]): Promise<void> => {
+    const teamIds = pokemonIds.slice(0, 6);
+    const count = Math.max(1, teamIds.length);
     healFxLayer.removeAll(true);
-    playHealChime();
 
     return new Promise((resolve) => {
       const halos: Phaser.GameObjects.Arc[] = [];
       const ballsGfx = scene.add.graphics();
       healFxLayer.add(ballsGfx);
 
-      // Coloca cada Pokébola no slot em sequência rápida
+      // Mostra os sprites do próprio time entrando na máquina em sequência.
       for (let i = 0; i < count; i++) {
         const slot = slotPositions[i];
+        const pokemonId = teamIds[i];
         scene.time.delayedCall(i * 75, () => {
           if (!healFxLayer.active) return;
-          drawTinyPokeball(ballsGfx, slot.x, slot.y, 4.2);
+          const textureKey = pokemonId ? `pokemon-${pokemonId}` : '';
+          if (textureKey && scene.textures.exists(textureKey)) {
+            const sprite = scene.add.image(slot.x, slot.y, textureKey).setDisplaySize(14, 14).setAlpha(0);
+            const targetScale = sprite.scaleX;
+            sprite.setScale(targetScale * 0.35);
+            healFxLayer.add(sprite);
+            scene.tweens.add({
+              targets: sprite,
+              alpha: 1,
+              scaleX: targetScale,
+              scaleY: targetScale,
+              duration: 180,
+              ease: 'Back.out',
+            });
+          } else {
+            drawFallbackPokeball(ballsGfx, slot.x, slot.y, 4.2);
+          }
           const halo = scene.add.circle(slot.x, slot.y, 7, 0xfde047, 0.0);
           healFxLayer.add(halo);
           halos.push(halo);
@@ -500,14 +496,16 @@ export function buildPokecenterInterior(
               ease: 'Sine.out',
             });
           }
-          // Estrelinha de cura subindo da máquina
-          const star = scene.add
-            .text(machX + machW * 0.5 + (pIdx - 1) * 14, machY + 26, '✦', {
-              fontFamily: 'monospace',
-              fontSize: '14px',
-              color: pIdx === 2 ? '#4ade80' : '#fef08a',
-            })
-            .setOrigin(0.5);
+          // Brilhos desenhados como formas pixeladas, sem glifos de emoji.
+          const star = scene.add.star(
+            machX + machW * 0.5 + (pIdx - 1) * 14,
+            machY + 26,
+            4,
+            2.5,
+            7,
+            pIdx === 2 ? 0x4ade80 : 0xfef08a,
+            1,
+          ).setOrigin(0.5);
           healFxLayer.add(star);
           scene.tweens.add({
             targets: star,

@@ -274,20 +274,6 @@ export class BattleOverlay {
     }
   }
 
-  private async handleHealAfterBattle() {
-    this.isBusy = true;
-    this.render();
-    try {
-      const res = await battleApi.healTeam();
-      this.dialogue = res.message;
-    } catch (err) {
-      this.showToast(err instanceof Error ? err.message : 'Erro ao curar equipe.');
-    } finally {
-      this.isBusy = false;
-      this.render();
-    }
-  }
-
   private handleClick(event: MouseEvent) {
     const target = (event.target as HTMLElement)?.closest<HTMLElement>('[data-action]');
     if (!target) return;
@@ -310,11 +296,6 @@ export class BattleOverlay {
 
     if (action === 'heal-retry') {
       void this.handleHealAndRetry();
-      return;
-    }
-
-    if (action === 'heal-team') {
-      void this.handleHealAfterBattle();
       return;
     }
 
@@ -552,9 +533,6 @@ export class BattleOverlay {
           </div>
           <button type="button" class="bo-primary-btn" data-action="return-map">
             Concluir · Voltar ao Mapa (ESPAÇO)
-          </button>
-          <button type="button" class="bo-secondary-btn" data-action="heal-team" ${this.isBusy ? 'disabled' : ''}>
-            Curar Equipe no Centro Pokémon
           </button>
         </div>
       `

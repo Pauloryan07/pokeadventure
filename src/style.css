@@ -2610,8 +2610,10 @@ body { min-width: 320px; min-height: 0; color: #f1eee8; }
   display: block;
   isolation: auto;
   padding: 0;
-  background: #0003;
-  background-image: none !important;
+  background-color: transparent;
+}
+#title-screen {
+  background-image: linear-gradient(90deg, rgba(0, 0, 0, .68) 0%, rgba(0, 0, 0, .42) 48%, rgba(0, 0, 0, .08) 100%) !important;
 }
 .title-screen::before, .title-screen::after, .title-screen > .cloud { display: none !important; }
 .menu-display {
@@ -3384,48 +3386,8 @@ body.fullscreen-layout #game { height: 100%; }
   }
 }
 
-/* ===== MODO BATALHA FULLSCREEN (OCULTA MOLDURA EXTERNA E EXPANDE PARA 100vw x 100dvh) ===== */
-html:has(body.in-battle),
-body.in-battle {
-  overflow: hidden !important;
-  width: 100vw;
-  height: 100dvh;
-  margin: 0;
-  padding: 0;
-}
-body.in-battle .topbar,
-body.in-battle .side-panel,
-body.in-battle .frame-caption,
-body.in-battle .page-footer {
-  display: none !important;
-}
-body.in-battle .page-shell {
-  display: block;
-  grid-template-rows: minmax(0, 1fr);
-  width: 100vw;
-  height: 100dvh;
-  max-width: none;
-  margin: 0;
-  padding: 0;
-  zoom: 1 !important;
-}
-body.in-battle .game-layout {
-  display: block;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-}
-body.in-battle .game-frame {
-  width: 100%;
-  height: 100%;
-  border: 0;
-  box-shadow: none;
-}
-body.in-battle #game {
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  aspect-ratio: auto;
+/* A arena fixa cobre a tela; evite redimensionar o canvas persistente do Phaser. */
+body.in-battle { overflow: hidden !important; }
 /* Append at the END of style.css. Flat colours only: older rules force background-image: none on #auth-screen *. */
 #auth-screen.auth-screen { container-type: size; display: grid; place-items: center; padding: 0; overflow: auto; background-color: #0a0707; }
 #auth-screen .pdx {
@@ -3487,4 +3449,48 @@ body.in-battle #game {
   #auth-screen .pdx-left > :not(.pdx-top) { display: none; }
   #auth-screen .pdx-right { border-left: 0; border-top: .35em solid var(--ink); }
   #auth-screen .pdx-screen { min-height: 22em; }
+}
+
+/* Fullscreen belongs to the game viewport, so the canvas can fill the screen. */
+.game-layout:fullscreen,
+body.fullscreen-layout .game-layout {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  overflow: hidden;
+  background: #080808;
+}
+.game-layout:fullscreen .game-frame,
+body.fullscreen-layout .game-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+}
+.game-layout:fullscreen #game,
+body.fullscreen-layout #game {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  aspect-ratio: auto;
+}
+.game-layout:fullscreen .frame-caption,
+body.fullscreen-layout .frame-caption { display: none !important; }
+body.fullscreen-layout .page-shell {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  zoom: 1;
 }

@@ -55,7 +55,6 @@ export interface HudCallbacks {
   onSwitchPokemon: (pokemonId: number) => void;
   onFlee: () => void;
   onReturnToMap: () => void;
-  onHealTeam: () => void;
 }
 
 export class BattleHud {
@@ -312,9 +311,6 @@ export class BattleHud {
                 <button type="button" class="th-btn th-btn--primary" data-hud-action="return-map">
                   ${hasPendingEvolutions ? 'INICIAR EVOLUÇÃO (ESPAÇO)' : 'VOLTAR AO MAPA (ESPACO)'}
                 </button>
-                <button type="button" class="th-btn th-btn--secondary" data-hud-action="heal-team">
-                  CURAR EQUIPE
-                </button>
               </div>
             </div>
           </div>
@@ -554,8 +550,6 @@ export class BattleHud {
       this.callbacks.onFlee();
     } else if (action === 'return-map') {
       this.callbacks.onReturnToMap();
-    } else if (action === 'heal-team') {
-      this.callbacks.onHealTeam();
     }
   };
 }

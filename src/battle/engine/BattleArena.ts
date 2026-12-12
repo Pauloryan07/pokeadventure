@@ -126,17 +126,6 @@ export class BattleArena {
         onSwitchPokemon: (pokemonId) => this.loop?.switchPlayerPokemon(pokemonId),
         onFlee: () => this.loop?.attemptFlee(),
         onReturnToMap: () => void this.close(this.currentStatus),
-        onHealTeam: () => {
-          void (async () => {
-            try {
-              const res = await battleApi.healTeam();
-              this.hud?.showNotice(res.message || 'Equipe curada com sucesso!');
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : 'Erro ao curar equipe.';
-              this.hud?.showNotice(msg);
-            }
-          })();
-        },
       });
 
       this.loop = new ArenaGameLoop(

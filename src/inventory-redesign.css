@@ -1,0 +1,224 @@
+/* ===== Inventário redesenhado: cada aba tem o seu próprio layout ===== */
+#inventory-screen { background: #040404ee; }
+#inventory-screen .inv-panel {
+  width: min(96%, 1080px); height: min(95%, 650px); max-height: 96%;
+  border: 2px solid #7a2a2d; border-radius: 10px; background: #0c0c0c; overflow: hidden;
+  box-shadow: 0 14px 50px #000d;
+}
+#inventory-screen .inv-header { min-height: 58px; padding: 8px 18px; border-bottom: 2px solid #8f272a; background: #141414; }
+#inventory-screen .inv-header h2 { margin: 0; color: #f4efe2; font: 900 clamp(15px, 2vw, 21px) Arial, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+#inventory-screen .inv-header span { color: #d6bd70; font: 700 11px Arial, sans-serif; letter-spacing: .06em; }
+
+/* abas */
+#inventory-screen .inv-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; padding: 8px 10px; border: 0; border-bottom: 1px solid #2c2c2c; background: #090909; overflow-x: auto; }
+#inventory-screen .inv-tab { position: relative; min-height: 42px; padding: 0 8px; border: 1px solid #2f2f2f; border-bottom: 3px solid #2f2f2f; border-radius: 7px 7px 3px 3px; background: #151515; color: #cfc8bb; font: 800 11px Arial, sans-serif; letter-spacing: .04em; white-space: nowrap; }
+#inventory-screen .inv-tab .tab-icon { color: #d6bd70; background: transparent; border: 0; }
+#inventory-screen .inv-tab:hover { border-color: #6b3436; }
+#inventory-screen .inv-tab.active, #inventory-screen .inv-tab[aria-selected="true"] { border-color: #c3262d; border-bottom-color: #d6bd70; background: #7b1c21; color: #fff; }
+#inventory-screen .inv-tab[data-inventory-tab="settings"] .tab-text { font-size: 9.5px; }
+
+/* área de conteúdo: cada aba controla o próprio fundo */
+#inventory-screen .inv-content { margin: 0; padding: 0; border: 0; border-radius: 0; background: #0d0d0d; scrollbar-width: thin; scrollbar-color: #7b1c21 #151515; }
+#inventory-screen .inv-content[data-sub="moves"] { padding: 18px; }
+#inventory-screen .inv2 { min-height: 100%; padding: clamp(12px, 2vw, 22px); color: #f1eee8; font-family: Arial, sans-serif; }
+#inventory-screen .inv2-title { margin: 0 0 14px; padding: 8px 12px; border-left: 4px solid #c3262d; background: #1a1a1a; color: #e6c96e; font: 900 clamp(12px, 1.5vw, 16px) Arial, sans-serif; letter-spacing: .09em; }
+#inventory-screen .inv2 button { cursor: pointer; font-family: Arial, sans-serif; }
+#inventory-screen .inv2 img { image-rendering: pixelated; }
+#inventory-screen .svg-icon { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: 0 0 auto; }
+#inventory-screen .svg-icon svg { width: 100%; height: 100%; }
+#inventory-screen .svg-icon.big { width: 74px; height: 74px; }
+#inventory-screen .svg-icon.ghost { opacity: .28; filter: grayscale(1); }
+#inventory-screen .inv2-empty { display: grid; justify-items: center; gap: 8px; margin: 30px auto; max-width: 420px; padding: 26px 18px; border: 2px dashed #3d3d3d; border-radius: 12px; text-align: center; color: #cfc8bb; }
+#inventory-screen .inv2-empty strong { color: #fff; font-size: 15px; }
+#inventory-screen .inv2-empty p { margin: 0; font-size: 12px; line-height: 1.5; color: #a9a295; }
+
+/* rodapé: kbd sem caixa branca */
+#inventory-screen .inv-footer { padding: 8px 14px; border-top: 1px solid #2c2c2c; background: #090909; color: #9b9486; font: 600 11px Arial, sans-serif; }
+#inventory-screen .inv-close { min-width: 96px; min-height: 34px; border: 1px solid #7a2a2d; border-radius: 6px; background: #1a1010; color: #f1eee8; font: 800 11px Arial, sans-serif; }
+#inventory-screen .inv-close kbd { display: inline-block; min-width: 0; height: auto; margin-right: 5px; padding: 2px 6px; border: 1px solid #6c5a2a; border-radius: 4px; background: #14110a; box-shadow: none; color: #e6c96e; font: 800 10px Arial, sans-serif; }
+
+/* ============ PERFIL: cartão de treinador ============ */
+#inventory-screen .tcard { max-width: 760px; margin: 0 auto; overflow: hidden; border: 3px solid #3a0c0f; border-radius: 14px; background: #b02229; box-shadow: 0 6px 0 #4b0f13, 0 14px 30px #0008; }
+#inventory-screen .tcard-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 16px; background: #7b1318; }
+#inventory-screen .tcard-title { color: #fff; font: 900 clamp(12px, 1.6vw, 17px) Arial, sans-serif; letter-spacing: .12em; }
+#inventory-screen .tcard-id { padding: 4px 14px; border-radius: 99px; background: #d5505a; color: #fff; font: 900 13px Arial, sans-serif; letter-spacing: .1em; }
+#inventory-screen .tcard-identity { display: flex; align-items: center; gap: 12px; margin: 14px 16px 0; padding: 8px 12px; border-radius: 10px; background: #d9696f; }
+#inventory-screen .tcard-avatar { width: 46px; height: 46px; border: 2px solid #fff; border-radius: 50%; object-fit: cover; background: #222; }
+#inventory-screen .tcard-names { display: grid; gap: 3px; min-width: 0; }
+#inventory-screen .tcard-names strong { overflow: hidden; color: #fff; font: 900 18px Arial, sans-serif; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 2px 0 #7b1318; }
+#inventory-screen .tcard-names span { color: #ffe4e0; font: 700 11px Arial, sans-serif; }
+#inventory-screen .tcard-body { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: center; padding: 14px 16px; }
+#inventory-screen .tcard-party { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+#inventory-screen .tcard-slot { display: grid; place-items: center; aspect-ratio: 1.25; overflow: hidden; border: 3px solid #1a0a0b; border-radius: 4px; background: #f6efe4; }
+#inventory-screen .tcard-slot img { width: 86%; height: 86%; object-fit: contain; }
+#inventory-screen .tcard-slot.is-empty { background: #e3c9c3; }
+#inventory-screen .tcard-slot .svg-icon { width: 52%; height: 52%; }
+#inventory-screen .tcard-figure { position: relative; display: grid; place-items: center; min-height: 190px; }
+#inventory-screen .tcard-sun { position: absolute; width: 150px; height: 150px; border-radius: 50%; background: #e5a34a; opacity: .75; }
+#inventory-screen .tcard-figure canvas { position: relative; width: 82px; height: 164px; filter: drop-shadow(0 4px 0 #5e0f14); }
+#inventory-screen .tcard-badges { display: flex; align-items: center; gap: 14px; padding: 10px 16px; background: #2c2c2e; }
+#inventory-screen .tcard-badges-label { color: #cfcfd2; font: 900 11px Arial, sans-serif; letter-spacing: .14em; }
+#inventory-screen .badge-row { display: flex; flex: 1; justify-content: space-between; gap: 6px; }
+#inventory-screen .badge-gem { width: 28px; height: 28px; background: #8d8d92; clip-path: polygon(50% 0, 92% 25%, 92% 75%, 50% 100%, 8% 75%, 8% 25%); }
+#inventory-screen .badge-gem.is-locked { background: #4a4a4e; opacity: .7; }
+#inventory-screen .stat-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; max-width: 760px; margin: 14px auto 0; }
+#inventory-screen .stat-tile { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid #3d3d3d; border-radius: 8px; background: #171717; }
+#inventory-screen .stat-tile span { color: #a9a295; font: 800 9px Arial, sans-serif; letter-spacing: .12em; }
+#inventory-screen .stat-tile strong { overflow: hidden; color: #f1eee8; font: 900 13px Arial, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ============ TIME: tela de time (estilo GBA) ============ */
+#inventory-screen .inv2-team { background: #10272b; }
+#inventory-screen .pty-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+#inventory-screen .pty-top .inv2-title { margin: 0 0 12px; background: #0a1a1d; border-left-color: #f2994a; color: #ffe9b8; }
+#inventory-screen .pty-subtabs { display: inline-flex; gap: 4px; margin-bottom: 12px; padding: 4px; border: 1px solid #3a6d86; border-radius: 9px; background: #0a1a1d; }
+#inventory-screen .pty-subtabs button { min-width: 88px; padding: 7px 12px; border: 0; border-radius: 6px; background: transparent; color: #bcd4e4; font: 900 10px Arial, sans-serif; letter-spacing: .08em; }
+#inventory-screen .pty-subtabs button.is-active { background: #f2994a; color: #1b1205; }
+#inventory-screen .pty-subtabs button:not(.is-active):hover { background: #1c3a4a; color: #fff; }
+#inventory-screen .pty-grid { display: grid; grid-template-columns: minmax(250px, .9fr) minmax(0, 1.1fr); gap: 12px; }
+#inventory-screen .pty-main { display: grid; align-content: start; gap: 9px; padding: 12px; border: 3px solid #f2994a; border-radius: 10px; background: #2d6a95; color: #fff; }
+#inventory-screen .pty-main-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+#inventory-screen .pty-main-head strong { font: 900 17px Arial, sans-serif; text-shadow: 0 2px 0 #12324a; }
+#inventory-screen .pty-main-head span { color: #d8ecfa; font: 800 12px Arial, sans-serif; }
+#inventory-screen .type-badges { display: flex; flex-wrap: wrap; gap: 5px; }
+#inventory-screen .type-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid transparent; border-radius: 99px; color: #fff; font: 900 9px Arial, sans-serif; letter-spacing: .06em; text-shadow: 0 1px 1px #0006; }
+#inventory-screen .type-badge-icon { display: grid; place-items: center; width: 14px; height: 14px; flex: 0 0 14px; }
+#inventory-screen .type-badge-icon svg { display: block; width: 100%; height: 100%; fill: currentColor; shape-rendering: crispEdges; }
+#inventory-screen .pty-stage { position: relative; display: grid; place-items: center; min-height: 130px; border: 2px solid #1d4a6c; border-radius: 8px; background: #3f86b5; }
+#inventory-screen .pty-ground { position: absolute; bottom: 14px; width: 110px; height: 24px; border-radius: 50%; background: #1d4a6c88; }
+#inventory-screen .pty-stage img { position: relative; width: 104px; height: 104px; object-fit: contain; filter: drop-shadow(0 4px 3px #0005); }
+#inventory-screen .pty-hp { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; font: 900 11px Arial, sans-serif; }
+#inventory-screen .hp-track { height: 10px; overflow: hidden; border: 2px solid #0e2233; border-radius: 99px; background: #0e2233; }
+#inventory-screen .hp-track span { display: block; height: 100%; border-radius: inherit; background: #5bd36b; }
+#inventory-screen .hp-track.is-mid span { background: #f2c94c; }
+#inventory-screen .hp-track.is-low span { background: #ef5350; }
+#inventory-screen .pty-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+#inventory-screen .pty-stat { display: flex; justify-content: space-between; gap: 4px; padding: 5px 8px; border-radius: 6px; background: #1d4a6c; }
+#inventory-screen .pty-stat span { color: #ffe9b8; font: 800 9px Arial, sans-serif; }
+#inventory-screen .pty-stat strong { font: 900 12px Arial, sans-serif; }
+#inventory-screen .pty-status { display: flex; flex-wrap: wrap; gap: 5px; }
+#inventory-screen .pill { padding: 3px 9px; border: 1px solid #8fc4e6; border-radius: 99px; background: #1d4a6c; color: #fff; font: 900 9px Arial, sans-serif; letter-spacing: .05em; }
+#inventory-screen .pill.is-bad { border-color: #ff9a9a; background: #6a1d20; }
+#inventory-screen .pty-manage { justify-self: start; padding: 8px 14px; border: 2px solid #ffd39a; border-radius: 7px; background: #c3262d; color: #fff; font: 900 10px Arial, sans-serif; letter-spacing: .06em; box-shadow: 0 3px 0 #6c1217; }
+#inventory-screen .pty-list { display: grid; align-content: start; gap: 6px; }
+#inventory-screen .pty-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 62px; padding: 6px 12px; border: 3px solid #6aa0d0; border-radius: 9px; background: #25517a; color: #fff; text-align: left; transition: transform .12s ease; }
+#inventory-screen .pty-row:hover { transform: translateX(3px); }
+#inventory-screen .pty-row.is-selected { border-color: #f2994a; background: #2f6593; }
+#inventory-screen .pty-row > img { width: 48px; height: 48px; object-fit: contain; }
+#inventory-screen .pty-row-info { display: grid; flex: 1; gap: 5px; min-width: 0; }
+#inventory-screen .pty-row-line { display: flex; justify-content: space-between; gap: 8px; }
+#inventory-screen .pty-row-line strong { overflow: hidden; font: 900 13px Arial, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+#inventory-screen .pty-row-line span { color: #d8ecfa; font: 800 11px Arial, sans-serif; }
+#inventory-screen .pty-row-hp { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 7px; font: 900 9px Arial, sans-serif; }
+#inventory-screen .pty-row-hp em { font-style: normal; font-variant-numeric: tabular-nums; }
+#inventory-screen .pty-row.is-empty { border-style: dashed; border-color: #2f5b72; background: #0d2227; color: #6f93a3; font: 800 11px Arial, sans-serif; cursor: default; }
+#inventory-screen .pty-row.is-empty:hover { transform: none; }
+#inventory-screen .pty-msg { margin-top: 12px; padding: 12px 16px; border: 3px solid #f2994a; border-radius: 8px; background: #fffaf0; color: #22303a; font: 800 14px 'Courier New', monospace; }
+
+/* ============ MOCHILA: bolsos + grade de itens ============ */
+#inventory-screen .inv2-bag { background: #efe4c8; color: #2a2118; }
+#inventory-screen .bag-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
+#inventory-screen .bag-money { display: grid; gap: 2px; padding: 8px 18px 8px 14px; border: 3px solid #2a2118; border-radius: 4px 14px 14px 4px; background: #fffaf0; box-shadow: 3px 3px 0 #c9b88f; transform: rotate(-1.5deg); }
+#inventory-screen .bag-money span { color: #8a7650; font: 900 9px Arial, sans-serif; letter-spacing: .14em; }
+#inventory-screen .bag-money strong { font: 900 17px Arial, sans-serif; }
+#inventory-screen .bag-pockets { display: flex; flex: 1; flex-wrap: wrap; gap: 8px; }
+#inventory-screen .bag-pocket { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border: 3px solid #cdbb90; border-radius: 99px; background: #fffaf0; color: #5a4b30; font: 900 11px Arial, sans-serif; letter-spacing: .04em; }
+#inventory-screen .bag-pocket .svg-icon { width: 26px; height: 26px; }
+#inventory-screen .pocket-item-sprite { display: block; width: 30px; height: 30px; flex: 0 0 30px; object-fit: contain; image-rendering: pixelated; }
+#inventory-screen .bag-pocket em { padding: 1px 7px; border-radius: 99px; background: #e8dcc0; color: #5a4b30; font: 900 10px Arial, sans-serif; font-style: normal; }
+#inventory-screen .bag-pocket.is-active { border-color: #c3262d; background: #ffe9c2; color: #2a2118; box-shadow: 0 0 0 2px #c3262d33; }
+#inventory-screen .bag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; min-height: 150px; padding: 14px; border: 3px solid #2a2118; border-radius: 16px; background: #fffaf0; }
+#inventory-screen .bag-grid .inv2-empty { grid-column: 1 / -1; border-color: #cdbb90; color: #5a4b30; }
+#inventory-screen .bag-grid .inv2-empty strong { color: #2a2118; }
+#inventory-screen .bag-grid .inv2-empty p { color: #7b6c4e; }
+#inventory-screen .bag-item { position: relative; display: grid; justify-items: center; gap: 5px; padding: 12px 6px 8px; border: 3px solid #e3d5b0; border-radius: 12px; background: #fdf3d6; color: #2a2118; }
+#inventory-screen .bag-item:hover { border-color: #c3262d88; transform: translateY(-2px); }
+#inventory-screen .bag-item.is-selected { border-color: #c3262d; background: #ffe5b4; box-shadow: 0 3px 0 #c3262d55; }
+#inventory-screen .bag-item.is-selected::before { content: '▶'; position: absolute; top: 8px; left: 8px; color: #c3262d; font-size: 12px; }
+#inventory-screen .item-art { display: grid; place-items: center; width: 54px; height: 54px; }
+#inventory-screen .item-art img { width: 48px; height: 48px; object-fit: contain; }
+#inventory-screen .empty-item-sprite { display: block; width: 64px; height: 64px; object-fit: contain; image-rendering: pixelated; }
+#inventory-screen .item-art .svg-icon { width: 40px; height: 40px; }
+#inventory-screen .bag-item strong { font: 900 12px Arial, sans-serif; text-align: center; }
+#inventory-screen .bag-qty { padding: 1px 9px; border-radius: 99px; background: #2a2118; color: #ffe9b8; font: 900 11px Arial, sans-serif; }
+#inventory-screen .bag-detail { margin-top: 12px; padding: 12px 16px; border: 3px solid #2a2118; border-radius: 12px; background: #2a2118; color: #fff4d6; }
+#inventory-screen .bag-detail strong { display: block; margin-bottom: 4px; color: #ffd36e; font: 900 14px Arial, sans-serif; }
+#inventory-screen .bag-detail p { margin: 0; font: 600 12px/1.5 Arial, sans-serif; }
+
+/* ============ POKÉDEX: grade com silhuetas ============ */
+#inventory-screen .inv2-dex { background: #0e0e10; }
+#inventory-screen .dex-head { display: flex; align-items: center; gap: 18px; margin-bottom: 14px; padding: 12px 16px; border: 2px solid #5c1f23; border-radius: 12px; background: #1a1112; }
+#inventory-screen .dex-counter { display: grid; justify-items: center; min-width: 96px; padding-right: 16px; border-right: 1px solid #4a2a2c; }
+#inventory-screen .dex-counter strong { color: #ff6b6b; font: 900 34px Arial, sans-serif; line-height: 1; }
+#inventory-screen .dex-counter span { color: #cfc8bb; font: 800 9px Arial, sans-serif; letter-spacing: .12em; }
+#inventory-screen .dex-progress { display: grid; flex: 1; gap: 8px; color: #e6c96e; font: 900 11px Arial, sans-serif; letter-spacing: .06em; }
+#inventory-screen .dex-track { height: 10px; overflow: hidden; border-radius: 99px; background: #070707; border: 1px solid #3a2a2a; }
+#inventory-screen .dex-track span { display: block; height: 100%; background: #c3262d; }
+#inventory-screen .dex-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 9px; }
+#inventory-screen .dex-card { display: grid; justify-items: center; gap: 4px; padding: 10px 6px; border: 1px solid #3c3c3c; border-radius: 10px; background: #181818; }
+#inventory-screen .dex-art { display: grid; place-items: center; width: 76px; height: 76px; border-radius: 50%; background: #242428; }
+#inventory-screen .dex-art img { width: 64px; height: 64px; object-fit: contain; }
+#inventory-screen .dex-card b { color: #e6c96e; font: 900 10px Arial, sans-serif; }
+#inventory-screen .dex-card span { color: #f1eee8; font: 800 11px Arial, sans-serif; text-align: center; }
+#inventory-screen .dex-card.is-unknown { background: #111; border-style: dashed; }
+#inventory-screen .dex-card.is-unknown img { filter: brightness(0); opacity: .4; }
+#inventory-screen .dex-card.is-unknown span, #inventory-screen .dex-card.is-unknown b { color: #6b6b6b; }
+
+/* ============ TM CASE ============ */
+#inventory-screen .inv2-tmhm { background: #0b0d12; }
+#inventory-screen .tm-section { margin-bottom: 16px; }
+#inventory-screen .tm-section h4 { margin: 0 0 8px; color: #9fb4d6; font: 900 11px Arial, sans-serif; letter-spacing: .14em; }
+#inventory-screen .tm-row { display: flex; align-items: center; gap: 12px; margin-bottom: 7px; padding: 9px 14px; border: 1px solid #2a3750; border-left: 4px solid #d9272e; border-radius: 8px; background: #141a26; }
+#inventory-screen .tm-row.is-hm { border-left-color: #3b82f6; }
+#inventory-screen .tm-item-sprite { display: block; width: 44px; height: 44px; flex: 0 0 44px; object-fit: contain; image-rendering: pixelated; }
+#inventory-screen .tm-text { display: grid; flex: 1; gap: 3px; min-width: 0; }
+#inventory-screen .tm-text strong { color: #fff; font: 900 13px Arial, sans-serif; }
+#inventory-screen .tm-text span { color: #a8b4c9; font: 600 11px Arial, sans-serif; }
+#inventory-screen .tm-row em { color: #ffd36e; font: 900 13px Arial, sans-serif; font-style: normal; }
+
+/* ============ MAPA: bússola ============ */
+#inventory-screen .inv2-map { background: #0e1a12; }
+#inventory-screen .inv2-map .inv2-title { background: #08110b; border-left-color: #6fcf6f; color: #c8f0c8; }
+#inventory-screen .compass { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); gap: 10px; max-width: 640px; margin: 0 auto 18px; }
+#inventory-screen .compass-cell { display: grid; align-content: center; justify-items: center; gap: 3px; min-height: 84px; padding: 10px; border: 2px solid #2f6a3d; border-radius: 12px; background: #15301c; text-align: center; }
+#inventory-screen .compass-cell small { color: #8fc79a; font: 900 9px Arial, sans-serif; letter-spacing: .14em; }
+#inventory-screen .compass-cell strong { color: #fff; font: 900 13px Arial, sans-serif; }
+#inventory-screen .compass-arrow { color: #6fcf6f; font: 900 22px Arial, sans-serif; line-height: 1; }
+#inventory-screen .compass-cell.is-closed { border-style: dashed; border-color: #28402e; background: #0c1710; }
+#inventory-screen .compass-cell.is-closed strong { color: #5c7a63; font-weight: 700; }
+#inventory-screen .compass-cell.is-closed .compass-arrow { color: #34503b; }
+#inventory-screen .compass-cell.is-n { grid-column: 2; grid-row: 1; }
+#inventory-screen .compass-cell.is-w { grid-column: 1; grid-row: 2; }
+#inventory-screen .compass-cell.is-here { grid-column: 2; grid-row: 2; border-color: #d6bd70; background: #3b2a12; box-shadow: 0 0 0 3px #d6bd7033; }
+#inventory-screen .compass-cell.is-here small { color: #e6c96e; }
+#inventory-screen .compass-pin { color: #ff6b6b; font-size: 22px; }
+#inventory-screen .compass-cell.is-e { grid-column: 3; grid-row: 2; }
+#inventory-screen .compass-cell.is-s { grid-column: 2; grid-row: 3; }
+#inventory-screen .visited h4 { margin: 0 0 8px; color: #8fc79a; font: 900 10px Arial, sans-serif; letter-spacing: .12em; }
+#inventory-screen .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+#inventory-screen .chip { padding: 5px 11px; border: 1px solid #2f6a3d; border-radius: 99px; background: #15301c; color: #d6f0da; font: 800 11px Arial, sans-serif; }
+#inventory-screen .chip.is-here { border-color: #d6bd70; background: #3b2a12; color: #ffe9b8; }
+
+/* ============ CONFIGURAÇÕES ============ */
+#inventory-screen .inv2-settings { background: #101012; }
+#inventory-screen .set-rows { display: grid; gap: 9px; max-width: 700px; }
+#inventory-screen .set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid #3a3a3e; border-radius: 10px; background: #19191c; }
+#inventory-screen .set-text { display: grid; gap: 4px; }
+#inventory-screen .set-text strong { font: 900 14px Arial, sans-serif; }
+#inventory-screen .set-text span { color: #a9a295; font: 600 11px Arial, sans-serif; }
+#inventory-screen .switch { display: inline-flex; align-items: center; gap: 9px; min-width: 126px; padding: 5px 12px 5px 5px; border: 2px solid #4a4a4e; border-radius: 99px; background: #26262a; color: #c8c2b8; font: 900 10px Arial, sans-serif; letter-spacing: .06em; }
+#inventory-screen .switch i { width: 24px; height: 24px; border-radius: 50%; background: #6b6b70; transition: transform .15s ease; }
+#inventory-screen .switch.is-on { border-color: #4ade80; background: #123a22; color: #bff5d1; }
+#inventory-screen .switch.is-on i { background: #4ade80; transform: translateX(0); }
+#inventory-screen .set-keys { max-width: 700px; margin-top: 18px; }
+#inventory-screen .set-keys h4 { margin: 0 0 8px; color: #e6c96e; font: 900 10px Arial, sans-serif; letter-spacing: .14em; }
+#inventory-screen .set-key { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-bottom: 1px solid #26262a; color: #cfc8bb; font: 600 12px Arial, sans-serif; }
+#inventory-screen .set-key kbd { min-width: 96px; height: auto; padding: 4px 8px; border: 1px solid #5a5a5f; border-radius: 5px; background: #222226; box-shadow: 0 2px 0 #000; color: #fff; font: 800 11px Arial, sans-serif; }
+
+@media (max-width: 760px) {
+  #inventory-screen .inv-tabs { grid-auto-columns: minmax(76px, 1fr); }
+  #inventory-screen .tcard-body, #inventory-screen .pty-grid { grid-template-columns: 1fr; }
+  #inventory-screen .stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #inventory-screen .tcard-figure { min-height: 150px; }
+  #inventory-screen .dex-head { flex-direction: column; align-items: stretch; }
+  #inventory-screen .dex-counter { border-right: 0; padding-right: 0; }
+}
