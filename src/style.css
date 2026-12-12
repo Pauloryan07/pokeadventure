@@ -2845,3 +2845,66 @@ body.fullscreen-layout #game { height: 100%; }
   .title-screen .menu-card { top: 37%; gap: 4px; }
   .title-screen .menu-btn, .title-screen .menu-btn.alt { min-height: 34px; }
 }
+
+/* Append at the END of style.css. Flat colours only: older rules force background-image: none on #auth-screen *. */
+#auth-screen.auth-screen { container-type: size; display: grid; place-items: center; padding: 0; overflow: auto; background-color: #0a0707; }
+#auth-screen .pdx {
+  --dex: #c3262d; --dex-dark: #6d1217; --ink: #090909; --lcd: #0d1f17; --lcd-text: #8ff0a4; --amber: #e8c547;
+  display: grid; grid-template-columns: 1fr 1fr; width: 62em; height: 36em; font-size: min(1.4cqw, 2.3cqh);
+  border: .35em solid var(--ink); border-radius: 1.2em; background: var(--dex);
+  box-shadow: 0 .5em 0 var(--dex-dark), 0 1em 3em #000b; font-family: 'Courier New', monospace; color: #f1eee8;
+}
+#auth-screen .pdx-half { display: flex; flex-direction: column; min-width: 0; padding: 2em 2.2em; }
+#auth-screen .pdx-right { border-left: .35em solid var(--ink); background: #b3232a; gap: 1.4em; }
+
+/* Left half */
+#auth-screen .pdx-top { display: flex; align-items: center; gap: 1.4em; }
+#auth-screen .pdx-lens { position: relative; flex: none; width: 7.5em; height: 7.5em; border: .5em solid #f1eee8; border-radius: 50%; background: #3ba7e8; box-shadow: 0 0 0 .3em var(--ink), inset -.7em -.7em 0 #2476b3; }
+#auth-screen .pdx-lens i { position: absolute; top: 1em; left: 1.1em; width: 2.2em; height: 1.4em; border-radius: 50%; background: #bfe8ff; }
+#auth-screen .pdx-leds { display: flex; gap: .7em; }
+#auth-screen .pdx-leds b { width: 1.3em; height: 1.3em; border: .2em solid var(--ink); border-radius: 50%; }
+#auth-screen .pdx-leds .r { background: #ff6b6b; } #auth-screen .pdx-leds .y { background: var(--amber); } #auth-screen .pdx-leds .g { background: #52c41a; }
+#auth-screen .pdx-logo { display: block; width: 100%; max-width: 24em; margin-top: 2.2em; object-fit: contain; object-position: left center; filter: drop-shadow(0 .2em 0 var(--ink)); }
+#auth-screen .pdx-tag { margin: 1em 0 0; font-size: .9em; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: #ffd7d7; }
+#auth-screen .pdx-bottom { display: flex; align-items: center; gap: 2em; margin-top: auto; }
+#auth-screen .pdx-dpad { position: relative; width: 5em; height: 5em; }
+#auth-screen .pdx-dpad::before, #auth-screen .pdx-dpad::after { position: absolute; content: ''; background: var(--ink); border-radius: .3em; }
+#auth-screen .pdx-dpad::before { top: 1.65em; left: 0; width: 5em; height: 1.7em; }
+#auth-screen .pdx-dpad::after { top: 0; left: 1.65em; width: 1.7em; height: 5em; }
+#auth-screen .pdx-dots { display: flex; gap: .8em; transform: rotate(-20deg); }
+#auth-screen .pdx-dots b { width: 1.7em; height: 1.7em; border-radius: 50%; background: var(--ink); }
+#auth-screen .pdx-speaker { display: flex; gap: .5em; margin-left: auto; }
+#auth-screen .pdx-speaker i { width: .4em; height: 3.2em; border-radius: .2em; background: var(--dex-dark); }
+
+/* Right half: LCD */
+#auth-screen .pdx-screen { display: flex; flex: 1; flex-direction: column; gap: 1em; min-height: 0; padding: 1.5em 1.8em; border: .5em solid var(--ink); border-radius: .8em; background: var(--lcd); box-shadow: inset 0 0 0 .2em #2a4a38; color: var(--lcd-text); }
+#auth-screen .pdx-kicker { margin: 0; font-size: .85em; letter-spacing: .2em; text-transform: uppercase; color: #4fb36a; }
+#auth-screen .pdx-screen h1 { margin: 0; font: 900 1.9em/1.1 'Courier New', monospace; color: #d7ffe0; }
+#auth-screen .pdx-field { display: grid; gap: .4em; }
+#auth-screen .pdx-field span { font-size: .8em; letter-spacing: .12em; text-transform: uppercase; }
+#auth-screen .pdx-field input { width: 100%; height: 2.9em; padding: 0 .8em; border: .2em solid #2f7a4b; border-radius: .3em; background: #07130d; color: #eaffee; font: 700 1.1em 'Courier New', monospace; }
+#auth-screen .pdx-field input::placeholder { color: #4f8a65; }
+#auth-screen .pdx-field input:focus { outline: 0; border-color: var(--lcd-text); box-shadow: 0 0 0 .2em #8ff0a455; }
+#auth-screen .pdx-hint { margin: -.3em 0 0; font-size: .8em; color: var(--amber); }
+#auth-screen .pdx-hint[hidden] { display: none; }
+#auth-screen .pdx-submit { height: 3em; margin-top: auto; border: .25em solid var(--ink); border-radius: .4em; background: var(--dex); color: #fff; box-shadow: 0 .3em 0 var(--dex-dark); font: 900 1.1em 'Courier New', monospace; letter-spacing: .15em; cursor: pointer; }
+#auth-screen .pdx-submit:hover, #auth-screen .pdx-submit:focus-visible { background: #df454b; outline: 0; transform: translateY(-.1em); }
+#auth-screen .pdx-submit:active { transform: translateY(.2em); box-shadow: 0 .1em 0 var(--dex-dark); }
+#auth-screen .pdx-submit:disabled { opacity: .6; cursor: progress; transform: none; }
+#auth-screen .pdx-status { min-height: 1.4em; margin: 0; font-size: .85em; color: var(--amber); }
+
+/* Mode keys (blue = log in, yellow = register) */
+#auth-screen .pdx-keys { display: flex; justify-content: center; gap: 1.4em; }
+#auth-screen .pdx-key { height: 2.8em; padding: 0 1.8em; border: .25em solid var(--ink); border-radius: 1.4em; background: #3b6fb6; color: #fff; box-shadow: 0 .3em 0 var(--ink); font: 900 1em 'Courier New', monospace; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+#auth-screen .pdx-key[data-auth-mode='register'] { background: var(--amber); color: #1a1403; }
+#auth-screen .pdx-key.is-active { transform: translateY(.2em); box-shadow: 0 .1em 0 var(--ink), 0 0 0 .25em #f1eee8; }
+#auth-screen .pdx-key:focus-visible { outline: .2em solid #f1eee8; outline-offset: .2em; }
+
+/* Narrow screens: single column, only the lens strip stays on top */
+@media (max-width: 700px) {
+  #auth-screen .pdx { grid-template-columns: 1fr; width: min(100%, 32em); height: auto; margin: auto; font-size: 13px; }
+  #auth-screen .pdx-left { padding: 1em 1.5em; }
+  #auth-screen .pdx-left > :not(.pdx-top) { display: none; }
+  #auth-screen .pdx-right { border-left: 0; border-top: .35em solid var(--ink); }
+  #auth-screen .pdx-screen { min-height: 22em; }
+}

@@ -32,6 +32,7 @@ import {
   TYPE_PT_LABEL,
 } from './starters';
 import './style.css';
+import './menu-inventory.css';
 import {
   BADGES, CHARACTERS, drawCharacterPortrait, getCharacter, normalizeCharacterSheet,
   randomName, removeSpriteSheetBackdrop, resolveSprites, sanitizeName,
@@ -3181,6 +3182,8 @@ class RouteScene extends Phaser.Scene {
     this.inventoryScreen.hidden = false;
     const location = document.getElementById('inventory-location');
     if (location) location.textContent = LOCATIONS[this.location].title;
+    const title = document.getElementById('inventory-title');
+    if (title) title.textContent = this.trainer?.name ? `Mochila de ${this.trainer.name}` : 'Mochila do treinador';
     this.renderInventoryTab();
     document.querySelector<HTMLButtonElement>('[data-inventory-tab].active')?.focus();
   }

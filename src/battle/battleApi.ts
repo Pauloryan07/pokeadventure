@@ -34,11 +34,37 @@ function saveAuthToken(token: string | null) {
 
 async function parseErrorDetail(res: Response): Promise<{ isJson: boolean; message: string | null }> {
   const contentType = res.headers.get('content-type') || '';
+  const body = await res.text().catch(() => '');
+
   if (contentType.includes('application/json')) {
-    const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    let data: { error?: string; message?: string } = {};
+    try {
+      const parsed: unknown = JSON.parse(body);
+      if (typeof parsed === 'object' && parsed !== null) {
+        data = parsed as { error?: string; message?: string };
+      }
+    } catch { /* Resposta JSON inválida. */ }
     return { isJson: true, message: data.error || data.message || null };
   }
-  return { isJson: false, message: null };
+
+  // Erros do proxy do Vite chegam como texto, sem o JSON do backend. Exiba o
+  // detalhe para diferenciar backend desligado de uma falha real na API.
+  const detail = body
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!detail || contentType.includes('text/html')) {
+    return {
+      isJson: false,
+      message: 'O servidor retornou uma página de erro em vez da resposta da API. Confira se o backend está ativo.',
+    };
+  }
+
+  return { isJson: false, message: detail.slice(0, 300) };
 }
 
 async function doFetch(url: string, options?: RequestInit): Promise<Response> {
