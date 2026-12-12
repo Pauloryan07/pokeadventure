@@ -1,3 +1,4 @@
+import { COMBAT_SLOTS } from '../movesStore';
 import { getCachedOrPrimaryDisplaySprite } from '../spriteStandard';
 import {
   formatMultiplierBadge,
@@ -7,7 +8,7 @@ import {
 } from '../typeEffectiveness';
 import { ExpRewardSummary } from '../types';
 import { expForLevel, getLevelExpProgress } from './progression';
-import { AbilitySlotState, ArenaHudSnapshot } from './types';
+import { ArenaHudSnapshot } from './types';
 
 function esc(str: string): string {
   return str
@@ -47,30 +48,10 @@ function dualLayerHpHtml(hp: number, trailHp: number, maxHp: number): string {
   `;
 }
 
-function abilityPixelIcon(key: AbilitySlotState['key']): string {
-  if (key === 'LMB') {
-    return `<svg class="th-key-svg" viewBox="0 0 12 14" shape-rendering="crispEdges">
-      <rect x="2" y="1" width="8" height="12" fill="#101b19" stroke="#e5c158" stroke-width="1"/>
-      <rect x="2" y="1" width="4" height="5" fill="#34d399"/>
-      <rect x="6" y="1" width="1" height="5" fill="#e5c158"/>
-      <rect x="2" y="6" width="8" height="1" fill="#e5c158"/>
-    </svg>`;
-  }
-  if (key === 'RMB') {
-    return `<svg class="th-key-svg" viewBox="0 0 12 14" shape-rendering="crispEdges">
-      <rect x="2" y="1" width="8" height="12" fill="#101b19" stroke="#e5c158" stroke-width="1"/>
-      <rect x="6" y="1" width="4" height="5" fill="#c084fc"/>
-      <rect x="5" y="1" width="1" height="5" fill="#e5c158"/>
-      <rect x="2" y="6" width="8" height="1" fill="#e5c158"/>
-    </svg>`;
-  }
-  if (key === 'SPACE') {
-    return `<span class="th-key-cap">SPC</span>`;
-  }
-  return `<span class="th-key-cap">${key}</span>`;
-}
-
 export interface HudCallbacks {
+  onUseMove: (slotIndex: number) => void;
+  onHoverMoveSlot?: (slotIndex: number | null) => void;
+  onDash: () => void;
   onSwitchPokemon: (pokemonId: number) => void;
   onFlee: () => void;
   onReturnToMap: () => void;
@@ -91,6 +72,8 @@ export class BattleHud {
     this.container = container;
     this.callbacks = callbacks;
     this.container.addEventListener('click', this.handleClick);
+    this.container.addEventListener('mouseover', this.handleMouseOver);
+    this.container.addEventListener('mouseout', this.handleMouseOut);
   }
 
   public destroy(): void {
@@ -100,6 +83,8 @@ export class BattleHud {
       this.victoryRafId = null;
     }
     this.container.removeEventListener('click', this.handleClick);
+    this.container.removeEventListener('mouseover', this.handleMouseOver);
+    this.container.removeEventListener('mouseout', this.handleMouseOut);
     this.container.innerHTML = '';
     this.lastRenderedHtml = '';
     this.animatedVictoryKey = '';
@@ -123,7 +108,7 @@ export class BattleHud {
     const oTypeBg = typeBg(o.pokemon.species.type_primary);
 
     const partySlotsHtml = snap.playerTeam
-      .map((slot, idx) => {
+      .map((slot) => {
         const fainted = slot.hp <= 0;
         const pct = Math.max(0, Math.min(100, (slot.hp / Math.max(1, slot.maxHp)) * 100));
         return `
@@ -132,10 +117,9 @@ export class BattleHud {
             class="th-party-chip ${slot.active ? 'is-active' : ''} ${fainted ? 'is-fainted' : ''}"
             data-hud-action="switch"
             data-id="${slot.pokemon.id}"
-            title="${esc(slot.pokemon.nickname)} (${slot.hp}/${slot.maxHp} HP) — Tecla ${idx + 1}"
+            title="${esc(slot.pokemon.nickname)} (${slot.hp}/${slot.maxHp} HP) — Clique para trocar"
             ${fainted || slot.active || snap.status !== 'ONGOING' ? 'disabled' : ''}
           >
-            <span class="th-chip-key">${idx + 1}</span>
             <img src="${esc(slot.pokemon.species.sprite_icon_url)}" alt="${esc(slot.pokemon.nickname)}" />
             <div class="th-chip-hp"><div style="width:${pct}%"></div></div>
           </button>
@@ -150,40 +134,87 @@ export class BattleHud {
             .join('')}</div>`
         : '';
 
-    const abilitiesHtml = snap.abilities
-      .map((ab) => {
-        const isUlt = ab.key === 'E';
-        const ultPct = ab.charge ?? 0;
-        const ready = isUlt ? ultPct >= 100 : ab.cooldown <= 0.01;
-        const cdPct = isUlt
-          ? 100 - ultPct
-          : Math.min(100, (ab.cooldown / Math.max(0.01, ab.maxCooldown)) * 100);
+    const dashReady = snap.dash.cooldown <= 0.01;
+    const dashCdPct = Math.min(100, (snap.dash.cooldown / Math.max(0.01, snap.dash.maxCooldown)) * 100);
+    const dashReadyPct = Math.max(0, Math.min(100, 100 - dashCdPct));
+    const dashSlotHtml = `
+      <button
+        type="button"
+        class="th-ab-slot th-ab-slot--dash ${dashReady ? 'is-ready' : 'is-cooling'}"
+        style="--ab-accent:#38bdf8"
+        data-hud-action="dash"
+        title="Esquiva rápida (Espaço)"
+        ${!dashReady || snap.status !== 'ONGOING' ? 'disabled' : ''}
+      >
+        <div class="th-ab-bar-accent"></div>
+        <div class="th-ab-head">
+          <span class="th-key-cap">SPC</span>
+          <span class="th-ab-status ${dashReady ? 'is-ready' : 'is-cooling'}">${dashReady ? 'PRONTO' : `${snap.dash.cooldown.toFixed(1)}s`}</span>
+        </div>
+        <div class="th-ab-foot">
+          <div class="th-ab-name">Dash</div>
+        </div>
+        ${!dashReady ? `<div class="th-ab-cd" style="height:${dashCdPct}%"></div><div class="th-ab-cd-bar"><span style="width:${dashReadyPct}%"></span></div>` : ''}
+      </button>
+    `;
 
-        const effMult = ab.effectivenessMultiplier;
-        const effTier = effMult !== undefined ? getEffectivenessTier(effMult) : 'NORMAL';
-        const effBadgeHtml =
-          effMult !== undefined && effTier !== 'NORMAL'
-            ? `<span class="th-eff-pill th-eff-pill--${effTier.toLowerCase()}">${formatMultiplierBadge(effMult)}</span>`
-            : '';
-
+    const moveSlotsHtml = COMBAT_SLOTS.map((slotDesc) => {
+      const m = snap.moves[slotDesc.index];
+      if (!m) {
         return `
-          <div class="th-ab-slot ${ready ? 'is-ready' : 'is-cooling'} ${isUlt && ready ? 'is-ult-ready' : ''}" style="--ab-accent:${ab.typeColor}">
-            <div class="th-ab-bar-accent"></div>
+          <div class="th-ab-slot th-ab-slot--empty" title="${esc(slotDesc.label)} (${esc(slotDesc.hint)}) · Vazio">
             <div class="th-ab-head">
-              ${abilityPixelIcon(ab.key)}
-              <span class="th-ab-status">
-                ${isUlt ? `${ultPct}%` : ab.cooldown > 0.05 ? `${ab.cooldown.toFixed(1)}s` : 'PRONTO'}
-              </span>
+              <span class="th-key-cap">${esc(slotDesc.label)}</span>
+              <span class="th-ab-status">VAZIO</span>
             </div>
             <div class="th-ab-foot">
-              <div class="th-ab-name">${esc(ab.name)}</div>
-              ${effBadgeHtml}
+              <div class="th-ab-name th-ab-name--empty">— Vazio —</div>
             </div>
-            ${!ready ? `<div class="th-ab-cd" style="height:${cdPct}%"></div>` : ''}
           </div>
         `;
-      })
-      .join('');
+      }
+      const cooling = m.cooldown > 0.02;
+      const ready = !cooling;
+      const cdPct = Math.min(100, (m.cooldown / Math.max(0.01, m.maxCooldown)) * 100);
+      const readyPct = Math.max(0, Math.min(100, 100 - cdPct));
+      const effMult = m.effectivenessMultiplier;
+      const effTier = effMult !== undefined ? getEffectivenessTier(effMult) : 'NORMAL';
+      const effBadgeHtml =
+        effMult !== undefined && effTier !== 'NORMAL'
+          ? `<span class="th-eff-pill th-eff-pill--${effTier.toLowerCase()}">${formatMultiplierBadge(effMult)}</span>`
+          : '';
+
+      return `
+        <button
+          type="button"
+          class="th-ab-slot ${cooling ? 'is-cooling' : 'is-ready'}"
+          style="--ab-accent:${m.typeAccent}"
+          data-hud-action="use-move"
+          data-slot-index="${m.slotIndex}"
+          title="${esc(m.name)} (${esc(m.type)} · ${m.rangeLabel} · Recarga ${m.maxCooldown.toFixed(1)}s) · ${esc(m.description)} — ${esc(m.keyLabel)} (${esc(m.keyHint)})"
+          ${cooling || snap.status !== 'ONGOING' ? 'disabled' : ''}
+        >
+          <div class="th-ab-bar-accent"></div>
+          <div class="th-ab-head">
+            <span class="th-key-cap">${esc(m.keyLabel)}</span>
+            <span class="th-ab-type-pill" style="background:${m.typeBg}">${esc(m.type)}</span>
+            <span class="th-ab-status ${ready ? 'is-ready' : 'is-cooling'}">
+              ${cooling ? `${m.cooldown.toFixed(1)}s` : 'PRONTO'}
+            </span>
+          </div>
+          <div class="th-ab-foot">
+            <div class="th-ab-name">${esc(m.name)}</div>
+            <div class="th-ab-badges">
+              <span class="th-range-tag is-${m.category}">${m.rangeLabel}</span>
+              ${effBadgeHtml}
+            </div>
+          </div>
+          ${cooling ? `<div class="th-ab-cd" style="height:${cdPct}%"></div><div class="th-ab-cd-bar"><span style="width:${readyPct}%"></span></div>` : ''}
+        </button>
+      `;
+    }).join('');
+
+    const abilitiesHtml = `${dashSlotHtml}${moveSlotsHtml}`;
 
     const pendingEvoById = new Map(
       (snap.pendingEvolutions ?? []).map((e) => [e.pokemonId, e])
@@ -234,6 +265,11 @@ export class BattleHud {
                             </div>
                           </div>
                         `
+                        : ''
+                    }
+                    ${
+                      snap.newlyUnlockedMoves?.[r.pokemonId]?.length
+                        ? `<div class="th-new-moves-box"><strong>Novos golpes desbloqueados:</strong> ${snap.newlyUnlockedMoves[r.pokemonId].map(esc).join(', ')}</div>`
                         : ''
                     }
                     ${
@@ -388,8 +424,9 @@ export class BattleHud {
         </div>
       </div>
 
-      <!-- Rodapé: 5 Slots Táticos Chanfrados -->
+      <!-- Rodapé: Barra de Habilidades Compacta (Dash + 4 Slots: Botão E, Botão D, Q, E) -->
       <div class="th-bottom-row">
+        <div class="ah-controls-hint">WASD / SETAS: Mover · ESPAÇO: Dash · Botão E / Botão D / Q / E: Ataques · ESC: Fugir</div>
         <div class="th-ability-dock">${abilitiesHtml}</div>
       </div>
 
@@ -484,11 +521,33 @@ export class BattleHud {
     this.victoryRafId = requestAnimationFrame(step);
   }
 
+  private handleMouseOver = (e: MouseEvent): void => {
+    const btn = (e.target as HTMLElement)?.closest<HTMLElement>('[data-slot-index]');
+    if (!btn) return;
+    const idx = Number(btn.dataset.slotIndex);
+    if (!Number.isNaN(idx)) this.callbacks.onHoverMoveSlot?.(idx);
+  };
+
+  private handleMouseOut = (e: MouseEvent): void => {
+    const fromSlot = (e.target as HTMLElement)?.closest<HTMLElement>('[data-slot-index]');
+    if (!fromSlot) return;
+    const toSlot = (e.relatedTarget as HTMLElement | null)?.closest<HTMLElement>('[data-slot-index]');
+    if (toSlot !== fromSlot) {
+      this.callbacks.onHoverMoveSlot?.(null);
+    }
+  };
+
   private handleClick = (e: MouseEvent): void => {
     const btn = (e.target as HTMLElement)?.closest<HTMLElement>('[data-hud-action]');
     if (!btn) return;
+    e.stopPropagation();
     const action = btn.dataset.hudAction;
-    if (action === 'switch') {
+    if (action === 'use-move') {
+      const idx = Number(btn.dataset.slotIndex);
+      if (!Number.isNaN(idx)) this.callbacks.onUseMove(idx);
+    } else if (action === 'dash') {
+      this.callbacks.onDash();
+    } else if (action === 'switch') {
       const id = Number(btn.dataset.id);
       if (id) this.callbacks.onSwitchPokemon(id);
     } else if (action === 'flee') {

@@ -1,6 +1,15 @@
 import Phaser from 'phaser';
 import { BattleArena } from './battle/engine/BattleArena';
 import { authApi, battleApi, getAuthToken, type AccountProfile } from './battle/battleApi';
+import { getLearnsetForSpecies, getMoveById, getMoveCooldown, type MoveCategory as BattleMoveCategory } from './battle/movesData';
+import {
+  assignMoveToSlot,
+  COMBAT_SLOTS,
+  ensurePokemonMoves,
+  MAX_ACTIVE_MOVES,
+} from './battle/movesStore';
+import { getCachedOrPrimaryDisplaySprite } from './battle/spriteStandard';
+import { formatPokemonTypePT, getTypePalette } from './battle/typeEffectiveness';
 import { iniciarEncontro } from './battle/wildEncounterIntro';
 import type { BattleStatus, InventoryItem, PlayerPokemon } from './battle/types';
 import {
@@ -20,11 +29,11 @@ import {
   type PokecenterInteriorHandles,
 } from './pokecenterInterior';
 import {
-  buildOldaleApproach,
   LITTLEROOT_LAB_DOOR,
   prepareStartingMap,
   STARTING_PORTALS,
 } from './littlerootPlaza';
+import { stylizeHoennMap } from './overworldArt';
 import {
   ALL_STARTER_OPTIONS,
   STARTER_GENERATIONS,
@@ -45,7 +54,7 @@ const TILE = SOURCE_TILE * MAP_SCALE;
 const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 576;
 const OVERWORLD_CAMERA_DISTANCE = 0.8;
-const POKEMON_DISPLAY_SIZE = 86;
+const POKEMON_DISPLAY_SIZE = 62;
 const MAP_FADE_MS = 180;
 const LOADING_SCREEN_URL = '/anims/Poke%20Adventure%20%E2%80%93%20Tela%20de%20carregamento.html';
 const BACKGROUND_MUSIC_URL = new URL('../sounds/Chill & Relaxing Pokémon Music Mix.mp3', import.meta.url).href;
@@ -60,6 +69,75 @@ const PROFILE_AVATARS = Array.from({ length: 6 }, (_, index) =>
 );
 const animatedPokemonSpriteUrl = (pokedexNumber: number) =>
   `https://archives.bulbagarden.net/wiki/Special:FilePath/Ani${String(pokedexNumber).padStart(3, '0')}MS.png`;
+const staticPokemonSpriteUrl = (pokedexNumber: number) =>
+  `/assets/pokemon/${pokedexNumber}.png`;
+const staticPokemonSpriteFallbackUrl = (pokedexNumber: number) =>
+  `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${pokedexNumber}.png`;
+const itemSpriteUrl = (name: string) => {
+  const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const aliases: Record<string, string> = {
+    pocao: 'potion', 'super-pocao': 'super-potion', 'hiper-pocao': 'hyper-potion',
+    pokebola: 'poke-ball', 'grande-bola': 'great-ball', 'ultra-bola': 'ultra-ball',
+  };
+  return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${aliases[slug] ?? slug}.png`;
+};
+const tmHmKind = (item: InventoryItem): 'TM' | 'HM' | null => {
+  const category = String(item.category).toUpperCase();
+  if (category === 'TM' || category === 'HM') return category;
+  const match = `${category} ${item.name}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .match(/\b(TM|HM)\s*[-#_]?\s*\d*\b/i);
+  return match ? (match[1].toUpperCase() as 'TM' | 'HM') : null;
+};
+const createInventoryItemCard = (item: InventoryItem) => {
+  const row = document.createElement('article');
+  row.className = 'inventory-item-row';
+  const sprite = document.createElement('span');
+  sprite.className = 'inventory-item-sprite';
+  sprite.setAttribute('aria-hidden', 'true');
+  const fallback = document.createElement('span');
+  fallback.className = 'inventory-item-sprite-fallback';
+  fallback.textContent = item.category === 'POKEBALL' ? '◓' : '✚';
+  const image = document.createElement('img');
+  image.className = 'inventory-item-sprite-image';
+  image.src = itemSpriteUrl(item.name);
+  image.alt = '';
+  image.loading = 'lazy';
+  image.addEventListener('load', () => fallback.remove(), { once: true });
+  image.addEventListener('error', () => image.remove(), { once: true });
+  sprite.append(fallback, image);
+
+  const details = document.createElement('div');
+  details.className = 'inventory-item-copy';
+  const name = document.createElement('strong');
+  name.textContent = item.name;
+  const description = document.createElement('span');
+  description.textContent = item.description || (item.effect_value ? `Efeito: ${item.effect_value}` : 'Guardado na mochila');
+  details.append(name, description);
+
+  const quantity = document.createElement('span');
+  quantity.className = 'inventory-item-quantity';
+  quantity.textContent = `× ${item.quantity}`;
+  row.append(sprite, details, quantity);
+  return row;
+};
+const createDexSprite = (pokedexNumber: number) => {
+  const frame = document.createElement('div');
+  frame.className = 'inventory-dex-sprite';
+  const image = document.createElement('img');
+  image.alt = '';
+  image.draggable = false;
+  image.src = staticPokemonSpriteUrl(pokedexNumber);
+  image.addEventListener('error', () => {
+    if (image.dataset.fallbackApplied) image.remove();
+    else {
+      image.dataset.fallbackApplied = 'true';
+      image.src = staticPokemonSpriteFallbackUrl(pokedexNumber);
+    }
+  });
+  frame.append(image);
+  return frame;
+};
 const LITTLEROOT_REMOVED_PAD_TILES = new Set(['5,9', '14,9']);
 const LITTLEROOT_REMOVED_STATIC_SPRITE_TILES = new Set(['5,9']);
 const ROUTE103_DEAD_END_PATH_TILES = new Set([2490, 2714, 2715, 2716]);
@@ -97,7 +175,7 @@ const LOCATIONS: Record<string, { file: string; title: string }> = {
 };
 
 type LocationId = keyof typeof LOCATIONS & string;
-type InventoryTab = 'profile' | 'team' | 'bag' | 'dex' | 'map' | 'settings';
+type InventoryTab = 'profile' | 'team' | 'bag' | 'dex' | 'tmhm' | 'map' | 'settings';
 type Side = 'north' | 'south' | 'east' | 'west';
 type Exit = { location: LocationId; entry: Side };
 const EXITS: Record<string, Partial<Record<Side, Exit>>> = {};
@@ -195,7 +273,13 @@ const WILD_BY_LOCATION: Record<string, number[]> = {
   route134: [278, 72, 370],
 };
 
-type Roamer = { speciesId: number; sprite: Phaser.GameObjects.Sprite; tiles: { x: number; y: number }[]; nextMove?: Phaser.Time.TimerEvent };
+type Roamer = {
+  speciesId: number;
+  container: Phaser.GameObjects.Container;
+  sprite: Phaser.GameObjects.Sprite;
+  tiles: { x: number; y: number }[];
+  nextMove?: Phaser.Time.TimerEvent;
+};
 
 type TrainerSpec = {
   id: string;
@@ -287,6 +371,8 @@ class RouteScene extends Phaser.Scene {
   private interiorOrigin = { x: 0, y: 0 };
   private inventoryOpen = false;
   private inventoryTab: InventoryTab = 'profile';
+  private teamSubTab: 'summary' | 'moves' = 'summary';
+  private selectedTeamPokemonId: number | null = null;
   private returnToTitleAfterInventory = false;
   private fullscreenFallback = false;
   private inventoryScreen?: HTMLElement;
@@ -308,7 +394,6 @@ class RouteScene extends Phaser.Scene {
   private pokecenterHealing = false;
   private labBeacon?: Phaser.GameObjects.Container;
   private lastNoStarterNotice = 0;
-  private customizeScreen?: HTMLElement;
   private openingScreen?: HTMLElement;
   private loadingScreen?: HTMLElement;
   private loadingFrame?: HTMLIFrameElement;
@@ -317,8 +402,7 @@ class RouteScene extends Phaser.Scene {
   private accountReady = false;
   private introFinished = false;
   private authRegisterMode = false;
-  private accountReturnScreen: 'customize' | 'title' | 'game' = 'title';
-  private customizationReturnToAccount = false;
+  private accountReturnScreen: 'title' | 'game' = 'title';
   private pendingProfileImage: string | null | undefined;
   private accountSaveTimer?: number;
   private money = STARTING_MONEY;
@@ -333,7 +417,7 @@ class RouteScene extends Phaser.Scene {
   private musicMuted = false;
   private selectedCharacter = 'brendan';
   private selectedGender: 'M' | 'F' = 'M';
-  private startAfterCustomize = false;
+  private startAfterProfile = false;
   private discoveredPokemon = new Set<number>();
   private savedOverworldPosition?: { x: number; y: number; width: number; height: number };
   private frontierInterior?: Phaser.GameObjects.Container;
@@ -350,6 +434,7 @@ class RouteScene extends Phaser.Scene {
   private mapLayersByGroup: Record<string, Phaser.Tilemaps.TilemapLayer[]> = {};
   private collisionLayer!: Phaser.Tilemaps.TilemapLayer;
   private grassLayer?: Phaser.Tilemaps.TilemapLayer;
+  private tallGrassTiles = new Set<string>();
   private wildPokemon: Roamer[] = [];
   private trainers: ActiveTrainer[] = [];
   private locationLabel!: Phaser.GameObjects.Text;
@@ -359,7 +444,6 @@ class RouteScene extends Phaser.Scene {
 
   preload() {
     this.load.image('hoenn-overworld', '/assets/gracidea/tileset.png');
-    this.load.image('pokemon-icon', '/assets/branding/pokeadventure-icon.png');
     for (const [id, location] of Object.entries(LOCATIONS)) {
       this.load.tilemapTiledJSON(`map-${id}`, `/assets/gracidea/hoenn/${location.file}.json`);
     }
@@ -382,7 +466,7 @@ class RouteScene extends Phaser.Scene {
 
   create() {
     this.battleOverlay = new BattleArena('battle-root');
-    this.cameras.main.setBackgroundColor('#70ae49');
+    this.cameras.main.setBackgroundColor('#3b8233');
     this.scale.on('resize', () => this.updateMapZoom());
     this.prepareCharacterSheets();
     this.createPlayerAnimations();
@@ -403,7 +487,7 @@ class RouteScene extends Phaser.Scene {
 
     if (this.input.keyboard) {
       this.cursors = this.input.keyboard.createCursorKeys();
-      // Do not capture typing keys from the trainer-name field.
+      // Do not capture typing keys from the trainer profile form.
       this.keys = this.input.keyboard.addKeys('W,A,S,D,SPACE', false) as Record<string, Phaser.Input.Keyboard.Key>;
       this.input.keyboard.on('keyup', () => {
         if (this.waitForMovementRelease && !this.isMovementKeyDown()) this.waitForMovementRelease = false;
@@ -433,18 +517,17 @@ class RouteScene extends Phaser.Scene {
       });
       for (const key of ['LEFT', 'RIGHT', 'Q', 'E']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
         if (!this.inventoryOpen || this.isTextEntry(event.target)) return;
-        const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'map', 'settings'];
+        const tabs: InventoryTab[] = ['profile', 'team', 'bag', 'dex', 'tmhm', 'map', 'settings'];
         const step = key === 'LEFT' || key === 'Q' ? -1 : 1;
         this.inventoryTab = tabs[(tabs.indexOf(this.inventoryTab) + step + tabs.length) % tabs.length];
         this.renderInventoryTab();
       });
       this.input.keyboard.on('keydown-ESC', () => {
-        if (this.changingMap || this.pokecenterHealing) return;
+        if (this.changingMap || this.battleOpen || this.battleOverlay.isOpen() || this.pokecenterHealing) return;
         if (this.healConfirmBox) { this.closeHealConfirmDialog(true); return; }
         if (this.starterModalOpen) { this.closeStarterModal(); return; }
         if (this.inventoryOpen) { this.closeInventory(); return; }
         if (document.getElementById('account-screen')?.hidden === false) { this.closeAccountScreen(); return; }
-        if (this.customizeScreen && !this.customizeScreen.hidden) { this.closeCustomization(); return; }
         if (!this.gameStarted) return;
         this.menuOpen = !this.menuOpen;
         this.titleScreen?.classList.toggle('is-hidden', !this.menuOpen);
@@ -494,7 +577,6 @@ class RouteScene extends Phaser.Scene {
     this.startButton = document.getElementById('start-button') as HTMLButtonElement | null ?? undefined;
     const helpButton = document.getElementById('help-button') as HTMLButtonElement | null;
     const helpPanel = document.getElementById('menu-help');
-    this.customizeScreen = document.getElementById('customize-screen') ?? undefined;
     this.inventoryScreen = document.getElementById('inventory-screen') ?? undefined;
     this.inventoryContent = document.getElementById('inventory-content') ?? undefined;
     this.partyGrid = document.getElementById('party-grid') ?? undefined;
@@ -513,56 +595,13 @@ class RouteScene extends Phaser.Scene {
     this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
     this.updateTrainerDisplays();
     this.applyTrainerCharacter();
-    this.renderGenderOptions();
-    this.renderCharacterGrid();
-    document.getElementById('customize-button')?.addEventListener('click', () => this.openCustomization(false));
+    document.getElementById('trainer-profile-button')?.addEventListener('click', () => this.openTrainerProfile(false));
     document.getElementById('trainer-chip')?.addEventListener('click', () => this.openAccountScreen('title'));
     document.getElementById('game-profile-button')?.addEventListener('click', () => {
       if (this.changingMap || this.menuOpen || this.inventoryOpen || this.battleOpen || this.starterModalOpen) return;
       this.resetMovementKeys();
       this.stopPlayer();
       this.openAccountScreen('game');
-    });
-    document.getElementById('random-name')?.addEventListener('click', () => {
-      const input = document.getElementById('trainer-name') as HTMLInputElement | null;
-      if (input) input.value = randomName();
-      this.updateNamePreview();
-    });
-    document.getElementById('trainer-name')?.addEventListener('input', () => this.updateNamePreview());
-    document.querySelectorAll<HTMLButtonElement>('[data-gender]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const gender = button.dataset.gender;
-        if (gender !== 'M' && gender !== 'F') return;
-        this.selectedGender = gender;
-        if (getCharacter(this.selectedCharacter).gender !== gender) {
-          this.selectedCharacter = CHARACTERS.find((character) => character.gender === gender)?.id ?? this.selectedCharacter;
-        }
-        this.renderGenderOptions();
-        this.renderAccountGenderOptions();
-        this.renderCharacterGrid();
-        this.renderAccountCharacterGrid();
-        this.updateNamePreview();
-        this.updateAccountCharacterPreview();
-      });
-    });
-    document.querySelectorAll<HTMLButtonElement>('[data-customize-tab]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const tab = button.dataset.customizeTab;
-        if (tab === 'profile' || tab === 'character') this.setCustomizeTab(tab);
-      });
-    });
-    document.getElementById('customize-cancel')?.addEventListener('click', () => this.closeCustomization());
-    document.getElementById('customize-confirm')?.addEventListener('click', () => void this.confirmCustomization());
-    document.getElementById('customize-account')?.addEventListener('click', () => this.openAccountScreen('customize'));
-    document.getElementById('customize-randomize')?.addEventListener('click', () => {
-      const choices = CHARACTERS.filter((character) => character.gender === this.selectedGender);
-      const choice = Phaser.Utils.Array.GetRandom(choices);
-      if (!choice) return;
-      this.selectedCharacter = choice.id;
-      this.renderCharacterGrid();
-      this.renderAccountCharacterGrid();
-      this.updateNamePreview();
-      this.updateAccountCharacterPreview();
     });
     document.getElementById('auth-form')?.addEventListener('submit', (event) => void this.submitAuth(event));
     document.querySelectorAll<HTMLButtonElement>('[data-auth-mode]').forEach((button) => {
@@ -595,7 +634,6 @@ class RouteScene extends Phaser.Scene {
           this.selectedCharacter = CHARACTERS.find((character) => character.gender === gender)?.id ?? this.selectedCharacter;
         }
         this.renderAccountGenderOptions();
-        this.renderCharacterGrid();
         this.renderAccountCharacterGrid();
         this.updateAccountCharacterPreview();
       });
@@ -654,7 +692,7 @@ class RouteScene extends Phaser.Scene {
         this.titleScreen!.classList.add('is-hidden');
         return;
       }
-      if (!this.trainer) { this.openCustomization(true); return; }
+      if (!this.trainer) { this.openTrainerProfile(true); return; }
       this.beginGame();
     });
     helpButton?.addEventListener('click', () => {
@@ -709,8 +747,8 @@ class RouteScene extends Phaser.Scene {
     this.loadMoney();
     this.updateTrainerDisplays();
     this.applyTrainerCharacter();
-    this.renderGenderOptions();
-    this.renderCharacterGrid();
+    this.renderAccountGenderOptions();
+    this.renderAccountCharacterGrid();
   }
 
   private restoreWorldState(worldState: AccountProfile['worldState']) {
@@ -769,7 +807,7 @@ class RouteScene extends Phaser.Scene {
     if (authScreen) authScreen.hidden = true;
     this.menuOpen = true;
     this.titleScreen?.classList.remove('is-hidden');
-    if (!this.trainer) this.openCustomization(true);
+    if (!this.trainer) this.openTrainerProfile(true);
   }
 
   private async submitAuth(event: Event) {
@@ -943,10 +981,9 @@ class RouteScene extends Phaser.Scene {
     }
   }
 
-  private openAccountScreen(returnTo: 'customize' | 'title' | 'game') {
+  private openAccountScreen(returnTo: 'title' | 'game') {
     if (!this.account) return;
     this.accountReturnScreen = returnTo;
-    this.customizeScreen && (this.customizeScreen.hidden = true);
     this.titleScreen?.classList.add('is-hidden');
     const screen = document.getElementById('account-screen');
     if (screen) screen.hidden = false;
@@ -959,15 +996,12 @@ class RouteScene extends Phaser.Scene {
   private closeAccountScreen() {
     const screen = document.getElementById('account-screen');
     if (screen) screen.hidden = true;
+    this.startAfterProfile = false;
     if (this.accountReturnScreen === 'game') {
       this.resetMovementKeys();
       this.menuOpen = false;
       document.getElementById('game-profile-button')?.focus();
-    } else if (this.accountReturnScreen === 'customize') {
-      if (this.customizeScreen) this.customizeScreen.hidden = false;
-      this.titleScreen?.classList.add('is-hidden');
     } else {
-      if (this.customizeScreen) this.customizeScreen.hidden = true;
       this.titleScreen?.classList.remove('is-hidden');
     }
   }
@@ -994,6 +1028,18 @@ class RouteScene extends Phaser.Scene {
 
   private editTrainerFromAccount() {
     this.setAccountTab('character');
+  }
+
+  private openTrainerProfile(startAfter: boolean) {
+    if (!this.account) return;
+    this.startAfterProfile = startAfter;
+    this.openAccountScreen('title');
+    this.setAccountTab(this.trainer ? 'profile' : 'character');
+    const saveCharacter = document.getElementById('account-character-save') as HTMLButtonElement | null;
+    if (saveCharacter) saveCharacter.textContent = !this.trainer && startAfter
+      ? 'CRIAR TREINADOR E COMEÇAR'
+      : 'SALVAR PERSONAGEM';
+    if (!this.trainer) (document.getElementById('account-character-name') as HTMLInputElement | null)?.focus();
   }
 
   private syncAccountCharacterEditor() {
@@ -1051,6 +1097,11 @@ class RouteScene extends Phaser.Scene {
     } finally {
       if (button) button.disabled = false;
     }
+    if (this.startAfterProfile) {
+      this.closeAccountScreen();
+      this.startBackgroundMusic();
+      this.beginGame();
+    }
   }
 
   private async saveAccountSettings() {
@@ -1103,7 +1154,6 @@ class RouteScene extends Phaser.Scene {
     this.updateAccountControls();
     this.updateTrainerDisplays();
     this.loadMoney();
-    if (this.customizeScreen) this.customizeScreen.hidden = true;
     const accountScreen = document.getElementById('account-screen');
     if (accountScreen) accountScreen.hidden = true;
     this.titleScreen?.classList.add('is-hidden');
@@ -1282,56 +1332,10 @@ class RouteScene extends Phaser.Scene {
     this.menuOpen = false;
     this.setStartButtonLabel('VOLTAR AO JOGO');
     this.titleScreen?.classList.add('is-hidden');
-    this.customizeScreen?.setAttribute('hidden', '');
   }
 
   private isTextEntry(target: EventTarget | null) {
     return target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable);
-  }
-
-  private openCustomization(startAfter: boolean) {
-    if (!this.customizeScreen) return;
-    this.startAfterCustomize = startAfter;
-    const input = document.getElementById('trainer-name') as HTMLInputElement | null;
-    if (input) input.value = this.trainer?.name ?? randomName();
-    this.selectedCharacter = this.trainer?.character ?? this.selectedCharacter;
-    this.selectedGender = this.trainer?.gender ?? getCharacter(this.selectedCharacter).gender;
-    this.setCustomizeTab('profile');
-    this.renderGenderOptions();
-    this.renderCharacterGrid();
-    this.customizeScreen.hidden = false;
-    this.titleScreen?.classList.add('is-hidden');
-    this.updateNamePreview();
-    input?.focus();
-  }
-
-  private setCustomizeTab(tab: 'profile' | 'character') {
-    document.querySelectorAll<HTMLButtonElement>('[data-customize-tab]').forEach((button) => {
-      const active = button.dataset.customizeTab === tab;
-      button.classList.toggle('is-active', active);
-      button.setAttribute('aria-selected', String(active));
-      button.tabIndex = active ? 0 : -1;
-    });
-    document.querySelectorAll<HTMLElement>('[data-customize-page]').forEach((page) => {
-      page.hidden = page.dataset.customizePage !== tab;
-    });
-  }
-
-  private closeCustomization() {
-    if (this.customizeScreen) this.customizeScreen.hidden = true;
-    if (this.customizationReturnToAccount) {
-      this.customizationReturnToAccount = false;
-      const accountScreen = document.getElementById('account-screen');
-      if (accountScreen) accountScreen.hidden = false;
-      this.titleScreen?.classList.add('is-hidden');
-    } else {
-      this.titleScreen?.classList.remove('is-hidden');
-    }
-    this.startAfterCustomize = false;
-  }
-
-  private renderCharacterGrid() {
-    this.renderCharacterOptions('character-grid');
   }
 
   private renderAccountCharacterGrid() {
@@ -1359,11 +1363,8 @@ class RouteScene extends Phaser.Scene {
       button.addEventListener('click', () => {
         this.selectedCharacter = character.id;
         this.selectedGender = character.gender;
-        this.renderGenderOptions();
         this.renderAccountGenderOptions();
-        this.renderCharacterGrid();
         this.renderAccountCharacterGrid();
-        this.updateNamePreview();
         this.updateAccountCharacterPreview();
       });
       grid.append(button);
@@ -1382,12 +1383,6 @@ class RouteScene extends Phaser.Scene {
       fallback.src = '/assets/brendan-walking-alpha.png';
     };
     image.src = character.walkFile;
-  }
-
-  private renderGenderOptions() {
-    document.querySelectorAll<HTMLButtonElement>('[data-gender]').forEach((button) => {
-      button.setAttribute('aria-pressed', String(button.dataset.gender === this.selectedGender));
-    });
   }
 
   private renderAccountGenderOptions() {
@@ -1447,63 +1442,6 @@ class RouteScene extends Phaser.Scene {
     }
   }
 
-  private updateNamePreview() {
-    const input = document.getElementById('trainer-name') as HTMLInputElement | null;
-    const safeName = sanitizeName(input?.value ?? '');
-    const previewName = document.getElementById('preview-name');
-    const previewClass = document.getElementById('preview-class');
-    const hint = document.getElementById('name-hint');
-    if (previewName) previewName.textContent = safeName.toUpperCase() || 'TREINADOR';
-    if (previewClass) previewClass.textContent = getCharacter(this.selectedCharacter).tagline;
-    if (hint) hint.textContent = safeName ? `${safeName.length} / 10 CARACTERES` : 'DIGITE UM NOME';
-    const preview = document.getElementById('trainer-preview') as HTMLCanvasElement | null;
-    if (preview) this.drawCharacter(preview, this.selectedCharacter);
-  }
-
-  private async confirmCustomization() {
-    const input = document.getElementById('trainer-name') as HTMLInputElement | null;
-    const name = sanitizeName(input?.value ?? '');
-    const hint = document.getElementById('name-hint');
-    if (!name) {
-      if (hint) hint.textContent = 'DIGITE UM NOME DE 1 A 10 CARACTERES';
-      input?.focus();
-      return;
-    }
-    if (!this.account) {
-      if (hint) hint.textContent = 'ENTRE NA SUA CONTA PARA SALVAR O TREINADOR';
-      return;
-    }
-    const confirmButton = document.getElementById('customize-confirm') as HTMLButtonElement | null;
-    if (confirmButton) { confirmButton.disabled = true; confirmButton.textContent = 'SALVANDO...'; }
-    const nextTrainer: Trainer = {
-      name,
-      character: getCharacter(this.selectedCharacter).id,
-      gender: this.selectedGender,
-      id: this.trainer?.id ?? String(this.account.trainerId).slice(-5),
-    };
-    try {
-      const { account } = await authApi.updateProfile({
-        trainer: { name: nextTrainer.name, character: nextTrainer.character, gender: nextTrainer.gender },
-        money: this.money,
-        discoveredPokemon: [...this.discoveredPokemon],
-      });
-      this.applyAccount(account);
-    } catch (err) {
-      if (hint) hint.textContent = err instanceof Error ? err.message : 'Não foi possível salvar o treinador.';
-      return;
-    } finally {
-      if (confirmButton) { confirmButton.disabled = false; confirmButton.textContent = 'CONFIRMAR'; }
-    }
-    this.applyTrainerCharacter();
-    this.updateTrainerDisplays();
-    const start = this.startAfterCustomize;
-    this.closeCustomization();
-    if (start) {
-      this.startBackgroundMusic();
-      this.beginGame();
-    }
-  }
-
   private applyTrainerCharacter() {
     const character = getCharacter(this.trainer?.character ?? this.selectedCharacter);
     this.selectedCharacter = character.id;
@@ -1555,6 +1493,13 @@ class RouteScene extends Phaser.Scene {
         battleApi.getInventory().catch(() => []),
       ]);
       this.playerTeam = team.sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
+      this.playerTeam.forEach((pokemon) => ensurePokemonMoves(pokemon));
+      if (
+        this.selectedTeamPokemonId !== null &&
+        !this.playerTeam.some((pokemon) => pokemon.id === this.selectedTeamPokemonId)
+      ) {
+        this.selectedTeamPokemonId = null;
+      }
       this.inventoryItems = inventory;
       if (starterStatus) {
         this.hasChosenStarter = starterStatus.hasChosenStarter || this.playerTeam.length > 0;
@@ -1565,7 +1510,7 @@ class RouteScene extends Phaser.Scene {
         this.starterPokemonName = this.playerTeam[0]?.nickname ?? null;
       }
     } catch {
-      // Mantém as seis bolas vazias enquanto o serviço de batalha estiver indisponível.
+      // Mantém o time vazio enquanto o serviço de batalha estiver indisponível.
       this.playerTeam = [];
       this.inventoryItems = [];
     }
@@ -1573,34 +1518,32 @@ class RouteScene extends Phaser.Scene {
     this.labHandles?.updateStarterTakenVisual(this.hasStarter());
     if (!this.partyGrid) return;
 
+    const partyIndicator = document.getElementById('party-indicator');
+    partyIndicator?.classList.toggle('is-empty', this.playerTeam.length === 0);
     this.partyGrid.replaceChildren();
-    for (let index = 0; index < 6; index++) {
-      const pokemon = this.playerTeam[index];
+    for (const pokemon of this.playerTeam) {
       const slot = document.createElement('div');
-      slot.className = `party-slot${pokemon?.is_active ? ' is-active' : ''}${pokemon ? ' is-filled' : ''}`;
+      slot.className = `party-slot${pokemon.is_active ? ' is-active' : ''}`;
       slot.setAttribute('role', 'listitem');
-      slot.setAttribute('aria-label', pokemon ? `${pokemon.nickname} (HP ${pokemon.current_hp}/${pokemon.max_hp})${pokemon.is_active ? ', Pokémon ativo' : ''}` : `Espaço vazio ${index + 1}`);
-      if (pokemon) {
-        slot.title = `${pokemon.nickname} · Lv.${pokemon.level} · HP ${pokemon.current_hp}/${pokemon.max_hp}`;
-      }
+      slot.setAttribute('aria-label', `${pokemon.nickname} (HP ${pokemon.current_hp}/${pokemon.max_hp})${pokemon.is_active ? ', Pokémon ativo' : ''}`);
+      slot.title = `${pokemon.nickname} · Nv. ${pokemon.level} · HP ${pokemon.current_hp}/${pokemon.max_hp}`;
 
-      const ball = document.createElement('span');
-      ball.className = 'party-ball';
-      ball.setAttribute('aria-hidden', 'true');
-      if (pokemon && pokemon.current_hp <= 0) ball.style.opacity = '0.4';
-      const center = document.createElement('span');
-      center.className = 'party-ball-center';
-      ball.append(center);
-      slot.append(ball);
+      const sprite = document.createElement('img');
+      sprite.className = 'party-sprite';
+      sprite.src = pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url;
+      sprite.alt = pokemon.nickname;
+      sprite.onerror = () => sprite.remove();
+      slot.append(sprite);
 
-      if (pokemon) {
-        const sprite = document.createElement('img');
-        sprite.className = 'party-sprite';
-        sprite.src = pokemon.species.sprite_icon_url;
-        sprite.alt = '';
-        sprite.onerror = () => sprite.remove();
-        slot.append(sprite);
-      }
+      const maxHp = Math.max(1, pokemon.max_hp);
+      const hpPercent = Math.round(Math.max(0, Math.min(maxHp, pokemon.current_hp)) / maxHp * 100);
+      const hpTrack = document.createElement('span');
+      hpTrack.className = `party-hp-track${hpPercent <= 20 ? ' is-low' : hpPercent <= 50 ? ' is-mid' : ''}`;
+      hpTrack.setAttribute('aria-hidden', 'true');
+      const hpFill = document.createElement('span');
+      hpFill.style.width = `${hpPercent}%`;
+      hpTrack.append(hpFill);
+      slot.append(hpTrack);
 
       this.partyGrid.append(slot);
     }
@@ -1621,6 +1564,7 @@ class RouteScene extends Phaser.Scene {
     this.mapLayers = [];
     this.mapLayersByGroup = {};
     this.grassLayer = undefined;
+    this.tallGrassTiles.clear();
     this.clearWildPokemon();
     this.clearTrainers();
     this.location = locationId;
@@ -1662,15 +1606,31 @@ class RouteScene extends Phaser.Scene {
         }
       }
     }
+    if (locationId === STATION.location) this.createStation();
     if (locationId === 'littleroot' || locationId === 'route101') {
-      const { art, grassLayer } = prepareStartingMap(
+      const { art, grassLayer, tallGrassCells } = prepareStartingMap(
         locationId, this, TILE, this.mapWidth, this.mapHeight, this.mapLayers, this.collisionLayer, GRASS_INDEX,
       );
       this.mapArt = art;
       this.grassLayer = grassLayer;
+      this.tallGrassTiles = tallGrassCells;
+    } else {
+      const { art, tallGrassCells } = stylizeHoennMap({
+        locationId,
+        scene: this,
+        tileSize: TILE,
+        mapWidth: this.mapWidth,
+        mapHeight: this.mapHeight,
+        layersByGroup: this.mapLayersByGroup,
+        collisionLayer: this.collisionLayer,
+        grassIndex: GRASS_INDEX,
+        extraDirtRects: locationId === 'oldale'
+          ? [{ x: 8, y: this.mapHeight - 2, w: 3, h: 2 }]
+          : undefined,
+      });
+      this.mapArt = art;
+      this.tallGrassTiles = tallGrassCells;
     }
-    if (locationId === 'oldale') this.mapArt = [buildOldaleApproach(this, TILE, this.mapWidth, this.mapHeight)];
-    if (locationId === STATION.location) this.createStation();
     if (locationId === 'littleroot') this.createLabBeacon();
     this.setOverworldCameraBounds();
     this.updateMapZoom();
@@ -1783,9 +1743,10 @@ class RouteScene extends Phaser.Scene {
     const platformY = (STATION.doorFrontY - STATION.y) * TILE;
     const trackY = (STATION.trackY - STATION.y) * TILE;
 
-    // Sandy approach lines up with the door and stays open across the tracks.
-    g.fillStyle(0xc9ad72).fillRect(localX(STATION.doorX) + 12, platformY, 24, (STATION.trackY - STATION.doorFrontY + 3) * TILE);
-    g.fillStyle(0xd9c68f).fillRect(localX(STATION.doorX) + 16, platformY, 16, (STATION.trackY - STATION.doorFrontY + 3) * TILE);
+    // Sandy approach harmonized with battle arena ROUTE_COLORS palette.
+    g.fillStyle(0x9d814b).fillRect(localX(STATION.doorX) + 9, platformY, 30, (STATION.trackY - STATION.doorFrontY + 3) * TILE);
+    g.fillStyle(0xd0ae6f).fillRect(localX(STATION.doorX) + 12, platformY, 24, (STATION.trackY - STATION.doorFrontY + 3) * TILE);
+    g.fillStyle(0xdfc383).fillRect(localX(STATION.doorX) + 16, platformY, 16, (STATION.trackY - STATION.doorFrontY + 3) * TILE);
 
     // Horizontal track, sleepers, and twin rails; the crossing at the door is walkable.
     const railX = localX(STATION.trackStartX);
@@ -1824,10 +1785,12 @@ class RouteScene extends Phaser.Scene {
     }).setOrigin(0.5));
     g.fillStyle(0x49392e).fillRect(signX + 22, platformY + 18, 5, 17);
 
-    // Small Hoenn-style station facade with a centered south-facing door.
+    // Small Hoenn-style station facade with ground contact shadow matching battle lighting.
     const buildingWidth = STATION.width * TILE;
     const buildingHeight = STATION.height * TILE;
-    g.fillStyle(0x243a3c).fillRect(-8, 37, buildingWidth + 16, buildingHeight - 29);
+    g.fillStyle(0x0a1a0e, 0.28).fillRect(-10, buildingHeight - 4, buildingWidth + 20, 14);
+    g.fillStyle(0x08140c, 0.34).fillRect(-6, buildingHeight - 2, buildingWidth + 12, 8);
+    g.fillStyle(0x16202a).fillRect(-8, 37, buildingWidth + 16, buildingHeight - 29);
     g.fillStyle(0x9b6246).fillRect(-4, 34, buildingWidth + 8, 52);
     g.fillStyle(0xb87950).fillRect(8, 39, buildingWidth - 16, 40);
     g.fillStyle(0x354c55).fillRect(4, 78, buildingWidth - 8, buildingHeight - 78);
@@ -1925,14 +1888,15 @@ class RouteScene extends Phaser.Scene {
   }
 
   private createPlayer(x: number, y: number) {
-    // Feet are the sprite anchor; the small shadow stays tucked against the ground.
-    const shadow = this.add.ellipse(0, -13, 18, 6, 0x243a29, 0.3);
+    // Feet are the sprite anchor; dual-layer ground shadow matches the battle arena standard.
+    const outerShadow = this.add.ellipse(1, -11, 28, 9, 0x0a1a0e, 0.22);
+    const innerShadow = this.add.ellipse(0, -11, 19, 6, 0x08140c, 0.36);
     const figure = this.add.sprite(0, 0, 'player-brendan', 0)
       .setDisplaySize(TILE, TILE * 2).setOrigin(0.5, 1);
     this.playerSprite = figure;
     this.gridX = Math.floor(x / TILE);
     this.gridY = Math.floor(y / TILE);
-    this.player = this.add.container(x, y + TILE / 2, [shadow, figure]).setDepth(5);
+    this.player = this.add.container(x, y + TILE / 2, [outerShadow, innerShadow, figure]).setDepth(5);
   }
 
   update() {
@@ -2036,7 +2000,7 @@ class RouteScene extends Phaser.Scene {
       if (!this.isMovementKeyDown()) this.stopPlayer();
       if (this.inBuildingInterior) return;
       const metWild = this.wildPokemon.find((wild) =>
-        Math.floor(wild.sprite.x / TILE) === this.gridX && Math.floor(wild.sprite.y / TILE) === this.gridY
+        Math.floor(wild.container.x / TILE) === this.gridX && Math.floor(wild.container.y / TILE) === this.gridY
       );
       if (metWild && this.hasStarter()) {
         this.openBattle(metWild.speciesId);
@@ -2154,7 +2118,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private isInGrass(x: number, y: number) {
-    return this.grassLayer?.getTileAt(x, y)?.index === GRASS_INDEX;
+    return this.tallGrassTiles.has(`${x},${y}`) || this.grassLayer?.getTileAt(x, y)?.index === GRASS_INDEX;
   }
 
   private changeLocation(location: LocationId, entry: Side, sourceAlong: number, sourceEdgeLength: number) {
@@ -2284,40 +2248,74 @@ class RouteScene extends Phaser.Scene {
       const canAnimate = this.anims.exists(animation) && (
         !(renderer instanceof Phaser.Renderer.WebGL.WebGLRenderer) || sheet.width <= renderer.getMaxTextureSize()
       );
-      const sprite = this.add.sprite(start.x * TILE + TILE / 2, start.y * TILE + TILE / 2,
-        canAnimate ? `pokemon-walk-${id}` : `pokemon-${id}`)
-        .setDisplaySize(POKEMON_DISPLAY_SIZE, POKEMON_DISPLAY_SIZE).setOrigin(0.5, 0.74).setDepth(2.5);
+      const wx = start.x * TILE + TILE / 2;
+      const wy = start.y * TILE + TILE * 0.72;
+      // Sombra dupla de solo + escala proporcional unificada ao padrão da arena de batalha
+      const outerShadow = this.add.ellipse(1, 3, 30, 10, 0x0a1a0e, 0.22);
+      const innerShadow = this.add.ellipse(0, 3, 21, 7, 0x08140c, 0.36);
+      const sprite = this.add.sprite(0, 5, canAnimate ? `pokemon-walk-${id}` : `pokemon-${id}`)
+        .setDisplaySize(POKEMON_DISPLAY_SIZE, POKEMON_DISPLAY_SIZE)
+        .setOrigin(0.5, 0.84);
       if (canAnimate) sprite.play(animation);
-      const roamer = { speciesId: id, sprite, tiles };
+      const container = this.add.container(wx, wy, [outerShadow, innerShadow, sprite])
+        .setDepth(4 + start.y / Math.max(1, this.mapHeight));
+      const roamer: Roamer = { speciesId: id, container, sprite, tiles };
       this.wildPokemon.push(roamer);
       this.wander(roamer);
     });
   }
 
   private wander(roamer: Roamer) {
-    if (!roamer.sprite.active || !roamer.tiles.length) return;
-    const currentX = Math.floor(roamer.sprite.x / TILE);
-    const currentY = Math.floor(roamer.sprite.y / TILE);
+    if (!roamer.container.active || !roamer.sprite.active || !roamer.tiles.length) return;
+    this.tweens.killTweensOf(roamer.sprite);
+    roamer.sprite.setDisplaySize(POKEMON_DISPLAY_SIZE, POKEMON_DISPLAY_SIZE).setY(5);
+
+    const currentX = Math.floor(roamer.container.x / TILE);
+    const currentY = Math.floor(roamer.container.y / TILE);
     const nearby = roamer.tiles.filter((tile) => Math.abs(tile.x - currentX) + Math.abs(tile.y - currentY) === 1);
     const destination = Phaser.Utils.Array.GetRandom(nearby.length ? nearby : roamer.tiles);
     const x = destination.x * TILE + TILE / 2;
-    const y = destination.y * TILE + TILE / 2;
-    roamer.sprite.setFlipX(x > roamer.sprite.x);
+    const y = destination.y * TILE + TILE * 0.72;
+    roamer.sprite.setFlipX(x > roamer.container.x);
     const duration = Phaser.Math.Between(1600, 2400);
+    const baseSX = roamer.sprite.scaleX;
+    const baseSY = roamer.sprite.scaleY;
+
+    // Squash-and-stretch + leve salto rítmico igual à animação RUN da batalha
     this.tweens.add({
       targets: roamer.sprite,
-      scaleX: roamer.sprite.scaleX * 1.04,
-      scaleY: roamer.sprite.scaleY * 0.94,
-      duration: 180,
+      scaleX: baseSX * 1.05,
+      scaleY: baseSY * 0.94,
+      y: 2,
+      duration: 185,
       yoyo: true,
-      repeat: Math.max(3, Math.floor(duration / 360) - 1),
+      repeat: Math.max(3, Math.floor(duration / 370) - 1),
       ease: 'Sine.inOut',
     });
     this.tweens.add({
-      targets: roamer.sprite, x, y,
+      targets: roamer.container,
+      x,
+      y,
       duration,
       ease: 'Sine.inOut',
+      onUpdate: () => {
+        if (!roamer.container.active) return;
+        roamer.container.setDepth(4 + (roamer.container.y / TILE) / Math.max(1, this.mapHeight));
+      },
       onComplete: () => {
+        if (!roamer.container.active || !roamer.sprite.active) return;
+        this.tweens.killTweensOf(roamer.sprite);
+        roamer.sprite.setDisplaySize(POKEMON_DISPLAY_SIZE, POKEMON_DISPLAY_SIZE).setY(5);
+        // Respiração orgânica estilo Emerald enquanto o Pokémon aguarda na grama
+        this.tweens.add({
+          targets: roamer.sprite,
+          scaleX: baseSX * 0.975,
+          scaleY: baseSY * 1.032,
+          duration: 520,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.inOut',
+        });
         roamer.nextMove = this.time.delayedCall(Phaser.Math.Between(1100, 2100), () => {
           roamer.nextMove = undefined;
           this.wander(roamer);
@@ -2329,14 +2327,16 @@ class RouteScene extends Phaser.Scene {
   private clearWildPokemon() {
     for (const wild of this.wildPokemon) {
       wild.nextMove?.remove();
+      this.tweens.killTweensOf(wild.container);
       this.tweens.killTweensOf(wild.sprite);
-      wild.sprite.destroy();
+      wild.container.destroy(true);
     }
     this.wildPokemon = [];
   }
 
   private clearTrainers() {
     for (const trainer of this.trainers) {
+      this.tweens.killTweensOf(trainer.container.list);
       trainer.container.destroy(true);
     }
     this.trainers = [];
@@ -2363,20 +2363,45 @@ class RouteScene extends Phaser.Scene {
     for (const spec of specs) {
       const pos = this.findNearestWalkable(spec.x, spec.y);
       const px = pos.x * TILE + TILE / 2;
-      const py = pos.y * TILE + TILE / 2;
-      const shadow = this.add.ellipse(0, 14, 24, 9, 0x243a29, 0.35);
-      const figure = this.add.sprite(0, -TILE / 2, 'player-brendan', 0)
+      const py = (pos.y + 1) * TILE;
+      const charDef = getCharacter(spec.character ?? 'youngster');
+      const textures = resolveSprites(this.textures, charDef);
+      const outerShadow = this.add.ellipse(1, -11, 28, 9, 0x0a1a0e, 0.22);
+      const innerShadow = this.add.ellipse(0, -11, 19, 6, 0x08140c, 0.36);
+      const figure = this.add.sprite(0, 0, textures.walk, charDef.frames.down[0])
         .setDisplaySize(TILE, TILE * 2)
-        .setTint(spec.tint);
-      const badgeBg = this.add.circle(0, -TILE - 12, 10, 0xdc2626, 0.95).setStrokeStyle(1.5, 0xffffff);
-      const badgeText = this.add.text(0, -TILE - 12, '!', {
+        .setOrigin(0.5, 1);
+      // Aplica tint apenas em fallback (quando usa o próprio spritesheet, preserva as cores originais da batalha)
+      if (textures.walk === 'player-brendan' && charDef.id !== 'brendan') {
+        figure.setTint(spec.tint);
+      }
+      const badgeBg = this.add.circle(0, -TILE * 2 + 2, 10, 0xdc2626, 0.96).setStrokeStyle(1.5, 0xfef3c7);
+      const badgeText = this.add.text(0, -TILE * 2 + 2, '!', {
         fontFamily: 'monospace',
-        fontSize: '15px',
+        fontSize: '14px',
         fontStyle: 'bold',
         color: '#ffffff',
       }).setOrigin(0.5);
-      const container = this.add.container(px, py, [shadow, figure, badgeBg, badgeText])
+      const container = this.add.container(px, py, [outerShadow, innerShadow, figure, badgeBg, badgeText])
         .setDepth(4 + pos.y / Math.max(1, this.mapHeight));
+
+      // Respiração sutil estilo batalha ancorada nos pés e flutuação do indicador '!'
+      this.tweens.add({
+        targets: figure,
+        scaleY: figure.scaleY * 1.025,
+        duration: 720,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.inOut',
+      });
+      this.tweens.add({
+        targets: [badgeBg, badgeText],
+        y: -TILE * 2 - 4,
+        duration: 620,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.inOut',
+      });
 
       this.trainers.push({
         ...spec,
@@ -2711,8 +2736,9 @@ class RouteScene extends Phaser.Scene {
     this.savedOverworldPosition = { x: this.gridX, y: this.gridY, width: this.mapWidth, height: this.mapHeight };
     for (const layer of this.mapLayers) layer.setVisible(false);
     for (const art of this.mapArt) art.setVisible(false);
-    for (const wild of this.wildPokemon) wild.sprite.setVisible(false);
+    for (const wild of this.wildPokemon) wild.container.setVisible(false);
     for (const trainer of this.trainers) trainer.container.setVisible(false);
+    this.stationArt?.setVisible(false);
     this.labBeacon?.setVisible(false);
 
     const isLab = title === 'LABORATÓRIO';
@@ -2829,8 +2855,9 @@ class RouteScene extends Phaser.Scene {
     this.savedOverworldPosition = undefined;
     for (const layer of this.mapLayers) if (layer !== this.collisionLayer) layer.setVisible(true);
     for (const art of this.mapArt) art.setVisible(true);
-    for (const wild of this.wildPokemon) wild.sprite.setVisible(true);
+    for (const wild of this.wildPokemon) wild.container.setVisible(true);
     for (const trainer of this.trainers) trainer.container.setVisible(true);
+    this.stationArt?.setVisible(true);
     this.labBeacon?.setVisible(true);
     this.setOverworldCameraBounds();
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
@@ -3155,6 +3182,8 @@ class RouteScene extends Phaser.Scene {
       this.hasChosenStarter = true;
       this.starterPokemonName = res.pokemon.nickname;
       this.playerTeam = res.team.sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
+      ensurePokemonMoves(res.pokemon);
+      this.selectedTeamPokemonId = res.pokemon.id;
       this.rememberPokemon(res.pokemon.species.pokedex_number);
       this.starterChoosing = false;
       this.closeStarterModal();
@@ -3191,6 +3220,7 @@ class RouteScene extends Phaser.Scene {
   private renderInventoryTab() {
     const content = this.inventoryContent;
     if (!content) return;
+    content.dataset.view = this.inventoryTab;
     content.replaceChildren();
     document.querySelectorAll<HTMLButtonElement>('[data-inventory-tab]').forEach((button) => {
       const active = button.dataset.inventoryTab === this.inventoryTab;
@@ -3238,83 +3268,7 @@ class RouteScene extends Phaser.Scene {
       });
       content.append(badges);
     } else if (this.inventoryTab === 'team') {
-      heading(`SEU TIME · ${this.playerTeam.length} / 6`);
-      if (!this.playerTeam.length) {
-        line('Seu time ainda está vazio.');
-        line('Encontre Pokémon nas áreas de grama alta para iniciar sua equipe.');
-      } else {
-        const teamGrid = document.createElement('div');
-        teamGrid.className = 'inventory-team-grid';
-        this.playerTeam.forEach((pokemon) => {
-          const row = document.createElement('div');
-          row.className = 'inventory-pokemon-row inventory-team-card';
-          const sprite = document.createElement('img');
-          sprite.src = pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url;
-          sprite.alt = '';
-          sprite.loading = 'lazy';
-
-          const info = document.createElement('div');
-          info.className = 'inventory-pokemon-info';
-          const title = document.createElement('div');
-          title.className = 'inventory-pokemon-title';
-          const name = document.createElement('strong');
-          name.textContent = pokemon.nickname;
-          const level = document.createElement('span');
-          level.textContent = `Nv. ${pokemon.level}`;
-          title.append(name, level);
-
-          const maxHp = Math.max(1, pokemon.max_hp);
-          const currentHp = Math.max(0, Math.min(maxHp, pokemon.current_hp));
-          const hpPercent = Math.round((currentHp / maxHp) * 100);
-          const hpRow = document.createElement('div');
-          hpRow.className = 'inventory-team-hp-row';
-          const hpLabel = document.createElement('span');
-          hpLabel.textContent = 'HP';
-          const hpValue = document.createElement('strong');
-          hpValue.textContent = `${currentHp} / ${maxHp}`;
-          hpRow.append(hpLabel, hpValue);
-          const hpTrack = document.createElement('div');
-          hpTrack.className = `inventory-team-hp-track${hpPercent <= 20 ? ' is-low' : hpPercent <= 50 ? ' is-mid' : ''}`;
-          hpTrack.setAttribute('role', 'progressbar');
-          hpTrack.setAttribute('aria-label', `Vida de ${pokemon.nickname}`);
-          hpTrack.setAttribute('aria-valuemin', '0');
-          hpTrack.setAttribute('aria-valuemax', String(maxHp));
-          hpTrack.setAttribute('aria-valuenow', String(currentHp));
-          const hpFill = document.createElement('span');
-          hpFill.style.width = `${hpPercent}%`;
-          hpTrack.append(hpFill);
-
-          const statusRow = document.createElement('div');
-          statusRow.className = 'inventory-pokemon-status-row';
-          const condition = pokemon.status_condition?.trim();
-          const state = document.createElement('span');
-          state.className = `inventory-pokemon-state${currentHp <= 0 ? ' is-fainted' : ''}`;
-          state.textContent = currentHp <= 0 ? 'DERROTADO' : pokemon.is_active ? 'EM USO' : 'NO TIME';
-          statusRow.append(state);
-          if (condition) {
-            const conditionLabel: Record<string, string> = {
-              BURN: 'QUEIMADO', BURNED: 'QUEIMADO', POISON: 'ENVENENADO', POISONED: 'ENVENENADO',
-              PARALYSIS: 'PARALISADO', PARALYZED: 'PARALISADO', SLEEP: 'DORMINDO', ASLEEP: 'DORMINDO',
-              FREEZE: 'CONGELADO', FROZEN: 'CONGELADO', TOXIC: 'TOXICADO',
-            };
-            const normalizedCondition = condition.toUpperCase();
-            const negativeStatus = document.createElement('span');
-            negativeStatus.className = 'inventory-pokemon-state is-negative';
-            negativeStatus.textContent = conditionLabel[normalizedCondition] ?? normalizedCondition.replace(/[_-]+/g, ' ');
-            statusRow.append(negativeStatus);
-          } else if (currentHp > 0) {
-            const healthy = document.createElement('span');
-            healthy.className = 'inventory-pokemon-state is-healthy';
-            healthy.textContent = 'SEM STATUS NEGATIVO';
-            statusRow.append(healthy);
-          }
-
-          info.append(title, hpRow, hpTrack, statusRow);
-          row.append(sprite, info);
-          teamGrid.append(row);
-        });
-        content.append(teamGrid);
-      }
+      this.renderTeamInventoryTab(content, heading, line);
     } else if (this.inventoryTab === 'bag') {
       const pockets = [
         { name: 'POKÉ BOLAS', icon: 'ball', items: this.inventoryItems.filter((item) => item.category === 'POKEBALL') },
@@ -3382,6 +3336,481 @@ class RouteScene extends Phaser.Scene {
       exits.length ? exits.forEach(line) : line('Nenhuma saída mapeada neste local.');
       line('Atravesse as bordas da área para continuar.');
     }
+  }
+
+  private renderTeamInventoryTab(
+    content: HTMLElement,
+    heading: (text: string) => void,
+    line: (text: string) => void,
+  ) {
+    const headerRow = document.createElement('div');
+    headerRow.className = 'team-header-bar';
+
+    const titleEl = document.createElement('h3');
+    titleEl.className = 'inventory-section-title';
+    titleEl.textContent = `SEU TIME · ${this.playerTeam.length} / 6`;
+
+    const subTabs = document.createElement('div');
+    subTabs.className = 'team-subtabs';
+    subTabs.setAttribute('role', 'tablist');
+    subTabs.setAttribute('aria-label', 'Abas do menu de Pokémon');
+
+    const subTabSpecs: Array<{ id: 'summary' | 'moves'; label: string }> = [
+      { id: 'summary', label: 'Resumo' },
+      { id: 'moves', label: 'Moves' },
+    ];
+    for (const tabSpec of subTabSpecs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const active = this.teamSubTab === tabSpec.id;
+      btn.className = `team-subtab${active ? ' is-active' : ''}`;
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(active));
+      btn.textContent = tabSpec.label.toUpperCase();
+      btn.addEventListener('click', () => {
+        if (this.teamSubTab === tabSpec.id) return;
+        this.playButtonClick();
+        this.teamSubTab = tabSpec.id;
+        this.renderInventoryTab();
+      });
+      subTabs.append(btn);
+    }
+
+    headerRow.append(titleEl, subTabs);
+    content.append(headerRow);
+
+    if (!this.playerTeam.length) {
+      line('Seu time ainda está vazio.');
+      line('Encontre Pokémon nas áreas de grama alta para iniciar sua equipe.');
+      return;
+    }
+
+    const selected =
+      this.playerTeam.find((p) => p.id === this.selectedTeamPokemonId) ??
+      this.playerTeam.find((p) => p.is_active) ??
+      this.playerTeam[0];
+    this.selectedTeamPokemonId = selected.id;
+
+    const categoryLabels: Record<BattleMoveCategory, string> = {
+      physical: 'FÍSICO',
+      special: 'ESPECIAL',
+      status: 'STATUS',
+    };
+
+    const appendTypeBadges = (container: HTMLElement, primary: string, secondary?: string | null) => {
+      const rawTypes = [primary, secondary].filter((t): t is string => Boolean(t && t.trim()));
+      for (const rawType of rawTypes) {
+        const badge = document.createElement('span');
+        badge.className = 'move-type-badge';
+        const palette = getTypePalette(rawType);
+        badge.style.background = palette.bg;
+        badge.style.borderColor = palette.accent;
+        badge.textContent = formatPokemonTypePT(rawType).toUpperCase();
+        container.append(badge);
+      }
+    };
+
+    if (this.teamSubTab === 'summary') {
+      const teamGrid = document.createElement('div');
+      teamGrid.className = 'inventory-team-grid';
+
+      this.playerTeam.forEach((pokemon) => {
+        const isSelected = pokemon.id === selected.id;
+        const row = document.createElement('div');
+        row.className = `inventory-pokemon-row inventory-team-card${isSelected ? ' is-selected' : ''}`;
+        row.setAttribute('role', 'button');
+        row.tabIndex = 0;
+        row.setAttribute('aria-pressed', String(isSelected));
+        const selectCard = () => {
+          this.playButtonClick();
+          this.selectedTeamPokemonId = pokemon.id;
+          this.renderInventoryTab();
+        };
+        row.addEventListener('click', selectCard);
+        row.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            selectCard();
+          }
+        });
+
+        const sprite = document.createElement('img');
+        sprite.src = pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url;
+        sprite.alt = pokemon.nickname;
+        sprite.loading = 'lazy';
+
+        const info = document.createElement('div');
+        info.className = 'inventory-pokemon-info';
+        const title = document.createElement('div');
+        title.className = 'inventory-pokemon-title';
+        const name = document.createElement('strong');
+        name.textContent = pokemon.nickname;
+        const level = document.createElement('span');
+        level.textContent = `Nv. ${pokemon.level}`;
+        title.append(name, level);
+
+        const maxHp = Math.max(1, pokemon.max_hp);
+        const currentHp = Math.max(0, Math.min(maxHp, pokemon.current_hp));
+        const hpPercent = Math.round((currentHp / maxHp) * 100);
+        const hpRow = document.createElement('div');
+        hpRow.className = 'inventory-team-hp-row';
+        const hpLabel = document.createElement('span');
+        hpLabel.textContent = 'HP';
+        const hpValue = document.createElement('strong');
+        hpValue.textContent = `${currentHp} / ${maxHp}`;
+        hpRow.append(hpLabel, hpValue);
+        const hpTrack = document.createElement('div');
+        hpTrack.className = `inventory-team-hp-track${hpPercent <= 20 ? ' is-low' : hpPercent <= 50 ? ' is-mid' : ''}`;
+        hpTrack.setAttribute('role', 'progressbar');
+        hpTrack.setAttribute('aria-label', `Vida de ${pokemon.nickname}`);
+        hpTrack.setAttribute('aria-valuemin', '0');
+        hpTrack.setAttribute('aria-valuemax', String(maxHp));
+        hpTrack.setAttribute('aria-valuenow', String(currentHp));
+        const hpFill = document.createElement('span');
+        hpFill.style.width = `${hpPercent}%`;
+        hpTrack.append(hpFill);
+
+        const statusRow = document.createElement('div');
+        statusRow.className = 'inventory-pokemon-status-row';
+        const condition = pokemon.status_condition?.trim();
+        const state = document.createElement('span');
+        state.className = `inventory-pokemon-state${currentHp <= 0 ? ' is-fainted' : ''}`;
+        state.textContent = currentHp <= 0 ? 'DERROTADO' : pokemon.is_active ? 'EM USO' : 'NO TIME';
+        statusRow.append(state);
+        if (condition) {
+          const conditionLabel: Record<string, string> = {
+            BURN: 'QUEIMADO', BURNED: 'QUEIMADO', POISON: 'ENVENENADO', POISONED: 'ENVENENADO',
+            PARALYSIS: 'PARALISADO', PARALYZED: 'PARALISADO', SLEEP: 'DORMINDO', ASLEEP: 'DORMINDO',
+            FREEZE: 'CONGELADO', FROZEN: 'CONGELADO', TOXIC: 'TOXICADO',
+          };
+          const normalizedCondition = condition.toUpperCase();
+          const negativeStatus = document.createElement('span');
+          negativeStatus.className = 'inventory-pokemon-state is-negative';
+          negativeStatus.textContent = conditionLabel[normalizedCondition] ?? normalizedCondition.replace(/[_-]+/g, ' ');
+          statusRow.append(negativeStatus);
+        } else if (currentHp > 0) {
+          const healthy = document.createElement('span');
+          healthy.className = 'inventory-pokemon-state is-healthy';
+          healthy.textContent = 'SEM STATUS NEGATIVO';
+          statusRow.append(healthy);
+        }
+
+        info.append(title, hpRow, hpTrack, statusRow);
+        row.append(sprite, info);
+        teamGrid.append(row);
+      });
+      content.append(teamGrid);
+
+      // Resumo detalhado do Pokémon selecionado
+      const moveState = ensurePokemonMoves(selected);
+      const summaryCard = document.createElement('div');
+      summaryCard.className = 'team-summary-card';
+
+      const summarySpriteWrap = document.createElement('div');
+      summarySpriteWrap.className = 'team-summary-sprite-wrap';
+      const summarySprite = document.createElement('img');
+      summarySprite.src = getCachedOrPrimaryDisplaySprite(selected.species.pokedex_number, {
+        back: false,
+        preferAnimated: true,
+        fallbackUrl: selected.species.sprite_front_url,
+      });
+      summarySprite.alt = selected.nickname;
+      summarySprite.onerror = () => {
+        if (summarySprite.src !== selected.species.sprite_front_url) {
+          summarySprite.src = selected.species.sprite_front_url;
+        }
+      };
+      summarySpriteWrap.append(summarySprite);
+
+      const summaryBody = document.createElement('div');
+      summaryBody.className = 'team-summary-body';
+
+      const summaryTop = document.createElement('div');
+      summaryTop.className = 'team-summary-top';
+      const summaryName = document.createElement('strong');
+      summaryName.textContent = `${selected.nickname} · Nv. ${selected.level}`;
+      const summaryTypes = document.createElement('div');
+      summaryTypes.className = 'team-summary-types';
+      appendTypeBadges(summaryTypes, selected.species.type_primary, selected.species.type_secondary);
+      summaryTop.append(summaryName, summaryTypes);
+
+      const statsGrid = document.createElement('div');
+      statsGrid.className = 'team-stats-grid';
+      const statsEntries: Array<[string, string]> = [
+        ['HP', `${selected.current_hp} / ${selected.max_hp}`],
+        ['ATQ', String(selected.attack)],
+        ['DEF', String(selected.defense)],
+        ['ATQ ESP', String(selected.sp_attack ?? selected.attack)],
+        ['DEF ESP', String(selected.sp_defense ?? selected.defense)],
+        ['VEL', String(selected.speed)],
+      ];
+      for (const [labelText, valText] of statsEntries) {
+        const chip = document.createElement('div');
+        chip.className = 'team-stat-chip';
+        const lbl = document.createElement('span');
+        lbl.textContent = labelText;
+        const val = document.createElement('strong');
+        val.textContent = valText;
+        chip.append(lbl, val);
+        statsGrid.append(chip);
+      }
+
+      const equippedCount = moveState.equipped.filter(Boolean).length;
+      const summaryFoot = document.createElement('div');
+      summaryFoot.className = 'team-summary-foot';
+      const movesCount = document.createElement('span');
+      movesCount.textContent = `${equippedCount}/${MAX_ACTIVE_MOVES} ataques equipados · ${moveState.unlocked.length} desbloqueados`;
+      const openMovesBtn = document.createElement('button');
+      openMovesBtn.type = 'button';
+      openMovesBtn.className = 'move-equip-btn';
+      openMovesBtn.textContent = 'GERENCIAR MOVES →';
+      openMovesBtn.addEventListener('click', () => {
+        this.playButtonClick();
+        this.teamSubTab = 'moves';
+        this.renderInventoryTab();
+      });
+      summaryFoot.append(movesCount, openMovesBtn);
+
+      summaryBody.append(summaryTop, statsGrid, summaryFoot);
+      summaryCard.append(summarySpriteWrap, summaryBody);
+      content.append(summaryCard);
+      return;
+    }
+
+    // === ABA MOVES ===
+    const pickerStrip = document.createElement('div');
+    pickerStrip.className = 'team-picker-strip';
+    pickerStrip.setAttribute('role', 'tablist');
+    pickerStrip.setAttribute('aria-label', 'Selecionar Pokémon do time');
+    for (const pokemon of this.playerTeam) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      const isSelected = pokemon.id === selected.id;
+      chip.className = `team-picker-chip${isSelected ? ' is-active' : ''}`;
+      chip.setAttribute('role', 'tab');
+      chip.setAttribute('aria-selected', String(isSelected));
+      const icon = document.createElement('img');
+      icon.src = pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url;
+      icon.alt = '';
+      const txt = document.createElement('span');
+      txt.textContent = `${pokemon.nickname} · Nv.${pokemon.level}`;
+      chip.append(icon, txt);
+      chip.addEventListener('click', () => {
+        if (this.selectedTeamPokemonId === pokemon.id) return;
+        this.playButtonClick();
+        this.selectedTeamPokemonId = pokemon.id;
+        this.renderInventoryTab();
+      });
+      pickerStrip.append(chip);
+    }
+    content.append(pickerStrip);
+
+    const moveState = ensurePokemonMoves(selected);
+    const learnset = getLearnsetForSpecies(
+      selected.species.pokedex_number,
+      selected.species.type_primary,
+      selected.species.type_secondary
+    );
+
+    // Cabeçalho compacto do Pokémon selecionado
+    const focusBar = document.createElement('div');
+    focusBar.className = 'moves-pokemon-banner';
+    const focusSprite = document.createElement('img');
+    focusSprite.src = getCachedOrPrimaryDisplaySprite(selected.species.pokedex_number, {
+      back: false,
+      preferAnimated: true,
+      fallbackUrl: selected.species.sprite_front_url,
+    });
+    focusSprite.alt = selected.nickname;
+    focusSprite.onerror = () => {
+      if (focusSprite.src !== selected.species.sprite_front_url) {
+        focusSprite.src = selected.species.sprite_front_url;
+      }
+    };
+    const focusInfo = document.createElement('div');
+    focusInfo.className = 'moves-pokemon-banner-info';
+    const focusTitle = document.createElement('strong');
+    focusTitle.textContent = `${selected.nickname} · Nv. ${selected.level}`;
+    const equippedCount = moveState.equipped.filter(Boolean).length;
+    const rangeLabels: Record<BattleMoveCategory, string> = {
+      physical: 'PERTO',
+      special: 'LONGE',
+      status: 'STATUS',
+    };
+
+    const focusSub = document.createElement('span');
+    focusSub.textContent = `Espécie: ${selected.species.name} · ${equippedCount}/${MAX_ACTIVE_MOVES} ativos · ${moveState.unlocked.length} desbloqueados`;
+    focusInfo.append(focusTitle, focusSub);
+    const focusTypes = document.createElement('div');
+    focusTypes.className = 'team-summary-types';
+    appendTypeBadges(focusTypes, selected.species.type_primary, selected.species.type_secondary);
+    focusBar.append(focusSprite, focusInfo, focusTypes);
+    content.append(focusBar);
+
+    // Seção 1: 4 Slots Fixos de Combate (Botão E, Botão D, Q, E)
+    heading(`SLOTS DE COMBATE (${equippedCount} / ${MAX_ACTIVE_MOVES}) · BOTÃO E · BOTÃO D · Q · E`);
+
+    const activeGrid = document.createElement('div');
+    activeGrid.className = 'moves-active-grid';
+
+    for (const slotDesc of COMBAT_SLOTS) {
+      const slot = moveState.equipped[slotDesc.index];
+      const def = slot ? getMoveById(slot.moveId) : undefined;
+
+      const bindingRow = document.createElement('div');
+      bindingRow.className = 'move-slot-binding-row';
+      const bindChip = document.createElement('span');
+      bindChip.className = 'move-binding-chip';
+      bindChip.textContent = slotDesc.label;
+      const bindHint = document.createElement('span');
+      bindHint.className = 'move-binding-hint';
+      bindHint.textContent = slotDesc.hint;
+      bindingRow.append(bindChip, bindHint);
+
+      if (!slot || !def) {
+        const emptyCard = document.createElement('div');
+        emptyCard.className = 'move-slot-card is-empty';
+        const emptyLabel = document.createElement('span');
+        emptyLabel.className = 'move-empty-text';
+        emptyLabel.textContent = 'Vazio · Atribua um golpe desbloqueado abaixo';
+        emptyCard.append(bindingRow, emptyLabel);
+        activeGrid.append(emptyCard);
+        continue;
+      }
+
+      const card = document.createElement('div');
+      card.className = 'move-slot-card';
+      const palette = getTypePalette(def.type);
+      card.style.setProperty('--move-accent', palette.accent);
+
+      const cardTop = document.createElement('div');
+      cardTop.className = 'move-slot-top';
+      const moveName = document.createElement('strong');
+      moveName.textContent = def.name;
+      const typeBadge = document.createElement('span');
+      typeBadge.className = 'move-type-badge';
+      typeBadge.style.background = palette.bg;
+      typeBadge.style.borderColor = palette.accent;
+      typeBadge.textContent = def.type.toUpperCase();
+      cardTop.append(moveName, typeBadge);
+
+      const metaRow = document.createElement('div');
+      metaRow.className = 'move-slot-meta';
+      const catTag = document.createElement('span');
+      catTag.className = `move-cat-tag is-${def.category}`;
+      catTag.textContent = `${categoryLabels[def.category]} · ${rangeLabels[def.category]}`;
+      const powerTag = document.createElement('span');
+      powerTag.textContent = `PODER ${def.power > 0 ? def.power : '—'}`;
+      const accTag = document.createElement('span');
+      accTag.textContent = `PREC. ${def.accuracy > 0 ? `${def.accuracy}%` : '—'}`;
+      const cdTag = document.createElement('span');
+      cdTag.className = 'move-pp-tag';
+      cdTag.textContent = `Recarga: ${getMoveCooldown(def).toFixed(1)}s`;
+      metaRow.append(catTag, powerTag, accTag, cdTag);
+
+      const desc = document.createElement('p');
+      desc.className = 'move-slot-desc';
+      desc.textContent = def.description;
+
+      card.append(bindingRow, cardTop, metaRow, desc);
+      activeGrid.append(card);
+    }
+    content.append(activeGrid);
+
+    // Seção 2: Progressão por Nível (Learnset completo da espécie)
+    heading(`PROGRESSÃO POR NÍVEL · LEARNSET DE ${selected.species.name.toUpperCase()}`);
+
+    const learnsetList = document.createElement('div');
+    learnsetList.className = 'learnset-list';
+
+    const equippedSlotByMoveId = new Map<string, number>();
+    moveState.equipped.forEach((slot, idx) => {
+      if (slot) equippedSlotByMoveId.set(slot.moveId, idx);
+    });
+    const unlockedIds = new Set(moveState.unlocked);
+
+    for (const entry of learnset) {
+      const def = getMoveById(entry.moveId);
+      if (!def) continue;
+
+      const assignedSlotIdx = equippedSlotByMoveId.get(def.id);
+      const isEquipped = assignedSlotIdx !== undefined;
+      const isUnlocked = unlockedIds.has(def.id) || entry.level <= selected.level;
+      const palette = getTypePalette(def.type);
+
+      const row = document.createElement('div');
+      row.className = `learnset-row${!isUnlocked ? ' is-locked' : ''}${isEquipped ? ' is-equipped' : ''}`;
+
+      const lvPill = document.createElement('span');
+      lvPill.className = 'learnset-lv';
+      lvPill.textContent = `Nv. ${String(entry.level).padStart(2, '0')}`;
+
+      const mainCol = document.createElement('div');
+      mainCol.className = 'learnset-main';
+
+      const topLine = document.createElement('div');
+      topLine.className = 'learnset-top-line';
+      const mName = document.createElement('strong');
+      mName.textContent = def.name;
+      const tBadge = document.createElement('span');
+      tBadge.className = 'move-type-badge';
+      tBadge.style.background = palette.bg;
+      tBadge.style.borderColor = palette.accent;
+      tBadge.textContent = def.type.toUpperCase();
+      const cTag = document.createElement('span');
+      cTag.className = `move-cat-tag is-${def.category}`;
+      cTag.textContent = `${categoryLabels[def.category]} · ${rangeLabels[def.category]}`;
+      topLine.append(mName, tBadge, cTag);
+
+      const statsLine = document.createElement('div');
+      statsLine.className = 'learnset-stats-line';
+      statsLine.textContent = `Poder: ${def.power > 0 ? def.power : '—'} · Precisão: ${def.accuracy > 0 ? `${def.accuracy}%` : '—'} · Recarga: ${getMoveCooldown(def).toFixed(1)}s`;
+
+      const descLine = document.createElement('p');
+      descLine.className = 'learnset-desc';
+      descLine.textContent = def.description;
+
+      mainCol.append(topLine, statsLine, descLine);
+
+      const actionCol = document.createElement('div');
+      actionCol.className = 'learnset-action';
+
+      if (isUnlocked) {
+        const slotBtnGroup = document.createElement('div');
+        slotBtnGroup.className = 'learnset-slot-buttons';
+        slotBtnGroup.setAttribute('role', 'group');
+        slotBtnGroup.setAttribute('aria-label', `Atribuir ${def.name} a um botão`);
+
+        for (const slotDesc of COMBAT_SLOTS) {
+          const isHere = assignedSlotIdx === slotDesc.index;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `learnset-slot-btn${isHere ? ' is-assigned' : ''}`;
+          btn.textContent = slotDesc.label;
+          btn.title = isHere
+            ? `${def.name} já está em ${slotDesc.label} (${slotDesc.hint})`
+            : `Atribuir ${def.name} em ${slotDesc.label} (${slotDesc.hint})`;
+          btn.setAttribute('aria-pressed', String(isHere));
+          btn.addEventListener('click', () => {
+            this.playButtonClick();
+            assignMoveToSlot(selected, def.id, slotDesc.index);
+            this.renderInventoryTab();
+          });
+          slotBtnGroup.append(btn);
+        }
+        actionCol.append(slotBtnGroup);
+      } else {
+        const lockedPill = document.createElement('span');
+        lockedPill.className = 'move-status-pill is-locked';
+        lockedPill.textContent = `BLOQUEADO · NV. ${String(entry.level).padStart(2, '0')}`;
+        actionCol.append(lockedPill);
+      }
+
+      row.append(lvPill, mainCol, actionCol);
+      learnsetList.append(row);
+    }
+
+    content.append(learnsetList);
   }
 
   private closeInventory() {
@@ -3537,7 +3966,9 @@ new Phaser.Game({
   width: VIEW_WIDTH,
   height: VIEW_HEIGHT,
   pixelArt: true,
-  backgroundColor: '#83ad69',
+  antialias: false,
+  roundPixels: true,
+  backgroundColor: '#3b8233',
   scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: [RouteScene],
 });

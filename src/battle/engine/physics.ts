@@ -13,10 +13,27 @@ export function normalizeAngle(angle: number): number {
 }
 
 /**
- * Converte o atributo `speed` escalonado pelo nível em velocidade de movimento fluida (px/s).
+ * Converte o atributo `speed` real (considerando espécie + nível atual) em
+ * velocidade de deslocamento controlada na arena (px/s):
+ * - Pokémon lentos: ~95 a 120 px/s
+ * - Pokémon médios: ~130 a 165 px/s
+ * - Pokémon rápidos: até 215 px/s (teto controlado para manter precisão de mira)
  */
-export function computeMoveSpeed(speedStat: number): number {
-  return clamp(215 + speedStat * 3.2, 220, 390);
+export function computeMoveSpeed(speedStat: number, baseSpeed?: number): number {
+  const effectiveSpeed =
+    typeof baseSpeed === 'number' && baseSpeed > 0
+      ? speedStat * 0.65 + baseSpeed * 0.35
+      : speedStat;
+  const normalized = clamp((effectiveSpeed - 12) / 138, 0, 1);
+  return Math.round(clamp(95 + Math.pow(normalized, 0.78) * 120, 95, 215));
+}
+
+/**
+ * Calcula a velocidade do Dash (Espaço) proporcionalmente ao `moveSpeed` do Pokémon,
+ * mantendo a esquiva responsiva sem destoar do ritmo tático da arena.
+ */
+export function computeDashSpeed(moveSpeed: number): number {
+  return Math.round(clamp(moveSpeed * 2.75, 300, 500));
 }
 
 /**

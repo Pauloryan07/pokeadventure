@@ -3,15 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#100b0b" />
-    <link rel="icon" type="image/png" href="/assets/branding/pokeadventure-icon.png" />
+    <meta name="theme-color" content="#ffffff" />
     <title>PokeAdventure</title>
   </head>
   <body>
     <main class="page-shell">
       <header class="topbar">
         <div>
-          <img class="header-wordmark" src="/assets/branding/pokeadventure-logo-landscape.png" alt="PokeAdventure" />
+          <img class="header-wordmark" src="/assets/branding/pokeadventure-wordmark.png" alt="PokeAdventure" />
         </div>
       </header>
 
@@ -85,14 +84,13 @@
             <!-- ============ MENU PRINCIPAL ============ -->
             <section id="title-screen" class="title-screen is-hidden" aria-label="Menu principal PokeAdventure">
               <div class="menu-display">
-                <div class="menu-emblem" aria-hidden="true"><img src="/assets/branding/pokeadventure-icon.png" alt="" /></div>
                 <img class="title-logo" src="/assets/branding/pokeadventure-logo-landscape.png" alt="PokeAdventure" />
               </div>
               <nav class="menu-card title-menu" aria-label="Menu">
-                <button id="start-button" class="menu-btn pixel-button primary" type="button"><span class="menu-symbol" aria-hidden="true">◉</span><span class="menu-text">COMEÇAR A JORNADA</span></button>
-                <button id="customize-button" class="menu-btn pixel-button secondary" type="button"><span class="menu-symbol" aria-hidden="true">♙</span><span>PERSONALIZAR</span></button>
-                <button id="menu-settings-button" class="menu-btn pixel-button secondary" type="button"><span class="menu-symbol" aria-hidden="true">⚙</span><span>CONFIGURAÇÕES</span></button>
-                <button id="help-button" class="menu-btn pixel-button secondary alt" type="button" aria-expanded="false"><span class="menu-symbol" aria-hidden="true">▤</span><span>COMO JOGAR</span></button>
+                <button id="start-button" class="menu-btn primary" type="button"><span class="menu-symbol" aria-hidden="true">◉</span><span class="menu-text">COMEÇAR A JORNADA</span></button>
+                <button id="trainer-profile-button" class="menu-btn" type="button"><span class="menu-symbol" aria-hidden="true">♙</span><span>PERSONALIZAR</span></button>
+                <button id="menu-settings-button" class="menu-btn" type="button"><span class="menu-symbol" aria-hidden="true">⚙</span><span>CONFIGURAÇÕES</span></button>
+                <button id="help-button" class="menu-btn alt" type="button" aria-expanded="false"><span class="menu-symbol" aria-hidden="true">▤</span><span>COMO JOGAR</span></button>
                 <section id="menu-help" class="menu-help" hidden>
                   <strong>CONTROLES</strong>
                   <span>SETAS / WASD · MOVER</span>
@@ -114,71 +112,14 @@
                 <header><span aria-hidden="true">□</span><strong>NOVIDADES!</strong></header>
                 <div>
                   <p>Bem-vindo ao <strong>PokeAdventure!</strong><br />Explore, capture e se torne o melhor!</p>
-                  <img src="/assets/branding/pokeadventure-icon.png" alt="" />
                 </div>
               </aside>
             </section>
 
-            <!-- ============ PERSONALIZAÇÃO ============ -->
-            <section id="customize-screen" class="cust-screen customize-screen" aria-label="Personalização do treinador" hidden>
-              <div class="cust-panel customize-panel">
-                <header class="cust-header customize-header">
-                  <img src="/assets/branding/pokeadventure-icon.png" alt="" />
-                  <div><strong>CRIE SEU TREINADOR</strong><span>ESCOLHA SEU NOME E PERSONAGEM</span></div>
-                  <span class="cust-step">PERFIL DO TREINADOR</span>
-                </header>
-                <nav class="cust-tabs" role="tablist" aria-label="Editar treinador ou personagem">
-                  <button class="cust-tab is-active" type="button" data-customize-tab="profile" role="tab" aria-selected="true">TREINADOR</button>
-                  <button class="cust-tab" type="button" data-customize-tab="character" role="tab" aria-selected="false">PERSONAGEM</button>
-                </nav>
-                <div class="cust-body">
-                  <div class="cust-preview-column">
-                    <div class="preview-card">
-                      <div class="preview-scene">
-                        <span class="preview-sun"></span><span class="preview-cloud"></span>
-                        <div class="preview-stage customize-stage">
-                          <canvas id="trainer-preview" class="preview-canvas pixel-canvas" width="16" height="32"></canvas>
-                          <span class="preview-shadow"></span>
-                        </div>
-                        <span class="preview-grass"></span>
-                      </div>
-                      <div class="preview-caption"><span class="preview-caption-label">SEU PERSONAGEM</span><strong id="preview-name" class="preview-name">TREINADOR</strong><span id="preview-class" class="preview-class">—</span></div>
-                    </div>
-                    <div class="cust-preview-tip"><span>✦</span><p>Seu treinador acompanha você por toda a região de Hoenn.</p></div>
-                  </div>
-                  <div class="cust-form customize-fields">
-                    <section class="cust-control-card" data-customize-page="profile" role="tabpanel">
-                      <label class="field-label" for="trainer-name">NOME DO TREINADOR</label>
-                      <div class="name-row">
-                        <input id="trainer-name" class="name-input" type="text" maxlength="10" placeholder="SEU NOME" autocomplete="off" spellcheck="false" />
-                        <button id="random-name" class="mini-btn" type="button" title="Nome aleatório" aria-label="Nome aleatório">🎲</button>
-                      </div>
-                      <p id="name-hint" class="field-hint">1 A 10 CARACTERES</p>
-                      <fieldset class="gender-picker" aria-label="Gênero do treinador">
-                        <legend class="field-label">GÊNERO</legend>
-                        <button class="gender-option" type="button" data-gender="M" aria-pressed="true">♂ Masculino</button>
-                        <button class="gender-option" type="button" data-gender="F" aria-pressed="false">♀ Feminino</button>
-                      </fieldset>
-                    </section>
-                    <section class="cust-character-card" data-customize-page="character" role="tabpanel" hidden>
-                      <div class="cust-section-title"><span class="cust-section-icon">◉</span><div><strong>PERSONAGEM</strong><small>Escolha quem vai viver sua aventura.</small></div><button id="customize-randomize" class="cust-randomize" type="button">⤨ ALEATÓRIO</button></div>
-                      <div id="character-grid" class="character-grid character-options" role="radiogroup" aria-label="Personagem"></div>
-                    </section>
-                  </div>
-                </div>
-                <footer class="cust-actions customize-actions">
-                  <button id="customize-cancel" class="cust-action-button cust-back" type="button">← <span>VOLTAR</span></button>
-                  <button id="customize-account" class="cust-action-link" type="button">PERFIL E CONTA</button>
-                  <button id="customize-confirm" class="cust-action-button cust-confirm" type="button">CONFIRMAR <span>✓</span></button>
-                </footer>
-              </div>
-            </section>
-
             <!-- ============ PERFIL E CONTA ============ -->
-            <section id="account-screen" class="account-screen" aria-label="Perfil e configurações da conta" hidden>
+            <section id="account-screen" class="account-screen" aria-label="Perfil, personagem e configurações da conta" hidden>
               <div class="account-panel">
                 <header class="account-header">
-                  <img src="/assets/branding/pokeadventure-icon.png" alt="" />
                   <div><strong id="account-header-title">PERFIL</strong><span id="account-header-subtitle">Gerencie suas configurações de conta</span></div>
                   <span class="account-header-tag">POKEADVENTURE</span>
                 </header>
@@ -287,6 +228,7 @@
                     <button class="inv-tab inventory-tab" data-inventory-tab="team" type="button" role="tab" aria-selected="false"><span class="tab-icon">◓</span><span class="tab-text">TIME</span></button>
                     <button class="inv-tab inventory-tab" data-inventory-tab="bag" type="button" role="tab" aria-selected="false"><span class="tab-icon">▤</span><span class="tab-text">MOCHILA</span></button>
                     <button class="inv-tab inventory-tab" data-inventory-tab="dex" type="button" role="tab" aria-selected="false"><span class="tab-icon">◉</span><span class="tab-text">POKÉDEX</span></button>
+                    <button class="inv-tab inventory-tab" data-inventory-tab="tmhm" type="button" role="tab" aria-selected="false"><span class="tab-icon">▣</span><span class="tab-text">TM/HM CASE</span></button>
                     <button class="inv-tab inventory-tab" data-inventory-tab="map" type="button" role="tab" aria-selected="false"><span class="tab-icon">⌖</span><span class="tab-text">MAPA</span></button>
                     <button class="inv-tab inventory-tab" data-inventory-tab="settings" type="button" role="tab" aria-selected="false"><span class="tab-icon">⚙</span><span class="tab-text">CONFIGURAÇÕES</span></button>
                   </nav>
@@ -300,7 +242,6 @@
             <section id="starter-screen" class="starter-screen" aria-label="Escolha de Pokémon inicial" hidden>
               <div class="starter-panel">
                 <header class="starter-header">
-                  <img src="/assets/branding/pokeadventure-icon.png" alt="" />
                   <div>
                     <strong>ESCOLHA SEU POKÉMON INICIAL</strong>
                     <span>LABORATÓRIO DO CARLOS HENRIQUE · GEN 1 A GEN 9 (ESCOLHA APENAS 1)</span>

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import type { ConnectionOptions } from 'node:tls';
 import initSqlJs, { Database, SqlValue } from 'sql.js';
 import { Pool } from 'pg';
 import { env } from './env.js';
@@ -9,7 +10,79 @@ const require = createRequire(import.meta.url);
 
 let dbInstance: Database | null = null;
 let initPromise: Promise<Database> | null = null;
-const postgresPool = env.databaseUrl ? new Pool({ connectionString: env.databaseUrl }) : null;
+
+function resolveCertPath(rawCertPath: string): string | null {
+  const candidates = path.isAbsolute(rawCertPath)
+    ? [rawCertPath]
+    : [
+        path.resolve(env.backendRoot, rawCertPath),
+        path.resolve(process.cwd(), rawCertPath),
+        path.resolve(env.backendRoot, '..', rawCertPath),
+      ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function createPostgresPool(rawDatabaseUrl: string): Pool {
+  let connectionString = rawDatabaseUrl;
+  let ssl: boolean | ConnectionOptions | undefined;
+
+  try {
+    const parsed = new URL(rawDatabaseUrl);
+    const sslMode = (parsed.searchParams.get('sslmode') || '').toLowerCase();
+    const rawRootCert = (parsed.searchParams.get('sslrootcert') || '').trim();
+    const isSupabase =
+      parsed.hostname.includes('supabase.com') || parsed.hostname.includes('supabase.co');
+
+    // Remove parâmetros SSL da query string para que `pg` utilize exatamente o objeto `ssl` abaixo
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('sslrootcert');
+    connectionString = parsed.toString();
+
+    if (sslMode === 'disable') {
+      ssl = false;
+    } else if (rawRootCert || sslMode === 'verify-full' || sslMode === 'verify-ca' || isSupabase) {
+      const certTarget = rawRootCert || './prod-ca-2021.crt';
+      const resolvedCert = resolveCertPath(certTarget);
+
+      if (resolvedCert) {
+        ssl = {
+          ca: fs.readFileSync(resolvedCert, 'utf-8'),
+          rejectUnauthorized: sslMode !== 'no-verify',
+        };
+        console.log(`[DB] SSL PostgreSQL configurado com certificado CA: ${resolvedCert}`);
+      } else if (sslMode === 'verify-full' || sslMode === 'verify-ca') {
+        throw new Error(
+          `[DB] Certificado SSL não encontrado (${certTarget}). Coloque o arquivo prod-ca-2021.crt em "${path.resolve(env.backendRoot, 'prod-ca-2021.crt')}" ou ajuste sslrootcert na DATABASE_URL.`
+        );
+      } else if (sslMode === 'require' || isSupabase) {
+        console.warn(
+          `[DB] Certificado ${certTarget} não encontrado; conectando ao Supabase com SSL (rejectUnauthorized: false).`
+        );
+        ssl = { rejectUnauthorized: false };
+      }
+    } else if (sslMode === 'require' || sslMode === 'prefer') {
+      ssl = { rejectUnauthorized: false };
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('[DB]')) {
+      throw err;
+    }
+    // Fallback se a URL não puder ser analisada pelo parser padrão
+    ssl = { rejectUnauthorized: false };
+  }
+
+  return new Pool({
+    connectionString,
+    ssl,
+  });
+}
+
+const postgresPool = env.databaseUrl ? createPostgresPool(env.databaseUrl) : null;
 
 function toPostgresPlaceholders(sql: string): string {
   let parameterIndex = 0;
