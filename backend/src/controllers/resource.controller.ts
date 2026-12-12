@@ -56,6 +56,24 @@ export class ResourceController {
     }
   }
 
+  async setActivePokemon(req: Request, res: Response, next: NextFunction) {
+    try {
+      const trainerId = req.auth!.trainerId;
+      const { pokemonId } = inventoryPokemonSchema.parse(req.body ?? {});
+      const pokemon = await pokemonRepository.findById(pokemonId);
+      if (!pokemon || pokemon.trainer_id !== trainerId) {
+        throw new AppError('Pokémon não encontrado na sua equipe.', 404);
+      }
+      if (pokemon.current_hp <= 0) {
+        throw new AppError('Esse Pokémon está desmaiado e não pode ficar em uso.', 400);
+      }
+      await pokemonRepository.setActiveForTrainer(trainerId, pokemon.id);
+      res.json(await pokemonRepository.findByTrainer(trainerId));
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async healTeam(req: Request, res: Response, next: NextFunction) {
     try {
       const trainerId = req.auth!.trainerId;

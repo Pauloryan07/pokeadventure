@@ -389,6 +389,7 @@ class RouteScene extends Phaser.Scene {
   private inventoryScreen?: HTMLElement;
   private inventoryContent?: HTMLElement;
   private partyGrid?: HTMLElement;
+  private partySwitchPending = false;
   private playerTeam: PlayerPokemon[] = [];
   private inventoryItems: InventoryItem[] = [];
   private hasChosenStarter = false;
@@ -422,6 +423,7 @@ class RouteScene extends Phaser.Scene {
   private winMusic?: HTMLAudioElement;
   private defeatMusic?: HTMLAudioElement;
   private healingMusic?: HTMLAudioElement;
+  private healingSfx?: HTMLAudioElement;
   private buttonClickSound?: HTMLAudioElement;
   private activeMusic?: HTMLAudioElement;
   private hoverAudioContext?: AudioContext;
@@ -604,6 +606,11 @@ class RouteScene extends Phaser.Scene {
     this.inventoryScreen = document.getElementById('inventory-screen') ?? undefined;
     this.inventoryContent = document.getElementById('inventory-content') ?? undefined;
     this.partyGrid = document.getElementById('party-grid') ?? undefined;
+    this.partyGrid?.addEventListener('click', (event) => {
+      const slot = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-party-pokemon-id]');
+      const pokemonId = Number(slot?.dataset.partyPokemonId);
+      if (Number.isInteger(pokemonId) && pokemonId > 0) void this.setPartyPokemonActive(pokemonId);
+    });
     this.setupAudio();
     const resumeGameMusic = () => {
       if (this.introFinished && !this.musicMuted) this.playMusic(this.activeMusic ?? this.bgMusic);
@@ -1235,12 +1242,17 @@ class RouteScene extends Phaser.Scene {
     this.healingMusic.loop = true;
     this.healingMusic.preload = 'auto';
     this.healingMusic.volume = 0.46;
+    this.healingSfx = new Audio(HEALING_MUSIC_URL);
+    this.healingSfx.loop = false;
+    this.healingSfx.preload = 'auto';
+    this.healingSfx.volume = 0.62;
     try { this.musicMuted = localStorage.getItem('pokeadventure:music-muted') === 'true'; } catch { this.musicMuted = false; }
     this.bgMusic.muted = this.musicMuted;
     this.battleMusic.muted = this.musicMuted;
     this.winMusic.muted = this.musicMuted;
     this.defeatMusic.muted = this.musicMuted;
     this.healingMusic.muted = this.musicMuted;
+    this.healingSfx.muted = this.musicMuted;
     for (const [name, track] of [
       ['background', this.bgMusic], ['battle', this.battleMusic], ['victory', this.winMusic], ['defeat', this.defeatMusic], ['healing', this.healingMusic],
     ] as const) {
@@ -1291,7 +1303,19 @@ class RouteScene extends Phaser.Scene {
     if (!this.healingMusic) return;
     this.healingMusic.pause();
     this.healingMusic.currentTime = 0;
+    this.healingMusic.loop = true;
     if (this.activeMusic === this.healingMusic) this.activeMusic = undefined;
+  }
+
+  private playPotionHealingSound() {
+    const sound = this.healingSfx;
+    if (!sound || this.musicMuted) return;
+    sound.pause();
+    sound.currentTime = 0;
+    sound.muted = false;
+    void sound.play().catch((error: unknown) => {
+      console.warn('[Audio] Não foi possível tocar o som de recuperação:', error);
+    });
   }
 
   private stopBattleMusic() {
@@ -1366,6 +1390,10 @@ class RouteScene extends Phaser.Scene {
     if (this.winMusic) this.winMusic.muted = this.musicMuted;
     if (this.defeatMusic) this.defeatMusic.muted = this.musicMuted;
     if (this.healingMusic) this.healingMusic.muted = this.musicMuted;
+    if (this.healingSfx) {
+      this.healingSfx.muted = this.musicMuted;
+      if (this.musicMuted) this.healingSfx.pause();
+    }
     try { localStorage.setItem('pokeadventure:music-muted', String(this.musicMuted)); } catch { /* preferência temporária */ }
     if (this.musicMuted) this.activeMusic?.pause();
     else if (this.gameStarted) this.playMusic(this.activeMusic ?? this.bgMusic);
@@ -1570,15 +1598,21 @@ class RouteScene extends Phaser.Scene {
     }
     this.updateLabBeaconVisual();
     this.labHandles?.updateStarterTakenVisual(this.hasStarter());
-    if (!this.partyGrid) return;
+    this.renderPartyIndicator();
+  }
 
+  private renderPartyIndicator() {
+    if (!this.partyGrid) return;
     const partyIndicator = document.getElementById('party-indicator');
     partyIndicator?.classList.toggle('is-empty', this.playerTeam.length === 0);
     this.partyGrid.replaceChildren();
     for (const pokemon of this.playerTeam) {
-      const slot = document.createElement('div');
+      const slot = document.createElement('button');
+      slot.type = 'button';
       slot.className = `party-slot${pokemon.is_active ? ' is-active' : ''}`;
+      slot.dataset.partyPokemonId = String(pokemon.id);
       slot.setAttribute('role', 'listitem');
+      slot.disabled = pokemon.current_hp <= 0 || pokemon.is_active;
       slot.setAttribute('aria-label', `${pokemon.nickname} (HP ${pokemon.current_hp}/${pokemon.max_hp})${pokemon.is_active ? ', Pokémon ativo' : ''}`);
       slot.title = `${pokemon.nickname} · Nv. ${pokemon.level} · HP ${pokemon.current_hp}/${pokemon.max_hp}`;
 
@@ -1602,6 +1636,29 @@ class RouteScene extends Phaser.Scene {
       this.partyGrid.append(slot);
     }
     if (this.inventoryOpen && this.inventoryTab === 'team') this.renderInventoryTab();
+  }
+
+  private async setPartyPokemonActive(pokemonId: number) {
+    if (this.partySwitchPending || this.battleOpen || this.changingMap || this.starterModalOpen) return;
+    const pokemon = this.playerTeam.find((member) => member.id === pokemonId);
+    if (!pokemon || pokemon.current_hp <= 0 || pokemon.is_active) return;
+    const previousTeam = this.playerTeam;
+    this.partySwitchPending = true;
+    this.playerTeam = previousTeam.map((member) => ({ ...member, is_active: member.id === pokemonId }));
+    this.renderPartyIndicator();
+    try {
+      this.playerTeam = (await battleApi.setActivePokemon(pokemonId))
+        .sort((a, b) => a.slot_position - b.slot_position)
+        .slice(0, 6);
+      this.playerTeam.forEach((member) => ensurePokemonMoves(member));
+      this.renderPartyIndicator();
+    } catch (error) {
+      this.playerTeam = previousTeam;
+      this.renderPartyIndicator();
+      console.error('[Party] Não foi possível trocar o Pokémon ativo:', error);
+    } finally {
+      this.partySwitchPending = false;
+    }
   }
 
   private createLocationMap(locationId: LocationId) {
@@ -3353,6 +3410,7 @@ class RouteScene extends Phaser.Scene {
       onCloseInventory: () => this.closeInventory(),
       onUseBagItem: async (itemId, pokemonId) => {
         const result = await battleApi.useInventoryItem(itemId, pokemonId);
+        this.playPotionHealingSound();
         await this.refreshPartyIndicator();
         this.renderInventoryTab();
         return result.message;
@@ -4045,6 +4103,11 @@ class RouteScene extends Phaser.Scene {
       this.lastEncounter = this.time.now;
       if (result.evolvedPokedexNumbers) {
         for (const dexNum of result.evolvedPokedexNumbers) {
+          this.rememberPokemon(dexNum);
+        }
+      }
+      if (result.capturedPokedexNumbers) {
+        for (const dexNum of result.capturedPokedexNumbers) {
           this.rememberPokemon(dexNum);
         }
       }

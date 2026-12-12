@@ -21,6 +21,12 @@ export type AccountProfile = {
   worldState: { location: string; x: number; y: number } | null;
 };
 
+export interface CaptureAttemptResult {
+  success: boolean;
+  chancePercent: number;
+  pokemon?: PlayerPokemon;
+}
+
 export function getAuthToken(): string | null {
   try { return localStorage.getItem(AUTH_TOKEN_KEY); } catch { return null; }
 }
@@ -137,6 +143,13 @@ export const battleApi = {
     return request<PlayerPokemon[]>('/team');
   },
 
+  setActivePokemon(pokemonId: number): Promise<PlayerPokemon[]> {
+    return request<PlayerPokemon[]>('/team/active', {
+      method: 'POST',
+      body: JSON.stringify({ pokemonId }),
+    });
+  },
+
   getStarterStatus(): Promise<{
     hasChosenStarter: boolean;
     starterPokedexNumber: number | null;
@@ -222,6 +235,13 @@ export const battleApi = {
     return request<BattleStateDTO>(`/battles/${battleId}/finish`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  captureAfterVictory(battleId: number, itemId: number): Promise<CaptureAttemptResult> {
+    return request<CaptureAttemptResult>(`/battles/${battleId}/capture`, {
+      method: 'POST',
+      body: JSON.stringify({ itemId }),
     });
   },
 

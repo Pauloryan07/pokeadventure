@@ -158,6 +158,7 @@ let bagDiscardItem: { id: number; name: string; quantity: number } | null = null
 let bagDiscardQuantity = 1;
 let bagDiscardBusy = false;
 let bagFeedback = '';
+let bagFeedbackIsError = false;
 let dexSelectedId: number | null = null;
 let current: { content: HTMLElement; tab: InventoryTabId; ctx: InventoryViewContext } | undefined;
 const rerender = () => { if (current) renderInventoryScreen(current.content, current.tab, current.ctx); };
@@ -165,7 +166,7 @@ const rerender = () => { if (current) renderInventoryScreen(current.content, cur
 export function renderInventoryScreen(content: HTMLElement, tab: InventoryTabId, ctx: InventoryViewContext) {
   const sameTab = current?.tab === tab && current.content === content;
   const scrollTop = sameTab ? content.scrollTop : 0;
-  if (!sameTab) { bagItemIndex = 0; bagActionMode = null; bagDiscardItem = null; bagDiscardBusy = false; bagFeedback = ''; }
+  if (!sameTab) { bagItemIndex = 0; bagActionMode = null; bagDiscardItem = null; bagDiscardBusy = false; bagFeedback = ''; bagFeedbackIsError = false; }
   current = { content, tab, ctx };
   content.replaceChildren();
   const root = el('div', `inv2 inv2-${tab}`);
@@ -413,12 +414,14 @@ function buildBagDiscardModal(ctx: InventoryViewContext): HTMLElement | null {
       bagDiscardQuantity = 1;
       bagDiscardBusy = false;
       bagFeedback = message;
+      bagFeedbackIsError = false;
       rerender();
     }).catch((error: unknown) => {
       bagDiscardItem = null;
       bagDiscardQuantity = 1;
       bagDiscardBusy = false;
       bagFeedback = error instanceof Error ? error.message : 'Não foi possível descartar os itens.';
+      bagFeedbackIsError = true;
       rerender();
     });
   });
@@ -442,7 +445,7 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
     const tab = button(`bag-pocket${index === bagPocketIndex ? ' is-active' : ''}`);
     const spriteName = entry.items[0]?.name ?? DEFAULT_POCKET_SPRITE[entry.icon];
     tab.append(itemSpriteImage(ctx, spriteName, DEFAULT_POCKET_SPRITE[entry.icon], 'pocket-item-sprite'), el('span', '', entry.name), el('em', '', String(entry.items.length)));
-    tab.addEventListener('click', () => { ctx.onClick(); bagPocketIndex = index; bagItemIndex = 0; bagActionMode = null; bagDiscardItem = null; bagDiscardQuantity = 1; bagDiscardBusy = false; bagFeedback = ''; rerender(); });
+    tab.addEventListener('click', () => { ctx.onClick(); bagPocketIndex = index; bagItemIndex = 0; bagActionMode = null; bagDiscardItem = null; bagDiscardQuantity = 1; bagDiscardBusy = false; bagFeedback = ''; bagFeedbackIsError = false; rerender(); });
     tabs.append(tab);
   });
   top.append(wallet, tabs);
@@ -457,7 +460,7 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
     const art = el('span', 'item-art');
     art.append(itemSpriteImage(ctx, item.name, DEFAULT_POCKET_SPRITE[pocket.icon]));
     cell.append(art, el('strong', '', item.name), el('span', 'bag-qty', `×${item.quantity}`));
-    cell.addEventListener('click', () => { ctx.onClick(); bagItemIndex = index; bagActionMode = null; bagDiscardItem = null; bagDiscardQuantity = 1; bagDiscardBusy = false; bagFeedback = ''; rerender(); });
+    cell.addEventListener('click', () => { ctx.onClick(); bagItemIndex = index; bagActionMode = null; bagDiscardItem = null; bagDiscardQuantity = 1; bagDiscardBusy = false; bagFeedback = ''; bagFeedbackIsError = false; rerender(); });
     grid.append(cell);
   });
 
@@ -492,13 +495,15 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
           if (!action) return;
           bagActionMode = null;
           bagFeedback = '';
+          bagFeedbackIsError = false;
           ctx.onClick();
           const task = action === 'use'
             ? ctx.onUseBagItem(chosen.id, pokemon.id)
             : ctx.onGiveBagItem(chosen.id, pokemon.id);
-          void task.then((message) => { bagFeedback = message; rerender(); })
+          void task.then((message) => { bagFeedback = message; bagFeedbackIsError = false; rerender(); })
             .catch((error: unknown) => {
               bagFeedback = error instanceof Error ? error.message : 'Não foi possível concluir a ação.';
+              bagFeedbackIsError = true;
               bagActionMode = action;
               rerender();
             });
@@ -518,12 +523,12 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
       const actions = el('div', 'bag-actions');
       if (canUse) {
         const use = button('bag-action-button is-primary', 'USAR');
-        use.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagActionMode = 'use'; rerender(); });
+        use.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'use'; rerender(); });
         actions.append(use);
       }
       if (chosen.category !== 'POKEBALL' && chosen.quantity > 0) {
         const give = button('bag-action-button', 'DAR');
-        give.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagActionMode = 'give'; rerender(); });
+        give.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'give'; rerender(); });
         actions.append(give);
       }
       const trash = button('bag-action-button is-danger', 'LIXO');
@@ -533,13 +538,20 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
         bagDiscardQuantity = 1;
         bagDiscardBusy = false;
         bagFeedback = '';
+        bagFeedbackIsError = false;
         rerender();
       });
       actions.append(trash);
       detail.append(actions);
     }
   } else detail.append(el('p', '', 'Selecione um bolso para ver seus itens.'));
-  if (bagFeedback) detail.append(el('p', 'bag-action-feedback', bagFeedback));
+  if (bagFeedback) {
+    const feedback = el('p', `bag-action-feedback ${bagFeedbackIsError ? 'is-error' : 'is-success'}`);
+    feedback.setAttribute('role', 'status');
+    feedback.setAttribute('aria-live', 'polite');
+    feedback.append(el('span', 'bag-feedback-icon', bagFeedbackIsError ? '!' : '✓'), el('span', '', bagFeedback));
+    detail.append(feedback);
+  }
 
   root.append(top, grid, detail);
   const discardModal = buildBagDiscardModal(ctx);

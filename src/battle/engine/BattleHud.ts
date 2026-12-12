@@ -1,4 +1,6 @@
 import { COMBAT_SLOTS } from '../movesStore';
+import { CaptureAttemptResult } from '../battleApi';
+import { InventoryItem } from '../types';
 import { getCachedOrPrimaryDisplaySprite } from '../spriteStandard';
 import {
   formatMultiplierBadge,
@@ -17,6 +19,22 @@ function esc(str: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+function captureBallSpriteUrl(name: string): string {
+  const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const aliases: Record<string, string> = {
+    pokebola: 'poke-ball',
+    'poke-bola': 'poke-ball',
+    'grande-bola': 'great-ball',
+    'ultra-bola': 'ultra-ball',
+    'bola-mestre': 'master-ball',
+    'bola-premier': 'premier-ball',
+  };
+  return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${aliases[slug] ?? slug}.png`;
+}
+
+type CaptureTrajectory = { startX: number; startY: number; targetX: number; targetY: number };
 
 function formatClock(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
@@ -55,6 +73,7 @@ export interface HudCallbacks {
   onSwitchPokemon: (pokemonId: number) => void;
   onFlee: () => void;
   onReturnToMap: () => void;
+  onCaptureAttempt: (itemId: number) => Promise<CaptureAttemptResult>;
 }
 
 export class BattleHud {
@@ -66,17 +85,49 @@ export class BattleHud {
   private lastRenderedHtml = '';
   private victoryRafId: number | null = null;
   private animatedVictoryKey = '';
+  private captureItems: InventoryItem[];
+  private captureMode = false;
+  private captureBusy = false;
+  private captureSucceeded = false;
+  private captureResult: string | null = null;
+  private captureTimer: number | null = null;
+  private capturePhase: 'idle' | 'impact' | 'closing' | 'shaking' | 'success' | 'failure' = 'idle';
+  private captureBallSprite = captureBallSpriteUrl('Pokébola');
+  private captureTrajectory: CaptureTrajectory = { startX: 50, startY: 92, targetX: 50, targetY: 38 };
+  private captureSelectedItemId: number | null = null;
+  private captureRunId = 0;
+  private captureDrag: {
+    pointerId: number;
+    itemId: number;
+    button: HTMLButtonElement;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null = null;
+  private captureReturnTimer: number | null = null;
+  private captureBallResetTimer: number | null = null;
 
-  constructor(container: HTMLElement, callbacks: HudCallbacks) {
+  constructor(container: HTMLElement, callbacks: HudCallbacks, captureItems: InventoryItem[] = []) {
     this.container = container;
     this.callbacks = callbacks;
+    this.captureItems = captureItems.filter((item) => item.category === 'POKEBALL');
     this.container.addEventListener('click', this.handleClick);
     this.container.addEventListener('mouseover', this.handleMouseOver);
     this.container.addEventListener('mouseout', this.handleMouseOut);
+    this.container.addEventListener('pointerdown', this.handleCapturePointerDown);
+    this.container.addEventListener('pointermove', this.handleCapturePointerMove);
+    this.container.addEventListener('pointerup', this.handleCapturePointerUp);
+    this.container.addEventListener('pointercancel', this.handleCapturePointerCancel);
+    this.container.addEventListener('error', this.handleCaptureImageError, true);
   }
 
   public destroy(): void {
     if (this.noticeTimer !== null) window.clearTimeout(this.noticeTimer);
+    if (this.captureTimer !== null) window.clearTimeout(this.captureTimer);
+    if (this.captureReturnTimer !== null) window.clearTimeout(this.captureReturnTimer);
+    if (this.captureBallResetTimer !== null) window.clearTimeout(this.captureBallResetTimer);
+    this.captureRunId += 1;
+    this.clearCaptureDrag();
     if (this.victoryRafId !== null) {
       cancelAnimationFrame(this.victoryRafId);
       this.victoryRafId = null;
@@ -84,9 +135,30 @@ export class BattleHud {
     this.container.removeEventListener('click', this.handleClick);
     this.container.removeEventListener('mouseover', this.handleMouseOver);
     this.container.removeEventListener('mouseout', this.handleMouseOut);
+    this.container.removeEventListener('pointerdown', this.handleCapturePointerDown);
+    this.container.removeEventListener('pointermove', this.handleCapturePointerMove);
+    this.container.removeEventListener('pointerup', this.handleCapturePointerUp);
+    this.container.removeEventListener('pointercancel', this.handleCapturePointerCancel);
+    this.container.removeEventListener('error', this.handleCaptureImageError, true);
     this.container.innerHTML = '';
     this.lastRenderedHtml = '';
     this.animatedVictoryKey = '';
+    this.captureMode = false;
+  }
+
+  public openCaptureScreen(): void {
+    if (!this.lastSnapshot || this.lastSnapshot.status !== 'PLAYER_WON' || this.lastSnapshot.opponentType !== 'WILD') return;
+    if (this.captureReturnTimer !== null) window.clearTimeout(this.captureReturnTimer);
+    this.captureReturnTimer = null;
+    this.captureMode = true;
+    this.captureBusy = false;
+    this.captureSucceeded = false;
+    this.captureResult = null;
+    this.capturePhase = 'idle';
+    this.captureBallSprite = captureBallSpriteUrl('Pokébola');
+    this.captureSelectedItemId = this.captureItems.find((item) => item.quantity > 0)?.id ?? null;
+    this.captureRunId += 1;
+    this.render(this.lastSnapshot);
   }
 
   public showNotice(message: string): void {
@@ -284,8 +356,9 @@ export class BattleHud {
         `
         : '';
 
-    const endOverlayHtml =
-      snap.status !== 'ONGOING'
+    const endOverlayHtml = this.captureMode
+      ? this.renderCaptureOverlay(snap)
+      : snap.status !== 'ONGOING'
         ? `
           <div class="th-end-backdrop">
             <div class="th-end-plate">
@@ -308,6 +381,9 @@ export class BattleHud {
               <p>TEMPO: ${formatClock(snap.elapsedSeconds)} · RESULTADO SALVO</p>
               ${expRewardsHtml}
               <div class="th-end-actions">
+                ${snap.status === 'PLAYER_WON' && snap.opponentType === 'WILD'
+                  ? '<button type="button" class="th-btn th-btn--capture" data-hud-action="open-capture">CAPTURAR POKÉMON</button>'
+                  : ''}
                 <button type="button" class="th-btn th-btn--primary" data-hud-action="return-map">
                   ${hasPendingEvolutions ? 'INICIAR EVOLUÇÃO (ESPAÇO)' : 'VOLTAR AO MAPA (ESPACO)'}
                 </button>
@@ -447,6 +523,146 @@ export class BattleHud {
     }
   }
 
+  private renderCaptureOverlay(snap: ArenaHudSnapshot): string {
+    const opponent = snap.opponent.pokemon;
+    const partyFull = snap.playerTeam.length >= 6;
+    const ballItems = this.captureItems.filter((item) => item.quantity > 0);
+    const targetSprite = getCachedOrPrimaryDisplaySprite(opponent.species.pokedex_number, {
+      preferAnimated: false,
+      fallbackUrl: opponent.species.sprite_front_url,
+    });
+    const selectedBall = ballItems.find((item) => item.id === this.captureSelectedItemId) ?? ballItems[0] ?? null;
+    if (selectedBall && selectedBall.id !== this.captureSelectedItemId) this.captureSelectedItemId = selectedBall.id;
+    const itemsHtml = ballItems.map((item) => `
+      <button type="button" class="th-capture-ball-choice${item.id === selectedBall?.id ? ' is-selected' : ''}" data-hud-action="capture-select" data-item-id="${item.id}" aria-pressed="${item.id === selectedBall?.id}" aria-label="Selecionar ${esc(item.name)}, restantes: ${item.quantity}." ${this.captureBusy || this.captureSucceeded || partyFull ? 'disabled' : ''}>
+        <span class="th-capture-ball-icon" aria-hidden="true"><i></i><img class="th-capture-ball-sprite" src="${esc(captureBallSpriteUrl(item.name))}" alt="" draggable="false"></span>
+        <span><strong>${esc(item.name)}</strong><small>Restantes: ${item.quantity}</small></span>
+        <b>${item.id === selectedBall?.id ? 'SELECIONADA' : 'SELECIONAR'}</b>
+      </button>
+    `).join('');
+    const phaseClass = this.capturePhase === 'idle' ? '' : ` is-${this.capturePhase}`;
+    const trajectoryStyle = `--ball-start-x:${this.captureTrajectory.startX}%;--ball-start-y:${this.captureTrajectory.startY}%;--ball-target-x:${this.captureTrajectory.targetX}%;--ball-target-y:${this.captureTrajectory.targetY}%;`;
+    const flashHtml = this.captureSucceeded
+      ? '<div class="th-capture-flash" aria-hidden="true"></div>'
+      : this.capturePhase === 'failure'
+        ? '<div class="th-capture-flash is-release" aria-hidden="true"></div>'
+        : '';
+
+    return `
+      <div class="th-end-backdrop th-capture-backdrop">
+        <section class="th-capture-screen${phaseClass}" aria-label="Captura de Pokémon">
+          <header class="th-capture-header">
+            <div><span>ENCONTRO SELVAGEM</span><strong>${esc(opponent.nickname)}</strong></div>
+            <span>NV. ${opponent.level}</span>
+          </header>
+          <div class="th-capture-field">
+            <div class="th-capture-horizon"></div>
+            <div class="th-capture-target">
+              <div class="th-capture-ring"></div>
+              <img src="${esc(targetSprite)}" alt="${esc(opponent.nickname)}" />
+            </div>
+            <div class="th-capture-ground"></div>
+            ${selectedBall && !this.captureBusy && !this.captureSucceeded && !partyFull ? `
+              <button type="button" class="th-capture-ball-ready" data-item-id="${selectedBall.id}" aria-label="Segure e arraste a ${esc(selectedBall.name)} até o Pokémon para lançar">
+                <span class="th-capture-ball-icon" aria-hidden="true"><i></i><img class="th-capture-ball-sprite" src="${esc(captureBallSpriteUrl(selectedBall.name))}" alt="" draggable="false"></span>
+              </button>
+            ` : ''}
+            <div class="th-capture-thrown-ball" style="${trajectoryStyle}" aria-hidden="true"><span class="th-capture-ball-icon"><i></i><img class="th-capture-ball-sprite" src="${esc(this.captureBallSprite)}" alt="" draggable="false"></span></div>
+            ${flashHtml}
+            <div class="th-capture-dialog${this.captureSucceeded ? ' is-success' : this.captureResult ? ' is-failure' : ''}">
+              <strong>${this.captureSucceeded ? 'CAPTURADO!' : this.captureResult ? 'QUASE!' : 'ARREMESSE UMA POKÉ BOLA'}</strong>
+              <span>${esc(this.captureSucceeded ? 'Captura concluída. Voltando ao mapa...' : this.captureResult ?? (partyFull ? 'Seu time está cheio. Libere um espaço para capturar.' : selectedBall ? 'Segure a Pokébola e arraste até o Pokémon para lançar.' : 'Escolha uma Pokébola para começar.'))}</span>
+            </div>
+          </div>
+          <div class="th-capture-options">
+            ${this.captureSucceeded
+              ? '<p class="th-capture-returning">CAPTURA CONCLUÍDA · VOLTANDO AO MAPA</p>'
+              : partyFull
+                ? '<p>Seu time está cheio. Libere um espaço antes de capturar.</p>'
+                : itemsHtml || '<p>Você não tem Poké Bolas na mochila.</p>'}
+            ${this.captureSucceeded ? '' : `<button type="button" class="th-btn th-btn--secondary" data-hud-action="capture-back" ${this.captureBusy ? 'disabled' : ''}>VOLTAR</button>`}
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  private measureCaptureTrajectory(source: HTMLElement | null): CaptureTrajectory {
+    const field = this.container.querySelector<HTMLElement>('.th-capture-field');
+    const target = this.container.querySelector<HTMLElement>('.th-capture-target');
+    if (!field || !target) return { startX: 50, startY: 92, targetX: 50, targetY: 38 };
+    const fieldRect = field.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const sourceRect = (source?.querySelector<HTMLElement>('.th-capture-ball-icon') ?? source)?.getBoundingClientRect();
+    const toPercent = (value: number, size: number, max = 100) => Math.max(0, Math.min(max, value / Math.max(1, size) * 100));
+    return {
+      startX: sourceRect ? toPercent(sourceRect.left + sourceRect.width / 2 - fieldRect.left, fieldRect.width, 96) : 50,
+      startY: sourceRect ? toPercent(sourceRect.top + sourceRect.height / 2 - fieldRect.top, fieldRect.height, 88) : 88,
+      targetX: toPercent(targetRect.left + targetRect.width / 2 - fieldRect.left, fieldRect.width),
+      targetY: toPercent(targetRect.top + targetRect.height / 2 - fieldRect.top, fieldRect.height),
+    };
+  }
+
+  private waitForCapture(ms: number, runId: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (runId !== this.captureRunId) { resolve(false); return; }
+      this.captureTimer = window.setTimeout(() => {
+        this.captureTimer = null;
+        resolve(runId === this.captureRunId);
+      }, ms);
+    });
+  }
+
+  private async throwCaptureBall(itemId: number, source: HTMLElement | null = null): Promise<void> {
+    if (this.captureBusy || this.captureSucceeded || !this.lastSnapshot) return;
+    const item = this.captureItems.find((candidate) => candidate.id === itemId);
+    if (!item || item.quantity <= 0) return;
+    const runId = ++this.captureRunId;
+    this.captureBusy = true;
+    this.capturePhase = 'impact';
+    this.captureResult = null;
+    this.captureBallSprite = captureBallSpriteUrl(item.name);
+    this.captureTrajectory = this.measureCaptureTrajectory(source);
+    this.render(this.lastSnapshot);
+    const attempt = Promise.resolve().then(() => this.callbacks.onCaptureAttempt(itemId));
+
+    if (!await this.waitForCapture(320, runId)) return;
+    this.capturePhase = 'closing';
+    this.render(this.lastSnapshot);
+    if (!await this.waitForCapture(380, runId)) return;
+    this.capturePhase = 'shaking';
+    this.render(this.lastSnapshot);
+    if (!await this.waitForCapture(1280, runId)) return;
+
+    try {
+      const result = await attempt;
+      if (runId !== this.captureRunId) return;
+      item.quantity = Math.max(0, item.quantity - 1);
+      this.captureSucceeded = result.success;
+      this.captureResult = result.success
+        ? `${result.pokemon?.nickname ?? this.lastSnapshot?.opponent.pokemon.nickname ?? 'Pokémon'} agora faz parte do seu time!`
+        : 'O Pokémon escapou! Tente novamente com outra Poké Bola.';
+      if (this.captureSelectedItemId === item.id && item.quantity <= 0) {
+        this.captureSelectedItemId = this.captureItems.find((candidate) => candidate.quantity > 0)?.id ?? null;
+      }
+    } catch (error: unknown) {
+      if (runId !== this.captureRunId) return;
+      this.captureSucceeded = false;
+      this.captureResult = error instanceof Error ? error.message : 'Não foi possível lançar a Poké Bola.';
+    }
+    this.capturePhase = this.captureSucceeded ? 'success' : 'failure';
+    this.captureBusy = false;
+    if (this.lastSnapshot) this.render(this.lastSnapshot);
+    if (this.captureSucceeded) {
+      this.captureReturnTimer = window.setTimeout(() => {
+        this.captureReturnTimer = null;
+        if (runId !== this.captureRunId || !this.captureMode) return;
+        this.captureMode = false;
+        this.callbacks.onReturnToMap();
+      }, 1350);
+    }
+  }
+
   private applyFinalVictoryExpBars(rewards: ExpRewardSummary[]): void {
     rewards.forEach((r, idx) => {
       const fill = this.container.querySelector<HTMLElement>(`[data-vic-fill="${idx}"]`);
@@ -533,6 +749,102 @@ export class BattleHud {
     }
   };
 
+  private handleCaptureImageError = (event: Event): void => {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || !image.classList.contains('th-capture-ball-sprite')) return;
+    image.closest('.th-capture-ball-icon')?.classList.add('is-fallback');
+    image.remove();
+  };
+
+  private handleCapturePointerDown = (event: PointerEvent): void => {
+    if (event.button !== 0 || this.captureBusy) return;
+    const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.th-capture-ball-ready');
+    const itemId = Number(button?.dataset.itemId);
+    if (!button || button.disabled || !Number.isInteger(itemId) || itemId <= 0) return;
+    this.captureDrag = {
+      pointerId: event.pointerId,
+      itemId,
+      button,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+    };
+    try { button.setPointerCapture(event.pointerId); } catch { /* O clique ainda funciona sem pointer capture. */ }
+  };
+
+  private handleCapturePointerMove = (event: PointerEvent): void => {
+    const drag = this.captureDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 8) return;
+    event.preventDefault();
+    drag.moved = true;
+    drag.button.classList.add('is-dragging');
+    const field = this.container.querySelector<HTMLElement>('.th-capture-field');
+    const target = this.container.querySelector<HTMLElement>('.th-capture-target');
+    if (!field || !target) return;
+    const fieldRect = field.getBoundingClientRect();
+    drag.button.style.left = `${event.clientX - fieldRect.left}px`;
+    drag.button.style.top = `${event.clientY - fieldRect.top}px`;
+    drag.button.style.bottom = 'auto';
+    const targetRect = target.getBoundingClientRect();
+    const overTarget = event.clientX >= targetRect.left && event.clientX <= targetRect.right
+      && event.clientY >= targetRect.top && event.clientY <= targetRect.bottom;
+    target.classList.toggle('is-drop-target', overTarget);
+  };
+
+  private handleCapturePointerUp = (event: PointerEvent): void => {
+    const drag = this.captureDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const targetRect = this.container.querySelector<HTMLElement>('.th-capture-target')?.getBoundingClientRect();
+    const droppedOnPokemon = !!targetRect && event.clientX >= targetRect.left && event.clientX <= targetRect.right
+      && event.clientY >= targetRect.top && event.clientY <= targetRect.bottom;
+    const { itemId, button, moved } = drag;
+    this.captureDrag = null;
+    button.classList.remove('is-dragging');
+    this.container.querySelector('.th-capture-target.is-drop-target')?.classList.remove('is-drop-target');
+    if (!moved) return;
+    if (droppedOnPokemon) {
+      void this.throwCaptureBall(itemId, button);
+    } else {
+      this.returnCaptureBallToRest(button);
+    }
+  };
+
+  private handleCapturePointerCancel = (event: PointerEvent): void => {
+    const drag = this.captureDrag;
+    if (drag?.pointerId !== event.pointerId) return;
+    this.captureDrag = null;
+    drag.button.classList.remove('is-dragging');
+    this.container.querySelector('.th-capture-target.is-drop-target')?.classList.remove('is-drop-target');
+    if (drag.moved) this.returnCaptureBallToRest(drag.button);
+  };
+
+  private returnCaptureBallToRest(button: HTMLButtonElement): void {
+    if (this.captureBallResetTimer !== null) window.clearTimeout(this.captureBallResetTimer);
+    button.classList.add('is-returning');
+    button.style.left = '50%';
+    button.style.top = '76%';
+    button.style.bottom = 'auto';
+    this.captureBallResetTimer = window.setTimeout(() => {
+      this.captureBallResetTimer = null;
+      button.classList.remove('is-returning');
+      button.style.removeProperty('left');
+      button.style.removeProperty('top');
+      button.style.removeProperty('bottom');
+    }, 260);
+  }
+
+  private clearCaptureDrag(): void {
+    if (this.captureDrag) {
+      this.captureDrag.button.classList.remove('is-dragging');
+      this.captureDrag.button.style.removeProperty('left');
+      this.captureDrag.button.style.removeProperty('top');
+      this.captureDrag.button.style.removeProperty('bottom');
+    }
+    this.captureDrag = null;
+    this.container.querySelector('.th-capture-target.is-drop-target')?.classList.remove('is-drop-target');
+  }
+
   private handleClick = (e: MouseEvent): void => {
     const btn = (e.target as HTMLElement)?.closest<HTMLElement>('[data-hud-action]');
     if (!btn) return;
@@ -550,6 +862,27 @@ export class BattleHud {
       this.callbacks.onFlee();
     } else if (action === 'return-map') {
       this.callbacks.onReturnToMap();
+    } else if (action === 'open-capture') {
+      this.openCaptureScreen();
+    } else if (action === 'capture-back') {
+      this.captureRunId += 1;
+      if (this.captureTimer !== null) window.clearTimeout(this.captureTimer);
+      this.captureTimer = null;
+      if (this.captureReturnTimer !== null) window.clearTimeout(this.captureReturnTimer);
+      this.captureReturnTimer = null;
+      this.captureMode = false;
+      this.captureResult = null;
+      this.captureSucceeded = false;
+      this.capturePhase = 'idle';
+      if (this.lastSnapshot) this.render(this.lastSnapshot);
+    } else if (action === 'capture-select') {
+      if (this.captureBusy || this.captureSucceeded) return;
+      const itemId = Number(btn.dataset.itemId);
+      const item = this.captureItems.find((candidate) => candidate.id === itemId && candidate.quantity > 0);
+      if (!item) return;
+      this.captureSelectedItemId = item.id;
+      this.captureBallSprite = captureBallSpriteUrl(item.name);
+      if (this.lastSnapshot) this.render(this.lastSnapshot);
     }
   };
 }

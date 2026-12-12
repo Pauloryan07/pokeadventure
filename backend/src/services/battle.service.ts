@@ -873,6 +873,71 @@ export class BattleService {
     return this.getBattleState(battle.id, trainerId, undefined, expRewards, pendingEvolutions);
   }
 
+  async captureAfterVictory(
+    battleId: number,
+    itemId: number,
+    trainerId: number
+  ): Promise<{ success: boolean; chancePercent: number; pokemon?: PlayerPokemon }> {
+    const battle = await battleRepository.findById(battleId);
+    if (!battle || battle.player_trainer_id !== trainerId) {
+      throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
+    }
+    if (battle.opponent_type !== 'WILD' || battle.status !== 'PLAYER_WON') {
+      throw new AppError('Só é possível capturar um Pokémon selvagem derrotado.', 400);
+    }
+
+    const [target, playerTeam, item] = await Promise.all([
+      pokemonRepository.findById(battle.active_opponent_pokemon_id),
+      pokemonRepository.findByTrainer(trainerId),
+      inventoryRepository.findById(itemId),
+    ]);
+    if (!target || target.trainer_id !== battle.opponent_trainer_id || target.current_hp > 0) {
+      throw new AppError('Este Pokémon não está mais disponível para captura.', 400);
+    }
+    if (playerTeam.length >= 6) {
+      throw new AppError('Seu time está cheio. Libere um espaço antes de capturar.', 400);
+    }
+    if (!item || item.trainer_id !== trainerId || item.category !== 'POKEBALL' || item.quantity <= 0) {
+      throw new AppError('Você não possui essa Poké Bola na mochila.', 400);
+    }
+
+    const consumed = await inventoryRepository.decrementQuantity(item.id);
+    if (!consumed) throw new AppError('Não há mais unidades dessa Poké Bola.', 400);
+
+    // O alvo já foi derrotado: bolas melhores e Pokémon de nível baixo aumentam a chance.
+    const chance = Math.max(0.05, Math.min(0.95, (item.effect_value / 100) * (1.5 - target.level / 100)));
+    const success = Math.random() <= chance;
+    let caughtPokemon: PlayerPokemon | undefined;
+
+    if (success) {
+      const occupiedSlots = new Set(playerTeam.map((pokemon) => pokemon.slot_position));
+      const slotPosition = [1, 2, 3, 4, 5, 6].find((slot) => !occupiedSlots.has(slot)) ?? playerTeam.length + 1;
+      const transferred = await pokemonRepository.transferToTrainer(
+        target.id,
+        battle.opponent_trainer_id,
+        trainerId,
+        slotPosition
+      );
+      if (!transferred) throw new AppError('Não foi possível adicionar o Pokémon ao seu time.', 409);
+
+      // Um Pokémon capturado não deve entrar no time desmaiado.
+      await pokemonRepository.updateHp(target.id, Math.max(1, Math.ceil(target.max_hp * 0.1)));
+      caughtPokemon = await pokemonRepository.findById(target.id) ?? undefined;
+    }
+
+    await battleRepository.addLog({
+      battle_id: battle.id,
+      turn_number: battle.current_turn,
+      actor: 'PLAYER',
+      action_type: 'ITEM',
+      message: success
+        ? `${target.nickname} foi capturado após a batalha!`
+        : `${target.nickname} escapou da Poké Bola.`,
+    });
+
+    return { success, chancePercent: Math.round(chance * 100), pokemon: caughtPokemon };
+  }
+
   private pickOpponentMove(moves: Move[]): Move {
     if (moves.length === 0) {
       return {
