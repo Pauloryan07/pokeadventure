@@ -99,6 +99,13 @@ const EARTH_COLORS = {
   dark: hexToAbgr('#7f6037'),
 };
 
+const WATER_COLORS = {
+  foam: hexToAbgr('#7ad5f5'),
+  light: hexToAbgr('#3ca3d6'),
+  mid: hexToAbgr('#2b87bc'),
+  deep: hexToAbgr('#206d9e'),
+};
+
 // GIDs do tileset Gracidea Hoenn (stride 113) substituídos por arte orgânica da arena
 const BASE_GRASS_GIDS = new Set([114]);
 const BASE_EARTH_GIDS = new Set([116]);
@@ -110,19 +117,23 @@ const DIRT_PATH_GIDS = new Set([
   2491, 2492, 2493, 2604, 2605, 2606, 2717, 2718, 2719,
 ]);
 
+const WATER_SHORE_GIDS = new Set([
+  4409, 4410, 4411, 4522, 4524, 4635, 4636, 4637,
+]);
+
 const WATER_GIDS = new Set([
-  4061, 4184, 4978,
+  4061, 4184, 4865, 4866, 4977, 4978, 4979,
   4409, 4410, 4411, 4522, 4523, 4524, 4635, 4636, 4637,
 ]);
 
-const BROADLEAF_LEFT_BASES = new Set([325, 438, 551]);
-const BROADLEAF_LEFT_MIDS = new Set([212]);
+const BROADLEAF_LEFT_BASES = new Set([325, 329, 438, 551]);
+const BROADLEAF_LEFT_MIDS = new Set([212, 216]);
 const BROADLEAF_LEFT_CAPS = new Set([99]);
 const PINE_BASES = new Set([331]);
 const PINE_MIDS = new Set([219]);
 const PINE_CAPS = new Set([218]);
 const ALL_TREE_GIDS = new Set([
-  99, 100, 212, 213, 325, 326, 438, 439, 551, 552,
+  99, 100, 212, 213, 216, 217, 325, 326, 329, 330, 438, 439, 551, 552,
   218, 219, 331,
 ]);
 
@@ -137,7 +148,7 @@ const BOULDER_TR_SET = new Set([BOULDER_TR_GID]);
 const BOULDER_BL_SET = new Set([BOULDER_BL_GID]);
 const BOULDER_BR_SET = new Set([BOULDER_BR_GID]);
 
-type TerrainKind = 0 | 1 | 2 | 3; // 0: grass, 1: earth, 2: ash, 3: sand
+type TerrainKind = 0 | 1 | 2 | 3 | 4; // 0: grass, 1: earth, 2: ash, 3: sand, 4: water channel
 
 interface TreeAnchor {
   x: number; // pixel em escala 16px/tile
@@ -360,9 +371,15 @@ export function paintOrganicBaseGround(
 
       let kind: TerrainKind = 0;
       if (terrainByTile) {
-        const jx = Math.max(0, Math.min(w - 1, x + Math.round((fine - 0.5) * 6)));
-        const jy = Math.max(0, Math.min(h - 1, y + Math.round((macro - 0.5) * 6)));
-        kind = terrainByTile[(jy >> 4) * tileW + (jx >> 4)] as TerrainKind;
+        const baseKind = terrainByTile[(y >> 4) * tileW + (x >> 4)] as TerrainKind;
+        if (baseKind === 4) {
+          kind = 4;
+        } else {
+          const jx = Math.max(0, Math.min(w - 1, x + Math.round((fine - 0.5) * 6)));
+          const jy = Math.max(0, Math.min(h - 1, y + Math.round((macro - 0.5) * 6)));
+          const candKind = terrainByTile[(jy >> 4) * tileW + (jx >> 4)] as TerrainKind;
+          kind = candKind === 4 ? baseKind : candKind;
+        }
       }
 
       let shade = 0;
@@ -379,7 +396,15 @@ export function paintOrganicBaseGround(
       const tex = macro * 0.65 + fine * 0.35;
       let col: number;
 
-      if (kind === 3) {
+      if (kind === 4) {
+        // Canal de água/rio/porto orgânico com ondulação Bayer estilo GBA
+        const wave = Math.sin(x * 0.22 + y * 0.14 + macro * 4.5) * 0.5 + 0.5;
+        const wVal = wave * 0.55 + fine * 0.45;
+        if (wVal > 0.84 && (y & 3) === 0 && bayer < 0.35) col = WATER_COLORS.foam;
+        else if (wVal > 0.58 + bayer * 0.22) col = WATER_COLORS.light;
+        else if (wVal > 0.32 + bayer * 0.22) col = WATER_COLORS.mid;
+        else col = WATER_COLORS.deep;
+      } else if (kind === 3) {
         // Areia de deserto / praia orgânica
         if (tex > 0.64 + bayer * 0.22) col = SAND_COLORS.light;
         else if (tex > 0.42 + bayer * 0.22) col = SAND_COLORS.mid;
@@ -445,7 +470,7 @@ export function paintOrganicBaseGround(
     const tIdx = ty * tileW + tx;
     const kind: TerrainKind = terrainByTile ? (terrainByTile[tIdx] as TerrainKind) : 0;
     const shade = canopyShadeByTile ? canopyShadeByTile[tIdx] : 0;
-    if (shade > 0.5) continue;
+    if (shade > 0.5 || kind === 4) continue;
 
     const roll = hash2d(i, 53, seed);
     if (kind === 3 || kind === 1) {
@@ -692,8 +717,11 @@ export function stylizeHoennMap(params: {
   const l3 = layersByGroup['3'] ?? [];
   const l4 = layersByGroup['4'] ?? [];
   const l234 = [...l2, ...l3, ...l4];
+  const allVisualLayers = [...l1, ...l2, ...l3, ...l4];
+  const buildingLayers = l3.length > 0 || l4.length > 0 ? [...l3, ...l4] : l2;
 
   const terrainByTile = new Uint8Array(mapWidth * mapHeight);
+  const layer1Empty = new Uint8Array(mapWidth * mapHeight);
   const dirtCells = new Uint8Array(mapWidth * mapHeight);
   const canopyShadeByTile = new Float32Array(mapWidth * mapHeight);
   const tallGrassCells = new Set<string>();
@@ -706,13 +734,15 @@ export function stylizeHoennMap(params: {
 
   let hasDirt = false;
 
-  // 1. Escaneia Layer 1: identifica terreno base, água e remove APENAS base plana (114/116/125/areia)
+  // 1. Escaneia Layer 1: identifica terreno base, células vazias, água e remove APENAS base plana
   for (let y = 0; y < mapHeight; y++) {
     for (let x = 0; x < mapWidth; x++) {
       const idx = y * mapWidth + x;
+      let anyL1Tile = false;
       for (const layer of l1) {
         const tile = layer.getTileAt(x, y);
         if (!tile || tile.index <= 0) continue;
+        anyL1Tile = true;
         const gid = tile.index;
         if (WATER_GIDS.has(gid)) {
           waterCells[idx] = 1;
@@ -732,8 +762,55 @@ export function stylizeHoennMap(params: {
           dirtCells[idx] = 1;
           hasDirt = true;
           layer.removeTileAt(x, y, true, false);
+        } else if (FLOWER_GIDS.has(gid)) {
+          flowerCells.push({ x, y });
+          layer.removeTileAt(x, y, true, false);
         }
       }
+      if (!anyL1Tile) layer1Empty[idx] = 1;
+      if (collisionLayer.getTileAt(x, y)?.index === 2) waterCells[idx] = 1;
+    }
+  }
+
+  // 1B. Flood-fill controlado de canais de água/porto vazios na Layer 1 (ex.: Rota 103, Slateport)
+  const waterQueue: number[] = [];
+  for (let y = 0; y < mapHeight; y++) {
+    for (let x = 0; x < mapWidth; x++) {
+      const idx = y * mapWidth + x;
+      if (!layer1Empty[idx]) continue;
+      let touchesShoreOrWater = waterCells[idx] === 1;
+      if (!touchesShoreOrWater) {
+        for (const layer of l2) {
+          const gid = layer.getTileAt(x, y)?.index ?? 0;
+          if (WATER_SHORE_GIDS.has(gid) || WATER_GIDS.has(gid)) {
+            touchesShoreOrWater = true;
+            break;
+          }
+        }
+      }
+      if (touchesShoreOrWater) {
+        waterCells[idx] = 1;
+        terrainByTile[idx] = 4;
+        waterQueue.push(idx);
+      }
+    }
+  }
+  let wHead = 0;
+  while (wHead < waterQueue.length) {
+    const cur = waterQueue[wHead++];
+    const cx = cur % mapWidth;
+    const cy = (cur / mapWidth) | 0;
+    const neighbors = [
+      cx > 0 ? cur - 1 : -1,
+      cx + 1 < mapWidth ? cur + 1 : -1,
+      cy > 0 ? cur - mapWidth : -1,
+      cy + 1 < mapHeight ? cur + mapWidth : -1,
+    ];
+    for (const nIdx of neighbors) {
+      if (nIdx < 0 || !layer1Empty[nIdx] || terrainByTile[nIdx] === 4) continue;
+      waterCells[nIdx] = 1;
+      terrainByTile[nIdx] = 4;
+      waterQueue.push(nIdx);
     }
   }
 
@@ -751,21 +828,21 @@ export function stylizeHoennMap(params: {
     for (let x = 0; x < mapWidth; x++) {
       const idx = y * mapWidth + x;
 
-      // Trilhas de terra em Layer 2
-      for (const layer of l2) {
+      // Trilhas de terra e grama alta em Layer 2; flores (659) e pedras solitárias (907) em todas as camadas
+      for (const layer of allVisualLayers) {
         const gid = layer.getTileAt(x, y)?.index ?? 0;
         if (gid <= 0) continue;
-        if (DIRT_PATH_GIDS.has(gid)) {
+        if (l2.includes(layer) && DIRT_PATH_GIDS.has(gid)) {
           dirtCells[idx] = 1;
           hasDirt = true;
           layer.removeTileAt(x, y, true, false);
-        } else if (gid === grassIndex) {
+        } else if (l2.includes(layer) && gid === grassIndex) {
           tallGrassCells.add(`${x},${y}`);
           layer.removeTileAt(x, y, true, false);
         } else if (FLOWER_GIDS.has(gid)) {
           flowerCells.push({ x, y });
           layer.removeTileAt(x, y, true, false);
-        } else if (LAND_ROCK_SINGLE_GIDS.has(gid)) {
+        } else if (LAND_ROCK_SINGLE_GIDS.has(gid) && !waterCells[idx]) {
           const variants: LandRockAnchor['variant'][] = [
             'ROCK_CLUSTER_TALL',
             'ROCK_BOULDER_WIDE',
@@ -830,17 +907,19 @@ export function stylizeHoennMap(params: {
         if (x + 1 < mapWidth) treeTileOccupied[idx + 1] = 1;
       }
 
-      // Árvores 1-col Pinheiro/Floresta Densa (base 331, mid 219 ou topo 218 na borda sul)
+      // Árvores 1-col Pinheiro/Floresta Densa (base 331, mid 219 intercalado ou topo 218 na borda sul)
       const isPineBase = hasGidAt(l234, x, y, PINE_BASES);
+      const hasPineMidBelow = hasGidAt(l234, x, y + 1, PINE_MIDS);
       const isPineMidOrphan =
         !isPineBase &&
         hasGidAt(l234, x, y, PINE_MIDS) &&
-        !hasGidAt(l234, x, y + 1, PINE_BASES);
+        !hasGidAt(l234, x, y + 1, PINE_BASES) &&
+        (!hasPineMidBelow || (y % 2 === 0 && (x + (y >> 1)) % 2 === 0));
       const isPineCapOrphan =
         !isPineBase &&
         !isPineMidOrphan &&
         hasGidAt(l234, x, y, PINE_CAPS) &&
-        !hasGidAt(l234, x, y + 1, PINE_MIDS) &&
+        !hasPineMidBelow &&
         !hasGidAt(l234, x, y + 1, PINE_BASES);
 
       if ((isPineBase || isPineMidOrphan || isPineCapOrphan) && !treeTileOccupied[idx]) {
@@ -865,10 +944,10 @@ export function stylizeHoennMap(params: {
         }
       }
 
-      // Mapeia fachadas/prédios em Layer 3 (não-árvores) para projetar sombra de contato no chão
-      for (const layer of l3) {
+      // Mapeia fachadas/prédios (não-árvores, não-água) para projetar sombra de contato no chão
+      for (const layer of buildingLayers) {
         const gid = layer.getTileAt(x, y)?.index ?? 0;
-        if (gid > 0 && !ALL_TREE_GIDS.has(gid) && !WATER_GIDS.has(gid)) {
+        if (gid > 0 && !ALL_TREE_GIDS.has(gid) && !WATER_GIDS.has(gid) && !DIRT_PATH_GIDS.has(gid)) {
           buildingFootprint[idx] = 1;
         }
       }
