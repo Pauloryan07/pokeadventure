@@ -438,6 +438,192 @@
   background: rgba(0, 0, 0, .58);
   backdrop-filter: blur(4px);
 }
+
+/* PC do Centro Pokémon: grade de armazenamento e painel de dados. */
+#game .storage-screen {
+  position: fixed;
+  z-index: 95;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100dvh;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: clamp(8px, 1.5vw, 20px);
+  background: rgb(0 0 0 / 88%);
+  color: #f2ead8;
+  font-family: Arial, sans-serif;
+}
+#game .storage-screen[hidden] { display: none !important; }
+#game .storage-shell {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(1160px, calc(100vw - 32px));
+  height: min(760px, calc(100dvh - 32px));
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 4px solid #17171c;
+  border-radius: 13px;
+  background: #9291a9;
+  box-shadow: inset 0 0 0 3px #c4c4d4, 0 10px 0 #4a4958, 0 18px 60px #000;
+}
+#game .storage-header,
+#game .storage-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  background: #262630;
+}
+#game .storage-header > div { display: grid; gap: 3px; }
+#game .storage-header > div > span,
+#game .storage-detail-label { color: #a8d8f1; font: 900 9px 'Courier New', monospace; letter-spacing: .13em; }
+#game .storage-header h2 { margin: 0; color: #fff; font: 900 clamp(16px, 2vw, 22px) 'Courier New', monospace; letter-spacing: .08em; }
+#game .storage-header button,
+#game .storage-footer button {
+  min-height: 36px;
+  padding: 7px 14px;
+  border: 2px solid #16161b;
+  border-radius: 5px;
+  background: #4f9d72;
+  box-shadow: 0 3px 0 #20202a;
+  color: white;
+  font: 900 10px 'Courier New', monospace;
+  cursor: pointer;
+}
+#game .storage-body {
+  display: grid;
+  grid-template-columns: minmax(195px, .72fr) minmax(0, 1.65fr) minmax(175px, .68fr);
+  gap: 10px;
+  min-height: 0;
+  padding: 12px;
+  background: #b1b0c0;
+}
+#game .storage-party-panel,
+#game .storage-box-panel,
+#game .storage-detail {
+  min-width: 0;
+  min-height: 0;
+  padding: 12px;
+  border: 3px solid #555464;
+  border-radius: 8px;
+  background: #e8e8ee;
+  color: #222631;
+}
+#game .storage-party-panel.is-drop-target,
+#game .storage-box-panel.is-drop-target { border-color: #58b875; box-shadow: inset 0 0 0 3px #58b875aa, 0 0 0 2px #58b875; }
+#game .storage-party-panel { display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+#game .storage-party-panel h3,
+#game .storage-box-toolbar h3 { margin: 0; color: #27394a; font: 900 13px 'Courier New', monospace; }
+#game .storage-party-panel h3 { display: flex; justify-content: space-between; gap: 8px; }
+#game .storage-party-panel h3 span { color: #4c8e66; }
+#game .storage-hint { margin: 8px 0; color: #50515d; font: 700 10px/1.35 Arial, sans-serif; }
+#game .storage-team-list { display: grid; align-content: start; gap: 6px; overflow: auto; }
+#game .storage-pokemon-card {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px;
+  border: 2px solid #a9a9b6;
+  border-radius: 5px;
+  background: #f8f7f2;
+  color: #252632;
+  text-align: left;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+#game .storage-pokemon-card:active { cursor: grabbing; }
+#game .storage-pokemon-card.is-selected,
+#game .storage-box-slot.is-selected { border-color: #d3a838; background: #fff1bb; }
+#game .storage-pokemon-card img { width: 36px; height: 36px; object-fit: contain; image-rendering: pixelated; }
+#game .storage-pokemon-card.is-dragging,
+#game .storage-box-slot.is-dragging { opacity: .42; transform: scale(.95); }
+#game .storage-pokemon-copy { display: grid; gap: 3px; min-width: 0; }
+#game .storage-pokemon-copy strong { overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+#game .storage-pokemon-copy small { color: #5b5b66; font: 700 8px Arial, sans-serif; white-space: nowrap; }
+#game .storage-pokemon-card > b { color: #74737c; font: 900 7px 'Courier New', monospace; }
+#game .storage-pokemon-card > b.is-active { color: #27814d; }
+#game .storage-box-panel { display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+#game .storage-box-toolbar { display: grid; grid-template-columns: 34px 1fr 34px; align-items: center; gap: 8px; }
+#game .storage-box-toolbar h3 { text-align: center; font-size: 16px; }
+#game .storage-box-toolbar button { height: 30px; border: 2px solid #48505b; border-radius: 4px; background: #d3d4df; color: #293341; font: 900 22px/1 Arial, sans-serif; cursor: pointer; }
+#game .storage-box-toolbar button:disabled { opacity: .4; cursor: default; }
+#game .storage-box-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  min-height: 0;
+  padding: 7px;
+  overflow: auto;
+  border: 3px solid #858696;
+  border-radius: 8px;
+  background-color: #8ec66f;
+  background-image: linear-gradient(45deg, rgb(255 255 255 / 10%) 25%, transparent 25%, transparent 75%, rgb(255 255 255 / 10%) 75%), linear-gradient(45deg, rgb(255 255 255 / 10%) 25%, transparent 25%, transparent 75%, rgb(255 255 255 / 10%) 75%);
+  background-position: 0 0, 8px 8px;
+  background-size: 16px 16px;
+}
+#game .storage-box-slot {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 0;
+  padding: 2px;
+  border: 2px solid #6d9e60;
+  border-radius: 5px;
+  background: #b8e396;
+  color: #263f2c;
+}
+button.storage-box-slot { cursor: pointer; }
+#game .storage-box-slot img { width: min(54px, 90%); height: min(52px, 72%); object-fit: contain; image-rendering: pixelated; }
+#game .storage-box-slot span { width: 100%; overflow: hidden; font: 800 8px Arial, sans-serif; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+#game .storage-box-slot.is-empty { border-style: dashed; background: rgb(204 239 173 / 45%); }
+#game button.storage-box-slot { cursor: grab; touch-action: none; user-select: none; }
+#game button.storage-box-slot:active { cursor: grabbing; }
+#game .storage-detail { display: flex; flex-direction: column; align-items: center; gap: 8px; overflow: auto; text-align: center; }
+#game .storage-detail-label { align-self: stretch; padding-bottom: 7px; border-bottom: 2px solid #b7b8c1; text-align: left; }
+#game .storage-detail-empty { display: grid; flex: 1; place-items: center; color: #676875; font: 700 11px/1.5 Arial, sans-serif; }
+#game .storage-detail-sprite { width: min(160px, 90%); height: 160px; object-fit: contain; image-rendering: pixelated; }
+#game .storage-detail-name { color: #222633; font: 900 17px 'Courier New', monospace; }
+#game .storage-detail-species,
+#game .storage-detail-hp { color: #424752; font: 700 10px Arial, sans-serif; }
+#game .storage-detail-types { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+#game .storage-detail-types .type-badge { display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px; border: 1px solid transparent; border-radius: 10px; color: #fff; font: 900 8px Arial, sans-serif; }
+#game .storage-detail-types .type-badge-icon { display: grid; place-items: center; width: 13px; height: 13px; }
+#game .storage-detail-types .type-badge-icon svg { display: block; width: 13px; height: 13px; fill: currentColor; stroke: currentColor; stroke-width: .7; }
+#game .storage-footer p { margin: 0; color: #ece8df; font: 700 10px/1.35 Arial, sans-serif; }
+#game .storage-footer p.is-error { color: #ffaaaa; }
+#game .storage-footer button:disabled { opacity: .5; cursor: default; }
+
+@media (max-width: 760px) {
+  #game .storage-screen { padding: 4px; }
+  #game .storage-shell { width: 100%; height: 100%; min-height: 0; }
+  #game .storage-header { padding: 9px 11px; }
+  #game .storage-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); grid-template-rows: minmax(0, 1fr) 120px; gap: 6px; padding: 7px; }
+  #game .storage-party-panel, #game .storage-box-panel, #game .storage-detail { padding: 7px; }
+  #game .storage-detail { grid-column: 1 / -1; display: grid; grid-template-columns: 42px 1fr; grid-template-rows: auto auto auto; align-content: center; justify-items: start; gap: 4px 8px; text-align: left; }
+  #game .storage-detail-label { grid-column: 1 / -1; }
+  #game .storage-detail-sprite { grid-row: 2 / 5; width: 42px; height: 48px; }
+  #game .storage-detail-types { justify-content: start; }
+  #game .storage-footer { padding: 7px 10px; }
+  #game .storage-footer p { font-size: 8px; }
+  #game .storage-footer button { padding: 6px; font-size: 8px; }
+  #game .storage-box-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: repeat(6, minmax(34px, 1fr)); gap: 3px; padding: 4px; }
+  #game .storage-box-slot img { height: 38px; }
+}
 #inventory-screen.inv-screen[hidden] { display: none !important; }
 #inventory-screen .inv-panel {
   position: absolute;
@@ -1192,18 +1378,15 @@
   clip-path: polygon(3.5% 0, 100% 0, 96.5% 100%, 0 100%);
   text-align: left;
   transition: background-color .12s ease, border-color .12s ease;
-  cursor: grab;
-  touch-action: none;
+  cursor: pointer;
   user-select: none;
 }
-#inventory-screen button.pty-row:active { cursor: grabbing; }
-#inventory-screen button.pty-row.is-dragging { opacity: .42; filter: saturate(.65); }
-#inventory-screen button.pty-row.is-drop-target {
+#inventory-screen button.pty-row.is-reorder-source {
   border-color: #e8c547;
   background: #493020;
   box-shadow: inset 0 0 0 3px #e8c54788, 0 0 0 2px #e8c547;
-  transform: scale(.98);
 }
+#inventory-screen button.pty-organize.is-active { border-color: #d6bd70; background: #6d281f; }
 #inventory-screen button.pty-row:hover,
 #inventory-screen button.pty-row:focus-visible { border-color: #c4a34d; background: #2a1917; outline: 2px solid #c4a34d; outline-offset: 2px; }
 #inventory-screen .pty-row.is-selected { border-color: #d6bd70; background: #5e191d; box-shadow: inset 0 0 0 2px #351213, 0 0 0 1px #d6bd70; }
@@ -1515,14 +1698,11 @@
   color: #b8aa8b;
   font: 700 11px/1.4 Arial, sans-serif;
 }
-#inventory-screen .inventory-team-card { cursor: grab; touch-action: none; user-select: none; }
-#inventory-screen .inventory-team-card:active { cursor: grabbing; }
-#inventory-screen .inventory-team-card.is-dragging { opacity: .42; filter: saturate(.65); }
-#inventory-screen .inventory-team-card.is-drop-target {
+#inventory-screen .inventory-team-card { cursor: pointer; user-select: none; }
+#inventory-screen .inventory-team-card.is-reorder-source {
   border-color: #e5c96c;
   background-color: #352624;
   box-shadow: inset 0 0 0 3px #e5c96c88, 0 0 0 2px #e5c96c;
-  transform: scale(.98);
 }
 
 /* Configurações: mantém o aparelho dentro do painel e rola o visor inteiro. */
@@ -1718,13 +1898,15 @@
   font-size: 18px;
   box-shadow: inset 0 0 0 1px #ffffff55, 0 2px 0 #625247;
 }
-#game .pokecell-device .game-quick-menu button:nth-child(1) > span { background: #c43c3f; }
-#game .pokecell-device .game-quick-menu button:nth-child(2) > span { background: #d49b27; }
-#game .pokecell-device .game-quick-menu button:nth-child(3) > span { background: #4b79ca; }
-#game .pokecell-device .game-quick-menu button:nth-child(4) > span { background: #4a9b63; }
-#game .pokecell-device .game-quick-menu button:nth-child(5) > span { background: #8563b8; }
-#game .pokecell-device .game-quick-menu button:nth-child(6) > span { background: #328fa7; }
-#game .pokecell-device .game-quick-menu button:nth-child(7) > span { background: #d56b38; }
+#game .pokecell-device .game-quick-menu button:nth-child(1) > span { background: #c14e83; }
+#game .pokecell-device .game-quick-menu button:nth-child(2) > span { background: #c43c3f; }
+#game .pokecell-device .game-quick-menu button:nth-child(3) > span { background: #d49b27; }
+#game .pokecell-device .game-quick-menu button:nth-child(4) > span { background: #4b79ca; }
+#game .pokecell-device .game-quick-menu button:nth-child(5) > span { background: #4a9b63; }
+#game .pokecell-device .game-quick-menu button:nth-child(6) > span { background: #8563b8; }
+#game .pokecell-device .game-quick-menu button:nth-child(7) > span { background: #328fa7; }
+#game .pokecell-device .game-quick-menu button:nth-child(8) > span { background: #d56b38; }
+#game .pokecell-device .game-quick-menu button:nth-child(9) > span { background: #718444; }
 #game .pokecell-device .game-quick-menu button:hover,
 #game .pokecell-device .game-quick-menu button:focus-visible {
   transform: translateY(-2px);
@@ -1841,13 +2023,15 @@
   border-radius: 4px;
   box-shadow: inset 0 0 0 1px #ffffff55, 0 2px 0 #080808;
 }
-#game .pokecell-device .game-quick-menu button:nth-child(1) > span { background: #c43c3f; }
-#game .pokecell-device .game-quick-menu button:nth-child(2) > span { background: #d49b27; }
-#game .pokecell-device .game-quick-menu button:nth-child(3) > span { background: #4b79ca; }
-#game .pokecell-device .game-quick-menu button:nth-child(4) > span { background: #4a9b63; }
-#game .pokecell-device .game-quick-menu button:nth-child(5) > span { background: #8563b8; }
-#game .pokecell-device .game-quick-menu button:nth-child(6) > span { background: #328fa7; }
-#game .pokecell-device .game-quick-menu button:nth-child(7) > span { background: #d56b38; }
+#game .pokecell-device .game-quick-menu button:nth-child(1) > span { background: #c14e83; }
+#game .pokecell-device .game-quick-menu button:nth-child(2) > span { background: #c43c3f; }
+#game .pokecell-device .game-quick-menu button:nth-child(3) > span { background: #d49b27; }
+#game .pokecell-device .game-quick-menu button:nth-child(4) > span { background: #4b79ca; }
+#game .pokecell-device .game-quick-menu button:nth-child(5) > span { background: #4a9b63; }
+#game .pokecell-device .game-quick-menu button:nth-child(6) > span { background: #8563b8; }
+#game .pokecell-device .game-quick-menu button:nth-child(7) > span { background: #328fa7; }
+#game .pokecell-device .game-quick-menu button:nth-child(8) > span { background: #d56b38; }
+#game .pokecell-device .game-quick-menu button:nth-child(9) > span { background: #718444; }
 #game .pokecell-device .game-quick-menu button:hover,
 #game .pokecell-device .game-quick-menu button:focus-visible {
   transform: translateY(-2px);
@@ -2123,3 +2307,201 @@ body:has(#inventory-screen:not([hidden])) {
 #game .pokegram-inbox-card > footer { display: flex; justify-content: flex-end; gap: 5px; }
 #game .pokegram-inbox-card > footer button:first-child { background: #47343a; border-color: #6d4348; }
 #game .pokegram-note { margin: 3px 0; color: #9eacbd; font: 700 7px/1.4 Arial, sans-serif; }
+
+/* Pookpe player-to-player marketplace inside the PokéCell. */
+#game .pokecell-device .game-quick-menu button[data-pookpe-open] > span { border-color: #715a23; background: #d0a538; color: #17120a; font-weight: 900; }
+#game .pookpe-screen[hidden] { display: none !important; }
+#game .pookpe-screen { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); gap: 7px; min-height: 0; padding: 7px 3px 3px; overflow: hidden; border: 2px solid #050505; border-radius: 4px; background: #050505; color: #f5f1e8; font-family: Arial, Helvetica, sans-serif; }
+#game .pookpe-appbar { display: flex; align-items: center; gap: 8px; padding: 0 2px 6px; border-bottom: 1px solid #b3914d66; }
+#game .pookpe-appbar > button { display: grid; width: 28px; height: 28px; place-items: center; border: 1px solid #514633; border-radius: 6px; background: #171614; color: #fff; cursor: pointer; font: 900 24px/1 Arial, sans-serif; }
+#game .pookpe-appbar > div { display: grid; flex: 1; gap: 2px; }
+#game .pookpe-appbar > div strong { color: #edce80; font: 900 12px Arial, sans-serif; letter-spacing: .08em; }
+#game .pookpe-appbar > div small { color: #b8b1a3; font: 800 7px Arial, sans-serif; letter-spacing: .09em; }
+#game .pookpe-appbar > span { display: grid; width: 27px; height: 27px; place-items: center; border: 1px solid #66542f; border-radius: 50%; background: #382e19; color: #f6db93; font-size: 18px; }
+#game .pookpe-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+#game .pookpe-tabs button { min-height: 28px; padding: 2px; border: 1px solid #3d3930; border-radius: 5px; background: #171614; color: #b8b3a9; cursor: pointer; font: 900 7px Arial, sans-serif; }
+#game .pookpe-tabs button[aria-pressed="true"] { border-color: #c19a3d; background: #60471d; color: #fff3d4; }
+#game .pookpe-status { min-height: 12px; margin: 0; color: #c6c0b3; font: 700 8px/1.3 Arial, sans-serif; overflow-wrap: anywhere; }
+#game .pookpe-status.is-success { color: #a7e5ae; }
+#game .pookpe-status.is-error { color: #ffaaa2; }
+#game .pookpe-content { min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #9b7932 #171614; }
+#game .pookpe-market-page, #game .pookpe-sell-page { display: grid; align-content: start; gap: 7px; padding: 1px 1px 8px; }
+#game .pookpe-section-heading { display: grid; gap: 3px; padding: 5px 2px; border-bottom: 1px solid #34312a; }
+#game .pookpe-section-heading strong { color: #f0d895; font: 900 8px Arial, sans-serif; letter-spacing: .08em; }
+#game .pookpe-section-heading small { color: #a9a49b; font: 700 7px/1.35 Arial, sans-serif; }
+#game .pookpe-filter-label { color: #d4c28b; font: 900 7px Arial, sans-serif; }
+#game .pookpe-content select,
+#game .pookpe-content input { min-width: 0; height: 32px; padding: 0 8px; border: 1px solid #5b5548; border-radius: 5px; background: #f3f0e8; color: #201d17; font: 700 9px Arial, sans-serif; }
+#game #pookpe-filter { width: 100%; height: 28px; }
+#game .pookpe-listing-list { display: grid; gap: 6px; }
+#game .pookpe-listing-card { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: center; gap: 7px; padding: 7px; border: 1px solid #403b31; border-radius: 6px; background: #161513; }
+#game .pookpe-product-art { display: grid; width: 44px; height: 44px; place-items: center; border: 1px solid #38342d; border-radius: 6px; background: #23211d; color: #d3b158; font-size: 21px; }
+#game .pookpe-product-art img { width: 38px; height: 38px; object-fit: contain; image-rendering: pixelated; }
+#game .pookpe-product-copy { display: grid; min-width: 0; gap: 2px; }
+#game .pookpe-product-copy .pookpe-kind { color: #c5a65b; font: 900 6px Arial, sans-serif; letter-spacing: .1em; }
+#game .pookpe-product-copy strong { overflow: hidden; color: #f0eee8; font: 800 9px Arial, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+#game .pookpe-product-copy small { overflow: hidden; color: #a9a49b; font: 700 7px Arial, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+#game .pookpe-listing-card > footer { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; gap: 6px; padding-top: 5px; border-top: 1px solid #34312a; }
+#game .pookpe-listing-card > footer > strong { color: #f2d582; font: 900 10px 'Courier New', monospace; }
+#game .pookpe-listing-card > footer button,
+#game .pookpe-sell-form > button { min-height: 28px; padding: 0 10px; border: 1px solid #80652b; border-radius: 5px; background: #ad842d; color: #17120a; cursor: pointer; font: 900 8px Arial, sans-serif; }
+#game .pookpe-listing-card > footer button:hover,
+#game .pookpe-sell-form > button:hover { border-color: #f0d887; background: #d1a63b; }
+#game .pookpe-sell-form { display: grid; gap: 6px; padding: 9px; border: 1px solid #403b31; border-radius: 7px; background: #11100f; }
+#game .pookpe-sell-form > label,
+#game .pookpe-form-row label { color: #d7c58e; font: 900 7px Arial, sans-serif; letter-spacing: .08em; }
+#game .pookpe-form-row { display: grid; grid-template-columns: minmax(0, 1fr) 72px; align-items: center; gap: 7px; }
+#game .pookpe-form-row[hidden] { display: none !important; }
+#game .pookpe-price-field { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; }
+#game .pookpe-price-field > span { display: grid; height: 32px; place-items: center; border: 1px solid #79663b; border-radius: 5px 0 0 5px; background: #cba643; color: #211909; font: 900 13px Arial, sans-serif; }
+#game .pookpe-price-field input { border-radius: 0 5px 5px 0; }
+#game .pookpe-sell-form > button:disabled { opacity: .45; cursor: not-allowed; }
+#game .pookpe-sell-form > p { margin: 0; color: #a9a49b; font: 700 7px/1.4 Arial, sans-serif; }
+#game .pookpe-empty-state { display: grid; gap: 5px; padding: 17px 8px; border: 1px dashed #403b31; border-radius: 6px; color: #a9a49b; text-align: center; }
+#game .pookpe-empty-state strong { color: #e6e0d1; font: 800 9px Arial, sans-serif; }
+#game .pookpe-empty-state span { font: 700 7px/1.4 Arial, sans-serif; }
+
+/* Volta dos apps do PokéCell para a grade de aplicativos. */
+#inventory-screen .inventory-pokecell-back {
+  position: fixed;
+  z-index: 10050;
+  right: clamp(12px, 2.5vw, 30px);
+  bottom: clamp(12px, 2.5vh, 24px);
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 14px;
+  border: 2px solid #e6c96e;
+  border-radius: 5px;
+  background: #a51f27;
+  box-shadow: 0 3px 0 #4b0f13, 0 5px 16px #0009;
+  color: #fff;
+  cursor: pointer;
+  font: 900 10px Arial, sans-serif;
+  letter-spacing: .06em;
+}
+#inventory-screen .inventory-pokecell-back:hover,
+#inventory-screen .inventory-pokecell-back:focus-visible { background: #c3262d; outline: 2px solid #fff3c6; outline-offset: 2px; }
+#inventory-screen .inventory-pokecell-back[hidden] { display: none !important; }
+
+/* Clear group browser and dedicated group view. */
+#game .pokegram-group-browser { display: grid; gap: 10px; padding: 2px 1px 8px; }
+#game .pokegram-create-card,
+#game .pokegram-group-directory,
+#game .pokegram-detail-panel { padding: 9px; border: 1px solid #343a44; border-radius: 7px; background: #111317; }
+#game .pokegram-create-card > header,
+#game .pokegram-detail-panel > header { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
+#game .pokegram-create-card > header > div,
+#game .pokegram-detail-panel > header > div { display: grid; gap: 2px; }
+#game .pokegram-create-card > header strong,
+#game .pokegram-detail-panel > header strong { color: #e6e8ed; font: 900 9px Arial, sans-serif; letter-spacing: .07em; }
+#game .pokegram-create-card > header small,
+#game .pokegram-detail-panel > header small { color: #969eab; font: 700 7px Arial, sans-serif; }
+#game .pokegram-panel-icon { display: grid; flex: 0 0 27px; width: 27px; height: 27px; place-items: center; border: 1px solid #30343d; border-radius: 6px; background: #1d222b; color: #a9caff; font: 900 15px Arial, sans-serif; }
+#game .pokegram-create-group { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; margin: 0; }
+#game .pokegram-create-group input { height: 34px; }
+#game .pokegram-create-group button { min-width: 60px; min-height: 34px; padding: 0 10px; border-color: #3c6395; background: #315c91; font-size: 8px; }
+#game .pokegram-group-directory > header { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 7px; }
+#game .pokegram-group-directory > header > div { display: grid; gap: 2px; }
+#game .pokegram-group-directory > header strong { color: #f0f1f3; font: 900 9px Arial, sans-serif; letter-spacing: .08em; }
+#game .pokegram-group-directory > header small { color: #969eab; font: 700 7px Arial, sans-serif; }
+#game .pokegram-group-directory > header > span { display: grid; min-width: 22px; height: 22px; place-items: center; border: 1px solid #343a44; border-radius: 50%; background: #1c2026; color: #dfe3e8; font: 800 8px Arial, sans-serif; }
+#game .pokegram-group-list { display: grid; gap: 6px; }
+#game .pokegram-group-card { display: grid; grid-template-columns: 31px minmax(0, 1fr) 16px; align-items: center; gap: 8px; min-height: 52px; padding: 7px 8px; border-color: #343a44; border-radius: 6px; background: #191c21; transition: background .12s, border-color .12s, transform .12s; }
+#game .pokegram-group-card:hover,
+#game .pokegram-group-card:focus-visible { transform: translateY(-1px); border-color: #6e91bf; background: #202832; outline: 1px solid #6e91bf55; }
+#game .pokegram-group-emblem { display: grid; flex: 0 0 30px; width: 30px; height: 30px; place-items: center; border: 1px solid #4a5665; border-radius: 7px; background: #252d38; color: #bad5fa; font-size: 17px; }
+#game .pokegram-group-card-copy { display: grid; min-width: 0; gap: 3px; }
+#game .pokegram-group-card-copy strong { overflow: hidden; color: #f3f4f6; font: 800 10px Arial, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+#game .pokegram-group-card-copy small { color: #a2a9b4; font: 700 7px Arial, sans-serif; }
+#game .pokegram-group-arrow { color: #98a6b8; font: 900 19px Arial, sans-serif; text-align: right; }
+#game .pokegram-no-groups { display: grid; justify-items: center; gap: 5px; padding: 18px 10px; border: 1px dashed #353a43; border-radius: 6px; color: #a6adb8; text-align: center; }
+#game .pokegram-no-groups > span { color: #829dc1; font-size: 22px; }
+#game .pokegram-no-groups strong { color: #e4e7eb; font: 800 9px Arial, sans-serif; }
+#game .pokegram-no-groups small { font: 700 7px/1.4 Arial, sans-serif; }
+#game .pokegram-group-page { display: grid; gap: 8px; padding: 1px 1px 8px; }
+#game .pokegram-group-page-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 5px 0 8px; border-bottom: 1px solid #30343c; }
+#game .pokegram-back-groups { display: flex; align-items: center; gap: 2px; padding: 4px 5px; border: 1px solid #353b45; border-radius: 5px; background: #181a1f; color: #c8d1dc; cursor: pointer; font: 800 7px Arial, sans-serif; }
+#game .pokegram-back-groups > span { font: 900 18px/10px Arial, sans-serif; }
+#game .pokegram-group-title { display: flex; align-items: center; min-width: 0; gap: 6px; }
+#game .pokegram-group-title > span:last-child { display: grid; min-width: 0; gap: 3px; }
+#game .pokegram-group-title strong { overflow: hidden; color: #f2f3f5; font: 900 10px Arial, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+#game .pokegram-group-title small { color: #a2a9b4; font: 700 7px Arial, sans-serif; }
+#game .pokegram-delete-group { min-height: 26px; padding: 0 6px; border: 1px solid #743a3f; border-radius: 5px; background: #382024; color: #ffc8c5; cursor: pointer; font: 900 7px Arial, sans-serif; }
+#game .pokegram-detail-panel { display: grid; gap: 6px; padding: 8px; }
+#game .pokegram-detail-panel > header { margin: 0; }
+#game .pokegram-members { display: grid; gap: 4px; }
+#game .pokegram-member-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 5px; border: 1px solid #2d323a; border-radius: 5px; background: #171a1f; }
+#game .pokegram-member-avatar { display: grid; width: 25px; height: 25px; place-items: center; border: 1px solid #58606e; border-radius: 50%; background: #282d36; color: #e8ecf2; font: 900 9px Arial, sans-serif; }
+#game .pokegram-member-copy { display: grid; min-width: 0; gap: 2px; }
+#game .pokegram-member-copy strong { overflow: hidden; color: #e7e9ec; font: 800 8px Arial, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+#game .pokegram-member-copy small { color: #929aa7; font: 800 6px Arial, sans-serif; letter-spacing: .07em; }
+#game .pokegram-challenge-button { min-height: 24px !important; padding: 0 6px !important; background: #51402a !important; border-color: #755c35 !important; color: #f7dfa8 !important; }
+#game .pokegram-invite-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; margin: 0; }
+#game .pokegram-invite-form input { height: 31px; }
+#game .pokegram-invite-form button { min-height: 31px; padding: 0 8px; }
+#game .pokegram-invite-results { display: grid; gap: 4px; }
+#game .pokegram-group-chat-panel { min-height: 210px; }
+#game .pokegram-group-chat { grid-template-rows: minmax(110px, 1fr) auto; gap: 6px; min-height: 0; }
+#game .pokegram-group-chat .pokegram-messages { min-height: 110px; max-height: 190px; }
+
+.pokegram-confirm-overlay {
+  position: fixed;
+  z-index: 100000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: #000b;
+  backdrop-filter: blur(3px);
+}
+.pokegram-confirm-dialog {
+  display: grid;
+  gap: 14px;
+  width: min(390px, 100%);
+  padding: 18px;
+  border: 2px solid #6f2028;
+  border-radius: 10px;
+  background: #08090b;
+  box-shadow: inset 0 0 0 1px #ffffff12, 0 12px 38px #000e;
+  color: #f3f0e9;
+  font-family: Arial, Helvetica, sans-serif;
+}
+.pokegram-confirm-dialog > header { display: flex; align-items: center; gap: 10px; }
+.pokegram-confirm-icon {
+  display: grid;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid #74313a;
+  border-radius: 8px;
+  background: #34191e;
+  color: #ffb7b6;
+  font: 900 18px Arial, sans-serif;
+}
+.pokegram-confirm-dialog > header > div { display: grid; gap: 3px; }
+.pokegram-confirm-dialog > header strong { color: #ffe8e7; font: 900 12px Arial, sans-serif; letter-spacing: .06em; }
+.pokegram-confirm-dialog > header small { color: #aaaab0; font: 700 9px Arial, sans-serif; }
+.pokegram-confirm-dialog > p { margin: 0; color: #d8d8dc; font: 600 12px/1.5 Arial, sans-serif; }
+.pokegram-confirm-dialog > p strong { color: #fff; }
+.pokegram-confirm-dialog > footer { display: flex; justify-content: flex-end; gap: 8px; }
+.pokegram-confirm-dialog > footer button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid #343840;
+  border-radius: 6px;
+  background: #1b1d22;
+  color: #e5e6e9;
+  cursor: pointer;
+  font: 900 9px Arial, sans-serif;
+}
+.pokegram-confirm-dialog > footer .pokegram-confirm-delete { border-color: #8b2932; background: #a72530; color: #fff; }
+.pokegram-confirm-dialog > footer button:hover,
+.pokegram-confirm-dialog > footer button:focus-visible { outline: 2px solid #d6c27e; outline-offset: 2px; }
+
+@media (max-width: 420px) {
+  .pokegram-confirm-dialog { padding: 14px; }
+  .pokegram-confirm-dialog > footer button { flex: 1; padding: 0 7px; }
+}

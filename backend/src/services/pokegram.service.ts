@@ -23,6 +23,14 @@ export class PokegramService {
     return group;
   }
 
+  async deleteGroup(groupId: number, trainerId: number) {
+    const membership = await pokegramRepository.isMember(groupId, trainerId);
+    if (!membership) throw new AppError('Você não participa desse grupo.', 404);
+    if (membership.role !== 'OWNER') throw new AppError('Somente o líder pode excluir o grupo.', 403);
+    if (!await pokegramRepository.deleteGroup(groupId)) throw new AppError('Esse grupo não existe mais.', 404);
+    return { deleted: true };
+  }
+
   async invitePlayer(groupId: number, inviterTrainerId: number, inviteeTrainerId: number) {
     const owner = await pokegramRepository.isMember(groupId, inviterTrainerId);
     if (!owner) throw new AppError('Você não participa desse grupo.', 404);

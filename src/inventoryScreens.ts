@@ -2,7 +2,7 @@ import type { InventoryItem, PlayerPokemon } from './battle/types';
 import { formatPokemonTypePT, getTypePalette } from './battle/typeEffectiveness';
 
 export type InventoryTabId = 'profile' | 'team' | 'bag' | 'dex' | 'tmhm' | 'map' | 'settings';
-export type BagPocketView = { id: string; name: string; icon: 'ball' | 'med' | 'bag'; items: InventoryItem[] };
+export type BagPocketView = { id: string; name: string; icon: 'ball' | 'med' | 'bag' | 'tm'; items: InventoryItem[] };
 export type TmView = { item: InventoryItem; kind: 'TM' | 'HM' };
 
 export type InventoryViewContext = {
@@ -67,7 +67,7 @@ const icon = (markup: string, className = 'svg-icon') => {
 
 const S = 'stroke="#0b0b0b" stroke-width="2.4" stroke-linejoin="round"';
 const BALL = `<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" fill="#f4efe4" ${S}/><path d="M2 16a14 14 0 0 1 28 0Z" fill="#d9272e" ${S}/><path d="M2 16h28" ${S}/><circle cx="16" cy="16" r="4.5" fill="#f4efe4" ${S}/></svg>`;
-const DEFAULT_POCKET_SPRITE = { ball: 'Pokébola', med: 'Poção', bag: 'itemfinder' } as const;
+const DEFAULT_POCKET_SPRITE = { ball: 'Pokébola', med: 'Poção', bag: 'itemfinder', tm: 'TM01' } as const;
 const TYPE_ICON_MARKUP: Record<string, string> = {
   'Aço': '<path d="M9 1 15 4v8l-6 5-6-5V4Zm0 3L6 5.5v5l3 2.5 3-2.5v-5Z" fill-rule="evenodd"/>',
   'Água': '<path d="M9 1C7 4 3 8 3 11a6 6 0 0 0 12 0c0-3-4-7-6-10Zm0 4c-1.2 2-3 4.2-3 6a3 3 0 0 0 3 3"/>',
@@ -107,9 +107,9 @@ const hpBar = (pokemon: PlayerPokemon) => {
   track.append(fill);
   return track;
 };
-const typeBadges = (pokemon: PlayerPokemon) => {
+export const createPokemonTypeBadges = (primary: string, secondary?: string | null) => {
   const wrap = el('div', 'type-badges');
-  for (const raw of [pokemon.species.type_primary, pokemon.species.type_secondary]) {
+  for (const raw of [primary, secondary]) {
     if (!raw || !raw.trim()) continue;
     const palette = getTypePalette(raw);
     const typeName = formatPokemonTypePT(raw);
@@ -124,6 +124,8 @@ const typeBadges = (pokemon: PlayerPokemon) => {
   }
   return wrap;
 };
+const typeBadges = (pokemon: PlayerPokemon) =>
+  createPokemonTypeBadges(pokemon.species.type_primary, pokemon.species.type_secondary);
 const withFallback = (image: HTMLImageElement, primary: string, fallback?: string) => {
   image.alt = '';
   image.loading = 'lazy';
@@ -162,13 +164,18 @@ let bagDiscardBusy = false;
 let bagFeedback = '';
 let bagFeedbackIsError = false;
 let dexSelectedId: number | null = null;
+let teamReorderMode = false;
+let teamReorderSelectionId: number | null = null;
 let current: { content: HTMLElement; tab: InventoryTabId; ctx: InventoryViewContext } | undefined;
 const rerender = () => { if (current) renderInventoryScreen(current.content, current.tab, current.ctx); };
 
 export function renderInventoryScreen(content: HTMLElement, tab: InventoryTabId, ctx: InventoryViewContext) {
   const sameTab = current?.tab === tab && current.content === content;
   const scrollTop = sameTab ? content.scrollTop : 0;
-  if (!sameTab) { bagItemIndex = 0; bagActionMode = null; bagDiscardItem = null; bagDiscardBusy = false; bagFeedback = ''; bagFeedbackIsError = false; }
+  if (!sameTab) {
+    bagItemIndex = 0; bagActionMode = null; bagDiscardItem = null; bagDiscardBusy = false; bagFeedback = ''; bagFeedbackIsError = false;
+    teamReorderMode = false; teamReorderSelectionId = null;
+  }
   current = { content, tab, ctx };
   content.replaceChildren();
   const root = el('div', `inv2 inv2-${tab}`);
@@ -248,43 +255,6 @@ function buildTeam(root: HTMLElement, ctx: InventoryViewContext) {
   const grid = el('div', 'pty-grid');
   grid.setAttribute('role', 'group');
   grid.setAttribute('aria-label', 'Pokémon do seu time');
-  let nativeDraggedPokemonId: number | null = null;
-  let pointerDrag: { pokemonId: number; pointerId: number; startX: number; startY: number; active: boolean } | null = null;
-  let suppressClick = false;
-  const cardAtPointer = (event: PointerEvent) =>
-    document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLButtonElement>('.pty-row[data-team-pokemon-id]') ?? null;
-  const clearDragStyles = () => {
-    grid.querySelectorAll('.is-dragging, .is-drop-target').forEach((card) => {
-      card.classList.remove('is-dragging', 'is-drop-target');
-    });
-  };
-  grid.addEventListener('pointermove', (event) => {
-    if (!pointerDrag || event.pointerId !== pointerDrag.pointerId) return;
-    if (!pointerDrag.active) {
-      if (Math.hypot(event.clientX - pointerDrag.startX, event.clientY - pointerDrag.startY) < 8) return;
-      pointerDrag.active = true;
-      grid.querySelector(`[data-team-pokemon-id="${pointerDrag.pokemonId}"]`)?.classList.add('is-dragging');
-    }
-    event.preventDefault();
-    clearDragStyles();
-    grid.querySelector(`[data-team-pokemon-id="${pointerDrag.pokemonId}"]`)?.classList.add('is-dragging');
-    const target = cardAtPointer(event);
-    if (target?.dataset.teamPokemonId !== String(pointerDrag.pokemonId)) target?.classList.add('is-drop-target');
-  });
-  grid.addEventListener('pointerup', (event) => {
-    if (!pointerDrag || event.pointerId !== pointerDrag.pointerId) return;
-    const drag = pointerDrag;
-    const targetId = Number(drag.active ? cardAtPointer(event)?.dataset.teamPokemonId : 0);
-    pointerDrag = null;
-    clearDragStyles();
-    if (!drag.active) return;
-    suppressClick = true;
-    window.setTimeout(() => { suppressClick = false; }, 100);
-    if (Number.isInteger(targetId) && targetId > 0 && targetId !== drag.pokemonId) {
-      void ctx.onReorderTeam(drag.pokemonId, targetId);
-    }
-  });
-  grid.addEventListener('pointercancel', () => { pointerDrag = null; clearDragStyles(); });
   for (let i = 0; i < 6; i++) {
     const pokemon = ctx.team[i];
     if (!pokemon) {
@@ -294,10 +264,10 @@ function buildTeam(root: HTMLElement, ctx: InventoryViewContext) {
       continue;
     }
     const isSelected = pokemon.id === selected?.id;
-    const row = button(`pty-row${isSelected ? ' is-selected' : ''}${pokemon.is_active ? ' is-active' : ''}`);
-    row.draggable = true;
+    const isReorderSource = teamReorderSelectionId === pokemon.id;
+    const row = button(`pty-row${isSelected ? ' is-selected' : ''}${pokemon.is_active ? ' is-active' : ''}${isReorderSource ? ' is-reorder-source' : ''}`);
     row.dataset.teamPokemonId = String(pokemon.id);
-    row.title = `${pokemon.nickname} · Nv. ${pokemon.level} · Clique novamente para abrir os moves`;
+    row.title = `${pokemon.nickname} · Nv. ${pokemon.level}${teamReorderMode ? ' · clique para organizar a posição' : ' · clique novamente para abrir os moves'}`;
     const image = el('img');
     const info = el('div', 'pty-row-info');
     const line = el('div', 'pty-row-line');
@@ -314,47 +284,21 @@ function buildTeam(root: HTMLElement, ctx: InventoryViewContext) {
     row.append(withFallback(image, pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url), info);
     row.setAttribute('aria-pressed', String(isSelected));
     row.setAttribute('aria-label', `${pokemon.nickname}, ${pokemon.gender === 'F' ? 'fêmea' : pokemon.gender === 'M' ? 'macho' : 'sem gênero'}, nível ${pokemon.level}, HP ${h.current} de ${h.max}`);
-    row.addEventListener('dragstart', (event) => {
-      nativeDraggedPokemonId = pokemon.id;
-      row.classList.add('is-dragging');
-      event.dataTransfer?.setData('text/plain', String(pokemon.id));
-      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
-    });
-    row.addEventListener('dragover', (event) => {
-      if (nativeDraggedPokemonId === null || nativeDraggedPokemonId === pokemon.id) return;
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-      row.classList.add('is-drop-target');
-    });
-    row.addEventListener('dragleave', (event) => {
-      if (!row.contains(event.relatedTarget as Node | null)) row.classList.remove('is-drop-target');
-    });
-    row.addEventListener('drop', (event) => {
-      event.preventDefault();
-      const sourceId = nativeDraggedPokemonId ?? Number(event.dataTransfer?.getData('text/plain'));
-      nativeDraggedPokemonId = null;
-      grid.querySelectorAll('.is-dragging, .is-drop-target').forEach((card) => {
-        card.classList.remove('is-dragging', 'is-drop-target');
-      });
-      if (Number.isInteger(sourceId) && sourceId > 0 && sourceId !== pokemon.id) {
-        suppressClick = true;
-        window.setTimeout(() => { suppressClick = false; }, 100);
-        void ctx.onReorderTeam(sourceId, pokemon.id);
-      }
-    });
-    row.addEventListener('dragend', () => {
-      nativeDraggedPokemonId = null;
-      grid.querySelectorAll('.is-dragging, .is-drop-target').forEach((card) => {
-        card.classList.remove('is-dragging', 'is-drop-target');
-      });
-    });
-    row.addEventListener('pointerdown', (event) => {
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-      pointerDrag = { pokemonId: pokemon.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, active: false };
-    });
     row.addEventListener('click', () => {
-      if (suppressClick) return;
       ctx.onClick();
+      if (teamReorderMode) {
+        if (teamReorderSelectionId === null) {
+          teamReorderSelectionId = pokemon.id;
+        } else if (teamReorderSelectionId === pokemon.id) {
+          teamReorderSelectionId = null;
+        } else {
+          const sourceId = teamReorderSelectionId;
+          teamReorderSelectionId = null;
+          void ctx.onReorderTeam(sourceId, pokemon.id);
+        }
+        rerender();
+        return;
+      }
       if (ctx.selectedTeamId === pokemon.id) ctx.onOpenMoves();
       else ctx.onSelectTeam(pokemon.id);
     });
@@ -362,10 +306,19 @@ function buildTeam(root: HTMLElement, ctx: InventoryViewContext) {
   }
 
   const footer = el('footer', 'pty-msg');
-  footer.append(el('span', 'pty-prompt', ctx.teamReorderNotice || 'Escolha um Pokémon ou arraste-o sobre outro para trocar de lugar.'));
+  footer.append(el('span', 'pty-prompt', teamReorderMode
+    ? (teamReorderSelectionId === null ? 'Clique no Pokémon que deseja mover e depois no destino.' : 'Agora clique no Pokémon que receberá esta posição.')
+    : (ctx.teamReorderNotice || 'Escolha um Pokémon para ver os detalhes.')));
+  const organize = button(`pty-back pty-organize${teamReorderMode ? ' is-active' : ''}`, teamReorderMode ? 'CANCELAR ORDEM' : 'ORGANIZAR');
+  organize.addEventListener('click', () => {
+    ctx.onClick();
+    teamReorderMode = !teamReorderMode;
+    teamReorderSelectionId = null;
+    rerender();
+  });
   const back = button('pty-back', 'VOLTAR');
   back.addEventListener('click', () => { ctx.onClick(); ctx.onCloseInventory(); });
-  footer.append(back);
+  footer.append(organize, back);
   root.append(grid, footer);
 }
 
@@ -523,19 +476,27 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
   const tabs = el('div', 'bag-pockets');
   ctx.pockets.forEach((entry, index) => {
     const tab = button(`bag-pocket${index === bagPocketIndex ? ' is-active' : ''}`);
-    const spriteName = entry.items[0]?.name ?? DEFAULT_POCKET_SPRITE[entry.icon];
-    tab.append(itemSpriteImage(ctx, spriteName, DEFAULT_POCKET_SPRITE[entry.icon], 'pocket-item-sprite'), el('span', '', entry.name), el('em', '', String(entry.items.length)));
+    const pocketItems = entry.id === 'tmhm' ? ctx.tmItems.map(({ item }) => item) : entry.items;
+    const spriteName = pocketItems[0]?.name ?? DEFAULT_POCKET_SPRITE[entry.icon];
+    tab.append(itemSpriteImage(ctx, spriteName, DEFAULT_POCKET_SPRITE[entry.icon], 'pocket-item-sprite'), el('span', '', entry.name), el('em', '', String(pocketItems.length)));
     tab.addEventListener('click', () => { ctx.onClick(); bagPocketIndex = index; bagItemIndex = 0; bagActionMode = null; bagDiscardItem = null; bagDiscardQuantity = 1; bagDiscardBusy = false; bagFeedback = ''; bagFeedbackIsError = false; rerender(); });
     tabs.append(tab);
   });
   top.append(wallet, tabs);
 
+  const pocketItems = pocket.id === 'tmhm' ? ctx.tmItems.map(({ item }) => item) : pocket.items;
   const grid = el('div', 'bag-grid');
-  if (!pocket.items.length) {
+  if (!pocketItems.length) {
     const fallbackName = DEFAULT_POCKET_SPRITE[pocket.icon];
-    grid.append(empty(itemSpriteImage(ctx, fallbackName, undefined, 'empty-item-sprite'), 'Bolso vazio', `Você ainda não tem itens em ${pocket.name}.`));
+    grid.append(empty(
+      itemSpriteImage(ctx, fallbackName, undefined, 'empty-item-sprite'),
+      pocket.id === 'tmhm' ? 'Nenhum disco por aqui' : 'Bolso vazio',
+      pocket.id === 'tmhm'
+        ? 'TMs e HMs que você encontrar ou comprar ficarão guardados neste bolso.'
+        : `Você ainda não tem itens em ${pocket.name}.`
+    ));
   }
-  pocket.items.forEach((item, index) => {
+  pocketItems.forEach((item, index) => {
     const cell = button(`bag-item${index === bagItemIndex ? ' is-selected' : ''}`);
     const art = el('span', 'item-art');
     art.append(itemSpriteImage(ctx, item.name, DEFAULT_POCKET_SPRITE[pocket.icon]));
@@ -545,7 +506,7 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
   });
 
   const detail = el('div', 'bag-detail');
-  const chosen = pocket.items[bagItemIndex];
+  const chosen = pocketItems[bagItemIndex];
   if (chosen) {
     detail.append(
       el('strong', '', chosen.name),
@@ -606,7 +567,7 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
         use.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'use'; rerender(); });
         actions.append(use);
       }
-      if (chosen.category !== 'POKEBALL' && chosen.quantity > 0) {
+      if (pocket.id !== 'tmhm' && chosen.category !== 'POKEBALL' && chosen.quantity > 0) {
         const give = button('bag-action-button', 'DAR');
         give.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'give'; rerender(); });
         actions.append(give);

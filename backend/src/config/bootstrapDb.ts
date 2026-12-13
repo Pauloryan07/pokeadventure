@@ -202,6 +202,16 @@ export async function runMigrations(): Promise<void> {
   if (!pokeCols.has('held_item')) {
     await execute(`ALTER TABLE player_pokemons ADD COLUMN held_item TEXT NULL`);
   }
+  if (!pokeCols.has('is_in_box')) {
+    await execute(`ALTER TABLE player_pokemons ADD COLUMN is_in_box INTEGER NOT NULL DEFAULT 0 CHECK (is_in_box IN (0, 1))`);
+  }
+  if (!pokeCols.has('box_number')) {
+    await execute(`ALTER TABLE player_pokemons ADD COLUMN box_number INTEGER NOT NULL DEFAULT 1 CHECK (box_number >= 1)`);
+  }
+  if (!pokeCols.has('box_position')) {
+    await execute(`ALTER TABLE player_pokemons ADD COLUMN box_position INTEGER NOT NULL DEFAULT 1 CHECK (box_position BETWEEN 1 AND 30)`);
+  }
+  await execute(`CREATE INDEX IF NOT EXISTS idx_player_pokemons_box ON player_pokemons(trainer_id, is_in_box, box_number, box_position)`);
 
   // Backfill de base_exp proporcional aos Base Stats para espécies já salvas antes da migração
   if (addedBaseExp) {

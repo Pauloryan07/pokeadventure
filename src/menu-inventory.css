@@ -323,7 +323,7 @@ body.fullscreen-layout #game { width: 100%; height: auto; }
   appearance: none;
   cursor: pointer;
 }
-.party-slot:disabled { cursor: default; }
+.party-slot:active { cursor: pointer; }
 .party-slot:not(:disabled):hover::before,
 .party-slot:not(:disabled):focus-visible::before { border-color: #f0c754; }
 .party-slot:focus-visible { outline: 2px solid #fff0b5; outline-offset: 2px; }
@@ -487,4 +487,44 @@ body.fullscreen-layout #game { width: 100%; height: auto; }
   .party-sprite { width: clamp(26px, 7vw, 38px); height: clamp(26px, 7vw, 38px); }
   .party-slot.is-active .party-sprite { width: clamp(29px, 7.5vw, 42px); height: clamp(29px, 7.5vw, 42px); }
   .party-hp-track { bottom: 3px; height: 3px; }
+}
+
+/* Party HUD moved to the lower-left with larger, easier-to-read Pokémon. */
+.party-indicator {
+  top: auto;
+  right: auto;
+  bottom: 0;
+  left: 0;
+  width: min(450px, calc(100% - 12px));
+  height: 96px;
+  padding: 2px;
+}
+.party-grid { gap: 3px; }
+.party-slot { min-height: 0; }
+.party-sprite {
+  width: clamp(52px, 4.8vw, 64px);
+  height: clamp(52px, 4.8vw, 64px);
+}
+.party-slot.is-active .party-sprite {
+  width: clamp(58px, 5.2vw, 70px);
+  height: clamp(58px, 5.2vw, 70px);
+}
+.party-hp-track { bottom: 7px; height: 4px; }
+.money-indicator { right: 86px; bottom: 10px; left: auto; }
+
+@media (max-width: 700px) {
+  .party-indicator {
+    top: auto;
+    right: auto;
+    bottom: 0;
+    left: 0;
+    width: calc(100% - 12px);
+    height: 78px;
+    padding: 2px;
+  }
+  .party-grid { gap: 2px; }
+  .party-sprite { width: clamp(32px, 10vw, 46px); height: clamp(32px, 10vw, 46px); }
+  .party-slot.is-active .party-sprite { width: clamp(38px, 11vw, 52px); height: clamp(38px, 11vw, 52px); }
+  .party-hp-track { bottom: 4px; height: 3px; }
+  .money-indicator { right: 8px; bottom: 104px; left: auto; }
 }

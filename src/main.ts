@@ -3,6 +3,7 @@ import { BattleArena } from './battle/engine/BattleArena';
 import {
   authApi,
   battleApi,
+  pookpeApi,
   pokegramApi,
   getAuthToken,
   type AccountProfile,
@@ -12,6 +13,8 @@ import {
   type PokegramInvite,
   type PokegramMember,
   type PokegramMessage,
+  type PookpeKind,
+  type PookpeListing,
 } from './battle/battleApi';
 import { getLearnsetForSpecies, getMoveById, getMoveCooldown, type MoveCategory as BattleMoveCategory } from './battle/movesData';
 import {
@@ -55,7 +58,7 @@ import {
 import './style.css';
 import './menu-inventory.css';
 import './inventory-redesign.css';
-import { renderInventoryScreen, type InventoryViewContext } from './inventoryScreens';
+import { createPokemonTypeBadges, renderInventoryScreen, type InventoryViewContext } from './inventoryScreens';
 import {
   BADGES, CHARACTERS, drawCharacterPortrait, getCharacter, normalizeCharacterSheet,
   randomName, removeSpriteSheetBackdrop, resolveSprites, sanitizeName,
@@ -404,13 +407,31 @@ class RouteScene extends Phaser.Scene {
   private pokegramPollTimer?: number;
   private pokegramPollBusy = false;
   private pokegramActionBusy = false;
+  private pookpePage: 'browse' | 'sell' | 'mine' = 'browse';
+  private pookpeKindFilter: PookpeKind | 'ALL' = 'ALL';
+  private pookpeListings: PookpeListing[] = [];
+  private pookpeMine: PookpeListing[] = [];
+  private pookpeStoredPokemon: PlayerPokemon[] = [];
+  private pookpeLoading = false;
+  private pookpeActionBusy = false;
   private inBuildingInterior = false;
   private currentInteriorTitle = '';
   private interiorOrigin = { x: 0, y: 0 };
   private inventoryOpen = false;
+  private inventoryOpenedFromPokecell = false;
+  private storageOpen = false;
+  private storageTeam: PlayerPokemon[] = [];
+  private storedPokemon: PlayerPokemon[] = [];
+  private storageBoxNumber = 1;
+  private selectedStoragePokemon: { pokemon: PlayerPokemon; source: 'team' | 'box' } | null = null;
+  private storageBusy = false;
+  private storageDrag: { id: number; source: 'team' | 'box'; pointerId: number; x: number; y: number; active: boolean } | null = null;
+  private suppressStorageClick = false;
   private inventoryTab: InventoryTab = 'profile';
   private teamSubTab: 'summary' | 'moves' = 'summary';
   private selectedTeamPokemonId: number | null = null;
+  private teamReorderMode = false;
+  private teamReorderSelectionId: number | null = null;
   private returnToTitleAfterInventory = false;
   private fullscreenFallback = false;
   private inventoryScreen?: HTMLElement;
@@ -419,7 +440,6 @@ class RouteScene extends Phaser.Scene {
   private partySwitchPending = false;
   private teamReorderPending = false;
   private teamReorderNotice = '';
-  private suppressTeamCardClick = false;
   private playerTeam: PlayerPokemon[] = [];
   private inventoryItems: InventoryItem[] = [];
   private hasChosenStarter = false;
@@ -565,6 +585,7 @@ class RouteScene extends Phaser.Scene {
       this.input.keyboard.on('keydown-ESC', (event: KeyboardEvent) => {
         if (document.querySelector('.bag-discard-overlay')) { event.preventDefault(); return; }
         if (this.changingMap || this.battleOpen || this.battleOverlay.isOpen() || this.pokecenterHealing) return;
+        if (this.storageOpen) { this.closePokemonStorage(); return; }
         if (this.healConfirmBox) { this.closeHealConfirmDialog(true); return; }
         if (this.starterModalOpen) { this.closeStarterModal(); return; }
         if (this.inventoryOpen) { this.closeInventory(); return; }
@@ -622,6 +643,38 @@ class RouteScene extends Phaser.Scene {
     const helpPanel = document.getElementById('menu-help');
     this.inventoryScreen = document.getElementById('inventory-screen') ?? undefined;
     this.inventoryContent = document.getElementById('inventory-content') ?? undefined;
+    document.getElementById('storage-close')?.addEventListener('click', () => this.closePokemonStorage());
+    document.getElementById('storage-box-prev')?.addEventListener('click', () => {
+      this.storageBoxNumber = Math.max(1, this.storageBoxNumber - 1);
+      this.renderPokemonStorage();
+    });
+    document.getElementById('storage-box-next')?.addEventListener('click', () => {
+      this.storageBoxNumber += 1;
+      this.renderPokemonStorage();
+    });
+    document.getElementById('storage-team-list')?.addEventListener('click', (event) => {
+      if (this.suppressStorageClick) { event.preventDefault(); this.suppressStorageClick = false; return; }
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-storage-team-id]');
+      const pokemon = this.storageTeam.find((member) => member.id === Number(button?.dataset.storageTeamId));
+      if (!pokemon) return;
+      this.selectedStoragePokemon = { pokemon, source: 'team' };
+      this.renderPokemonStorage();
+    });
+    document.getElementById('storage-box-grid')?.addEventListener('click', (event) => {
+      if (this.suppressStorageClick) { event.preventDefault(); this.suppressStorageClick = false; return; }
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-storage-box-id]');
+      const pokemon = this.storedPokemon.find((member) => member.id === Number(button?.dataset.storageBoxId));
+      if (!pokemon) return;
+      this.selectedStoragePokemon = { pokemon, source: 'box' };
+      this.renderPokemonStorage();
+    });
+    const storageDragStart = (event: PointerEvent) => this.beginStorageDrag(event);
+    document.getElementById('storage-team-list')?.addEventListener('pointerdown', storageDragStart);
+    document.getElementById('storage-box-grid')?.addEventListener('pointerdown', storageDragStart);
+    document.addEventListener('pointermove', (event) => this.updateStorageDrag(event));
+    document.addEventListener('pointerup', (event) => void this.finishStorageDrag(event));
+    document.addEventListener('pointercancel', () => this.cancelStorageDrag());
+    document.getElementById('storage-action')?.addEventListener('click', () => void this.moveSelectedStoragePokemon());
     this.partyGrid = document.getElementById('party-grid') ?? undefined;
     this.partyGrid?.addEventListener('click', (event) => {
       const slot = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-party-pokemon-id]');
@@ -714,11 +767,27 @@ class RouteScene extends Phaser.Scene {
     const pokebankResults = document.getElementById('pokebank-player-results');
     const pokegramScreen = document.getElementById('pokegram-screen');
     const pokegramContent = document.getElementById('pokegram-content');
+    const pookpeScreen = document.getElementById('pookpe-screen');
+    const pookpeContent = document.getElementById('pookpe-content');
+    const showPookpe = (open: boolean) => {
+      if (!pokecellHome || !pokebankScreen || !pokegramScreen || !pookpeScreen) return;
+      this.stopPokegramPolling();
+      pokecellHome.hidden = open;
+      pokebankScreen.hidden = true;
+      pokegramScreen.hidden = true;
+      pookpeScreen.hidden = !open;
+      if (!open) return;
+      this.pookpePage = 'browse';
+      this.pookpeKindFilter = 'ALL';
+      this.renderPookpe();
+      void this.refreshPookpe(true);
+    };
     const showPokegram = (open: boolean) => {
-      if (!pokecellHome || !pokebankScreen || !pokegramScreen) return;
+      if (!pokecellHome || !pokebankScreen || !pokegramScreen || !pookpeScreen) return;
       pokecellHome.hidden = open;
       pokebankScreen.hidden = true;
       pokegramScreen.hidden = !open;
+      pookpeScreen.hidden = true;
       if (!open) {
         this.stopPokegramPolling();
         return;
@@ -731,11 +800,12 @@ class RouteScene extends Phaser.Scene {
       this.pokegramPollTimer = window.setInterval(() => void this.refreshPokegram(false), 4500);
     };
     const showPokebank = (open: boolean) => {
-      if (!pokecellHome || !pokebankScreen || !pokegramScreen) return;
+      if (!pokecellHome || !pokebankScreen || !pokegramScreen || !pookpeScreen) return;
       this.stopPokegramPolling();
       pokecellHome.hidden = open;
       pokebankScreen.hidden = !open;
       pokegramScreen.hidden = true;
+      pookpeScreen.hidden = true;
       if (!open) return;
       this.pokebankSelectedRecipient = null;
       this.pokebankRecipients = [];
@@ -758,6 +828,7 @@ class RouteScene extends Phaser.Scene {
       if (!pokecell || !pokecellLauncher || !pokecellDevice) return;
       this.pokecellOpen = open;
       pokecellDevice.hidden = !open;
+      if (open) showPookpe(false);
       if (open) showPokebank(false);
       if (open) showPokegram(false);
       else this.stopPokegramPolling();
@@ -775,6 +846,10 @@ class RouteScene extends Phaser.Scene {
     pokecell?.querySelector<HTMLButtonElement>('[data-pokegram-open]')?.addEventListener('click', (event) => {
       event.stopPropagation();
       showPokegram(true);
+    });
+    pokecell?.querySelector<HTMLButtonElement>('[data-pookpe-open]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      showPookpe(true);
     });
     document.getElementById('pokebank-back')?.addEventListener('click', () => showPokebank(false));
     document.getElementById('pokebank-search-form')?.addEventListener('submit', (event) => {
@@ -820,6 +895,36 @@ class RouteScene extends Phaser.Scene {
       if (!button) return;
       void this.handlePokegramAction(button);
     });
+    document.getElementById('pookpe-back')?.addEventListener('click', () => showPookpe(false));
+    document.querySelectorAll<HTMLButtonElement>('[data-pookpe-page]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const page = button.dataset.pookpePage;
+        if (page !== 'browse' && page !== 'sell' && page !== 'mine') return;
+        this.pookpePage = page;
+        this.renderPookpe();
+        if (page !== 'sell') void this.refreshPookpe(true);
+      });
+    });
+    pookpeContent?.addEventListener('submit', (event) => {
+      const form = (event.target as HTMLElement).closest<HTMLFormElement>('form[data-pookpe-form]');
+      if (!form) return;
+      event.preventDefault();
+      void this.handlePookpeSubmit(form);
+    });
+    pookpeContent?.addEventListener('change', (event) => {
+      const target = event.target as HTMLElement;
+      if (target.matches('[data-pookpe-filter]')) {
+        const filter = (target as HTMLSelectElement).value;
+        this.pookpeKindFilter = filter === 'ALL' || filter === 'ITEM' || filter === 'TM' || filter === 'HM' || filter === 'POKEMON' ? filter : 'ALL';
+        void this.refreshPookpe(true);
+      }
+      if (target.matches('[data-pookpe-asset]')) this.updatePookpeQuantityControl(target as HTMLSelectElement);
+    });
+    pookpeContent?.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-pookpe-action]');
+      if (!button) return;
+      void this.handlePookpeAction(button);
+    });
     pokecell?.querySelector('.game-quick-menu')?.addEventListener('click', (event) => {
       if ((event.target as HTMLElement).closest('button')) togglePokecell(false);
     });
@@ -846,7 +951,7 @@ class RouteScene extends Phaser.Scene {
         if (!tab) return;
         this.inventoryTab = tab;
         if (tab !== 'team') this.teamSubTab = 'summary';
-        this.openInventory();
+        this.openInventory(true);
       });
     });
     document.getElementById('game-menu-button')?.addEventListener('click', () => {
@@ -857,6 +962,7 @@ class RouteScene extends Phaser.Scene {
       this.setStartButtonLabel('VOLTAR AO JOGO');
     });
     document.getElementById('inventory-close')?.addEventListener('click', () => this.closeInventory());
+    document.getElementById('inventory-pokecell-back')?.addEventListener('click', () => this.closeInventory());
     this.updateAccountControls();
     void this.restoreAccount();
     if (!this.titleScreen || !this.startButton) return;
@@ -1691,6 +1797,7 @@ class RouteScene extends Phaser.Scene {
     if (label) label.textContent = name.toUpperCase();
     const hudName = document.getElementById('hud-trainer-name');
     if (hudName) hudName.textContent = this.trainer?.name ?? 'Jogador';
+    this.updateTrainerLevelDisplays();
     const canvas = document.getElementById('chip-sprite') as HTMLCanvasElement | null;
     const chipAvatar = document.getElementById('chip-avatar') as HTMLImageElement | null;
     if (canvas) {
@@ -1717,6 +1824,21 @@ class RouteScene extends Phaser.Scene {
     return this.hasChosenStarter || this.playerTeam.length > 0;
   }
 
+  private updateTrainerLevelDisplays() {
+    const levels = this.playerTeam
+      .slice(0, 6)
+      .map((pokemon) => Number(pokemon.level))
+      .filter((level) => Number.isFinite(level) && level > 0);
+    const averageLevel = levels.length
+      ? Math.round(levels.reduce((total, level) => total + level, 0) / levels.length)
+      : 1;
+    const label = `Nível ${averageLevel}`;
+    const hudLevel = document.getElementById('hud-trainer-level');
+    const chipLevel = document.getElementById('chip-level');
+    if (hudLevel) hudLevel.textContent = label;
+    if (chipLevel) chipLevel.textContent = label;
+  }
+
   private async refreshPartyIndicator() {
     try {
       const [team, starterStatus, inventory] = await Promise.all([
@@ -1724,6 +1846,9 @@ class RouteScene extends Phaser.Scene {
         battleApi.getStarterStatus().catch(() => null),
         battleApi.getInventory().catch(() => []),
       ]);
+      if (team.length === 0 && this.playerTeam.length > 0) {
+        throw new Error('O servidor retornou o time vazio; mantendo o último time carregado.');
+      }
       this.playerTeam = team.sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
       this.playerTeam.forEach((pokemon) => ensurePokemonMoves(pokemon));
       if (
@@ -1741,10 +1866,10 @@ class RouteScene extends Phaser.Scene {
         this.hasChosenStarter = this.playerTeam.length > 0;
         this.starterPokemonName = this.playerTeam[0]?.nickname ?? null;
       }
-    } catch {
-      // Mantém o time vazio enquanto o serviço de batalha estiver indisponível.
-      this.playerTeam = [];
-      this.inventoryItems = [];
+    } catch (error) {
+      // Se a API falhar no retorno da batalha, mantém os Pokémon que já estavam na HUD
+      // para não apagar a equipe local após uma captura ou reconexão momentânea.
+      console.warn('[HUD] Não foi possível atualizar o time; mantendo os dados atuais.', error);
     }
     this.updateLabBeaconVisual();
     this.labHandles?.updateStarterTakenVisual(this.hasStarter());
@@ -1752,6 +1877,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private renderPartyIndicator() {
+    this.updateTrainerLevelDisplays();
     if (!this.partyGrid) return;
     const partyIndicator = document.getElementById('party-indicator');
     partyIndicator?.classList.toggle('is-empty', this.playerTeam.length === 0);
@@ -1762,7 +1888,7 @@ class RouteScene extends Phaser.Scene {
       slot.className = `party-slot${pokemon.is_active ? ' is-active' : ''}`;
       slot.dataset.partyPokemonId = String(pokemon.id);
       slot.setAttribute('role', 'listitem');
-      slot.disabled = pokemon.current_hp <= 0 || pokemon.is_active;
+      slot.setAttribute('aria-disabled', String(pokemon.current_hp <= 0 || pokemon.is_active));
       slot.setAttribute('aria-label', `${pokemon.nickname} (HP ${pokemon.current_hp}/${pokemon.max_hp})${pokemon.is_active ? ', Pokémon ativo' : ''}`);
       slot.title = `${pokemon.nickname} · Nv. ${pokemon.level} · HP ${pokemon.current_hp}/${pokemon.max_hp}`;
 
@@ -2095,24 +2221,24 @@ class RouteScene extends Phaser.Scene {
   }
 
   private renderPokegramGroups(content: HTMLElement) {
-    const groupCards = this.pokegramGroups.length
-      ? this.pokegramGroups.map((group) => `<button type="button" class="pokegram-group-card${group.id === this.pokegramSelectedGroupId ? ' is-selected' : ''}" data-pg-action="select-group" data-group-id="${group.id}"><strong>${this.escapePokegramHtml(group.name)}</strong><small>${group.memberCount} membro(s)${group.role === 'OWNER' ? ' · LÍDER' : ''}</small></button>`).join('')
-      : '<p class="pokegram-empty">Você ainda não participa de nenhum grupo.</p>';
     const selectedGroup = this.pokegramGroups.find((group) => group.id === this.pokegramSelectedGroupId);
-    const members = selectedGroup
-      ? `<section class="pokegram-members"><strong>MEMBROS</strong>${this.pokegramMembers.map((member) => {
-          const self = member.trainerId === this.account?.trainerId;
-          return `<div><span>${this.escapePokegramHtml(member.trainerName || 'Treinador')}${member.role === 'OWNER' ? ' · LÍDER' : ''}${self ? ' · VOCÊ' : ''}</span>${self ? '' : `<button type="button" data-pg-action="challenge" data-trainer-id="${member.trainerId}" data-group-id="${selectedGroup.id}">DESAFIAR</button>`}</div>`;
-        }).join('')}</section>`
-      : '';
-    const inviteForm = selectedGroup?.role === 'OWNER'
-      ? `<form data-pg-form="search-invite" class="pokegram-invite-form"><label>CONVIDAR TREINADOR</label><div><input name="query" maxlength="32" placeholder="Nome ou ID" required /><button type="submit">BUSCAR</button></div></form><div class="pokegram-invite-results">${this.pokegramInviteResults.map((player) => `<div><span>${this.escapePokegramHtml(player.trainerName)} · #${String(player.trainerId).slice(-5)}</span><button type="button" data-pg-action="invite" data-trainer-id="${player.trainerId}" data-group-id="${selectedGroup.id}">CONVIDAR</button></div>`).join('')}</div>`
-      : '';
-    const groupChat = selectedGroup
-      ? `<div class="pokegram-channel pokegram-group-chat"><header><strong>${this.escapePokegramHtml(selectedGroup.name)}</strong><small>Chat do grupo</small></header><div id="pokegram-messages" class="pokegram-messages" data-pg-feed="group:${selectedGroup.id}"></div><form data-pg-form="send-message" data-pg-channel="groups" data-pg-group-id="${selectedGroup.id}"><input name="message" maxlength="400" autocomplete="off" placeholder="Mensagem para o grupo..." aria-label="Mensagem do grupo ${this.escapePokegramHtml(selectedGroup.name)}" required /><button type="submit" aria-label="Enviar mensagem">➤</button></form></div>`
-      : '';
-    content.innerHTML = `<form data-pg-form="create-group" class="pokegram-create-group"><label for="pokegram-group-name">CRIAR UM GRUPO</label><div><input id="pokegram-group-name" name="name" maxlength="32" placeholder="Nome do grupo" required /><button type="submit">CRIAR</button></div></form><div class="pokegram-group-list">${groupCards}</div>${selectedGroup ? `<section class="pokegram-group-detail"><header><strong>${this.escapePokegramHtml(selectedGroup.name)}</strong><small>${selectedGroup.memberCount} membro(s)</small></header>${members}${inviteForm}${groupChat}</section>` : ''}`;
-    if (selectedGroup) this.renderPokegramMessages(`group:${selectedGroup.id}`);
+    if (selectedGroup) {
+      const members = this.pokegramMembers.map((member) => {
+        const self = member.trainerId === this.account?.trainerId;
+        return `<div class="pokegram-member-row"><span class="pokegram-member-avatar" aria-hidden="true">${this.escapePokegramHtml((member.trainerName || 'T').slice(0, 1).toUpperCase())}</span><span class="pokegram-member-copy"><strong>${this.escapePokegramHtml(member.trainerName || 'Treinador')}${self ? ' · você' : ''}</strong><small>${member.role === 'OWNER' ? 'LÍDER' : 'MEMBRO'}</small></span>${self ? '' : `<button type="button" class="pokegram-challenge-button" data-pg-action="challenge" data-trainer-id="${member.trainerId}" data-group-id="${selectedGroup.id}">DESAFIAR</button>`}</div>`;
+      }).join('');
+      const invitePanel = selectedGroup.role === 'OWNER'
+        ? `<section class="pokegram-detail-panel"><header><span class="pokegram-panel-icon" aria-hidden="true">＋</span><div><strong>CONVIDAR TREINADOR</strong><small>Busque pelo nome ou ID</small></div></header><form data-pg-form="search-invite" class="pokegram-invite-form"><input name="query" maxlength="32" placeholder="Nome ou ID do treinador" aria-label="Buscar treinador para convidar" required /><button type="submit">BUSCAR</button></form><div class="pokegram-invite-results">${this.pokegramInviteResults.map((player) => `<div><span>${this.escapePokegramHtml(player.trainerName)} · #${String(player.trainerId).slice(-5)}</span><button type="button" data-pg-action="invite" data-trainer-id="${player.trainerId}" data-group-id="${selectedGroup.id}">CONVIDAR</button></div>`).join('')}</div></section>`
+        : '';
+      content.innerHTML = `<div class="pokegram-group-page"><header class="pokegram-group-page-header"><button type="button" class="pokegram-back-groups" data-pg-action="back-groups"><span aria-hidden="true">‹</span> GRUPOS</button><div class="pokegram-group-title"><span class="pokegram-group-emblem" aria-hidden="true">◈</span><span><strong>${this.escapePokegramHtml(selectedGroup.name)}</strong><small>${selectedGroup.memberCount} membro(s)</small></span></div>${selectedGroup.role === 'OWNER' ? `<button type="button" class="pokegram-delete-group" data-pg-action="delete-group" data-group-id="${selectedGroup.id}">EXCLUIR</button>` : ''}</header><section class="pokegram-detail-panel pokegram-member-panel"><header><span class="pokegram-panel-icon" aria-hidden="true">♟</span><div><strong>MEMBROS</strong><small>${this.pokegramMembers.length} treinador(es) no grupo</small></div></header><div class="pokegram-members">${members || '<p class="pokegram-empty">Carregando membros...</p>'}</div></section>${invitePanel}<section class="pokegram-detail-panel pokegram-group-chat-panel"><header><span class="pokegram-panel-icon" aria-hidden="true">▤</span><div><strong>CHAT DO GRUPO</strong><small>Converse com sua guilda</small></div></header><div class="pokegram-channel pokegram-group-chat"><div id="pokegram-messages" class="pokegram-messages" data-pg-feed="group:${selectedGroup.id}"></div><form data-pg-form="send-message" data-pg-channel="groups" data-pg-group-id="${selectedGroup.id}"><input name="message" maxlength="400" autocomplete="off" placeholder="Escreva para o grupo..." aria-label="Mensagem do grupo ${this.escapePokegramHtml(selectedGroup.name)}" required /><button type="submit" aria-label="Enviar mensagem">➤</button></form></div></section></div>`;
+      this.renderPokegramMessages(`group:${selectedGroup.id}`);
+      return;
+    }
+
+    const groupCards = this.pokegramGroups.length
+      ? this.pokegramGroups.map((group) => `<button type="button" class="pokegram-group-card" data-pg-action="select-group" data-group-id="${group.id}"><span class="pokegram-group-emblem" aria-hidden="true">◈</span><span class="pokegram-group-card-copy"><strong>${this.escapePokegramHtml(group.name)}</strong><small>${group.memberCount} membro(s) · ${group.role === 'OWNER' ? 'LÍDER' : 'MEMBRO'}</small></span><span class="pokegram-group-arrow" aria-hidden="true">›</span></button>`).join('')
+      : '<div class="pokegram-no-groups"><span aria-hidden="true">◈</span><strong>Nenhum grupo ainda</strong><small>Crie um grupo ou aceite um convite para começar.</small></div>';
+    content.innerHTML = `<div class="pokegram-group-browser"><section class="pokegram-create-card"><header><span class="pokegram-panel-icon" aria-hidden="true">＋</span><div><strong>CRIAR GRUPO</strong><small>Reúna sua guilda em um só lugar</small></div></header><form data-pg-form="create-group" class="pokegram-create-group"><input id="pokegram-group-name" name="name" maxlength="32" placeholder="Nome do grupo" aria-label="Nome do grupo" required /><button type="submit">CRIAR</button></form></section><section class="pokegram-group-directory"><header><div><strong>SEUS GRUPOS</strong><small>Escolha um grupo para abrir</small></div><span>${this.pokegramGroups.length}</span></header><div class="pokegram-group-list">${groupCards}</div></section></div>`;
   }
 
   private renderPokegramInbox(content: HTMLElement) {
@@ -2192,6 +2318,13 @@ class RouteScene extends Phaser.Scene {
     if (!this.account || this.pokegramActionBusy) return;
     const action = button.dataset.pgAction;
     try {
+      if (action === 'back-groups') {
+        this.pokegramSelectedGroupId = null;
+        this.pokegramMembers = [];
+        this.pokegramInviteResults = [];
+        this.renderPokegram();
+        return;
+      }
       if (action === 'select-group') {
         const groupId = Number(button.dataset.groupId);
         if (!Number.isSafeInteger(groupId) || groupId <= 0) return;
@@ -2201,6 +2334,21 @@ class RouteScene extends Phaser.Scene {
         this.pokegramMembers = members;
         this.renderPokegram();
         void this.refreshPokegramMessages();
+        return;
+      }
+      if (action === 'delete-group') {
+        const groupId = Number(button.dataset.groupId);
+        const group = this.pokegramGroups.find((item) => item.id === groupId);
+        if (!group || group.role !== 'OWNER') return;
+        if (!await this.confirmPokegramGroupDeletion(group.name)) return;
+        this.pokegramActionBusy = true;
+        await pokegramApi.deleteGroup(groupId);
+        this.pokegramMessages.delete(`group:${groupId}`);
+        this.pokegramSelectedGroupId = null;
+        this.pokegramMembers = [];
+        this.pokegramInviteResults = [];
+        await this.refreshPokegram(true);
+        this.setPokegramStatus(`Grupo ${group.name} excluído.`, 'success');
         return;
       }
       this.pokegramActionBusy = true;
@@ -2230,6 +2378,250 @@ class RouteScene extends Phaser.Scene {
     } finally {
       this.pokegramActionBusy = false;
     }
+  }
+
+  private async refreshPookpe(showStatus: boolean) {
+    if (!this.account || this.pookpeLoading) return;
+    this.pookpeLoading = true;
+    try {
+      const [market, mine, account, storage, inventory] = await Promise.all([
+        pookpeApi.listings(this.pookpeKindFilter === 'ALL' ? undefined : this.pookpeKindFilter),
+        pookpeApi.mine(),
+        authApi.me(),
+        battleApi.getPokemonStorage(),
+        battleApi.getInventory(),
+      ]);
+      if (this.account?.trainerId !== account.account.trainerId) return;
+      this.pookpeListings = market.listings;
+      this.pookpeMine = mine.listings;
+      this.account = account.account;
+      this.money = account.account.money;
+      this.playerTeam = storage.team.sort((a, b) => a.slot_position - b.slot_position);
+      this.pookpeStoredPokemon = storage.stored;
+      this.playerTeam.forEach((pokemon) => ensurePokemonMoves(pokemon));
+      this.inventoryItems = inventory;
+      this.loadMoney();
+      this.updateAccountControls();
+      this.renderPartyIndicator();
+      this.renderPookpe();
+      if (showStatus) this.setPookpeStatus('Feira atualizada.');
+    } catch (error) {
+      this.setPookpeStatus(error instanceof Error ? error.message : 'Não foi possível carregar a feira.', 'error');
+    } finally {
+      this.pookpeLoading = false;
+    }
+  }
+
+  private setPookpeStatus(message: string, kind: 'success' | 'error' | null = null) {
+    const status = document.getElementById('pookpe-status');
+    if (!status) return;
+    status.textContent = message;
+    status.classList.toggle('is-success', kind === 'success');
+    status.classList.toggle('is-error', kind === 'error');
+  }
+
+  private renderPookpe() {
+    const content = document.getElementById('pookpe-content');
+    if (!content) return;
+    document.querySelectorAll<HTMLButtonElement>('[data-pookpe-page]').forEach((button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.pookpePage === this.pookpePage));
+    });
+    if (!this.account) {
+      content.innerHTML = '<div class="pookpe-empty-state"><strong>Entre na sua conta</strong><span>Compre e anuncie produtos na feira de treinadores.</span></div>';
+      this.setPookpeStatus('Entre na sua conta para usar o Pookpe.', 'error');
+      return;
+    }
+    if (this.pookpePage === 'sell') this.renderPookpeSell(content);
+    else this.renderPookpeListings(content, this.pookpePage === 'mine' ? this.pookpeMine : this.pookpeListings);
+  }
+
+  private renderPookpeListings(content: HTMLElement, listings: PookpeListing[]) {
+    const mine = this.pookpePage === 'mine';
+    const filters = ['ALL', 'ITEM', 'TM', 'HM', 'POKEMON'] as const;
+    const filterNames: Record<typeof filters[number], string> = {
+      ALL: 'TUDO', ITEM: 'ITENS', TM: 'TMs', HM: 'HMs', POKEMON: 'POKÉMON',
+    };
+    const filterBar = mine ? '' : `<label class="pookpe-filter-label" for="pookpe-filter">CATEGORIA</label><select id="pookpe-filter" data-pookpe-filter>${filters.map((kind) => `<option value="${kind}"${this.pookpeKindFilter === kind ? ' selected' : ''}>${filterNames[kind]}</option>`).join('')}</select>`;
+    const cards = listings.map((listing) => {
+      const isPokemon = listing.kind === 'POKEMON' && listing.pokemon;
+      const title = isPokemon ? listing.pokemon!.name : listing.item?.name ?? 'Item';
+      const sprite = isPokemon ? listing.pokemon!.sprite : itemSpriteUrl(title);
+      const subtitle = isPokemon
+        ? `Nv. ${listing.pokemon!.level} · HP ${listing.pokemon!.hp}/${listing.pokemon!.maxHp}`
+        : `Quantidade: ${listing.item?.quantity ?? 1}`;
+      const typeLabel = listing.kind === 'POKEMON' ? 'POKÉMON' : listing.kind === 'TM' || listing.kind === 'HM' ? listing.kind : 'ITEM';
+      const action = mine
+        ? `<button type="button" data-pookpe-action="cancel" data-listing-id="${listing.id}">RETIRAR</button>`
+        : `<button type="button" data-pookpe-action="buy" data-listing-id="${listing.id}">COMPRAR</button>`;
+      return `<article class="pookpe-listing-card"><div class="pookpe-product-art">${sprite ? `<img src="${this.escapePokegramHtml(sprite)}" alt="" loading="lazy" />` : '<span aria-hidden="true">◇</span>'}</div><div class="pookpe-product-copy"><span class="pookpe-kind">${typeLabel}</span><strong>${this.escapePokegramHtml(title)}</strong><small>${subtitle}</small><small>Por ${this.escapePokegramHtml(listing.sellerName)}</small></div><footer><strong>₽ ${new Intl.NumberFormat('pt-BR').format(listing.price)}</strong>${action}</footer></article>`;
+    }).join('');
+    const emptyText = mine ? 'Você ainda não tem ofertas ativas.' : 'Não encontramos ofertas nessa categoria.';
+    content.innerHTML = `<div class="pookpe-market-page">${mine ? '<header class="pookpe-section-heading"><strong>SUAS OFERTAS</strong><small>Produtos reservados na feira</small></header>' : `<header class="pookpe-section-heading"><strong>FEIRA DE TREINADORES</strong><small>Ofertas publicadas por outros jogadores</small></header>${filterBar}`}<div class="pookpe-listing-list">${cards || `<div class="pookpe-empty-state"><strong>${emptyText}</strong><span>${mine ? 'Anuncie um item ou Pokémon pela aba Vender.' : 'Tente outra categoria ou volte mais tarde.'}</span></div>`}</div></div>`;
+  }
+
+  private renderPookpeSell(content: HTMLElement) {
+    const inventory = this.inventoryItems.filter((item) => item.quantity > 0);
+    const pokemon = [
+      ...this.playerTeam.filter((member) => !member.is_active),
+      ...this.pookpeStoredPokemon,
+    ];
+    const itemOptions = inventory.map((item) => {
+      const kind = tmHmKind(item);
+      const prefix = kind ? `${kind} · ` : 'ITEM · ';
+      return `<option value="item:${item.id}" data-quantity="${item.quantity}">${prefix}${this.escapePokegramHtml(item.name)} · x${item.quantity}</option>`;
+    }).join('');
+    const pokemonOptions = pokemon.map((member) => `<option value="pokemon:${member.id}">POKÉMON · ${this.escapePokegramHtml(member.nickname)} · Nv. ${member.level}${member.is_in_box ? ' · NO PC' : ''}</option>`).join('');
+    content.innerHTML = `<div class="pookpe-sell-page"><header class="pookpe-section-heading"><strong>ANUNCIAR NA FEIRA</strong><small>O produto fica reservado até vender ou você retirar a oferta.</small></header><form data-pookpe-form="create-listing" class="pookpe-sell-form"><label for="pookpe-asset">O QUE VOCÊ VAI VENDER?</label><select id="pookpe-asset" name="asset" data-pookpe-asset required><option value="">Escolha um item ou Pokémon</option>${itemOptions ? `<optgroup label="Itens, TMs e HMs">${itemOptions}</optgroup>` : ''}${pokemonOptions ? `<optgroup label="Pokémon disponíveis">${pokemonOptions}</optgroup>` : ''}</select><div class="pookpe-form-row" data-pookpe-quantity-wrap><label for="pookpe-quantity">QUANTIDADE</label><input id="pookpe-quantity" name="quantity" type="number" min="1" max="999" value="1" required /></div><label for="pookpe-price">PREÇO TOTAL</label><div class="pookpe-price-field"><span>₽</span><input id="pookpe-price" name="price" type="number" min="1" max="2000000000" step="1" placeholder="0" required /></div><button type="submit" ${!inventory.length && !pokemon.length ? 'disabled' : ''}>PUBLICAR OFERTA</button><p>O preço é pelo lote anunciado. A transferência é feita automaticamente quando outro jogador compra.</p></form>${!inventory.length && !pokemon.length ? '<div class="pookpe-empty-state"><strong>Nada disponível para anunciar</strong><span>Seus itens, TMs, HMs e Pokémon aparecerão aqui.</span></div>' : ''}</div>`;
+    const asset = content.querySelector<HTMLSelectElement>('[data-pookpe-asset]');
+    if (asset) this.updatePookpeQuantityControl(asset);
+  }
+
+  private updatePookpeQuantityControl(asset: HTMLSelectElement) {
+    const wrapper = document.querySelector<HTMLElement>('#pookpe-content [data-pookpe-quantity-wrap]');
+    const quantity = document.getElementById('pookpe-quantity') as HTMLInputElement | null;
+    if (!wrapper || !quantity) return;
+    const option = asset.selectedOptions[0];
+    const selectedPokemon = asset.value.startsWith('pokemon:');
+    wrapper.hidden = selectedPokemon || !asset.value.startsWith('item:');
+    if (!wrapper.hidden) {
+      const max = Number(option?.dataset.quantity) || 1;
+      quantity.max = String(max);
+      if (Number(quantity.value) > max || Number(quantity.value) < 1) quantity.value = '1';
+    }
+  }
+
+  private async handlePookpeSubmit(form: HTMLFormElement) {
+    if (!this.account || this.pookpeActionBusy) return;
+    const data = new FormData(form);
+    const selection = String(data.get('asset') ?? '');
+    const [assetType, assetIdText] = selection.split(':');
+    const assetId = Number(assetIdText);
+    const price = Number(data.get('price'));
+    const quantity = Number(data.get('quantity') ?? 1);
+    if (!Number.isSafeInteger(assetId) || assetId <= 0 || (assetType !== 'item' && assetType !== 'pokemon')) {
+      this.setPookpeStatus('Escolha um item ou Pokémon para anunciar.', 'error');
+      return;
+    }
+    if (!Number.isSafeInteger(price) || price < 1) {
+      this.setPookpeStatus('Informe um preço inteiro maior que zero.', 'error');
+      return;
+    }
+    this.pookpeActionBusy = true;
+    this.setPookpeStatus('Publicando oferta...');
+    try {
+      const result = await pookpeApi.createListing({
+        ...(assetType === 'item' ? { itemId: assetId, quantity } : { pokemonId: assetId }),
+        price,
+      });
+      this.pookpePage = 'mine';
+      await this.refreshPookpe(true);
+      this.setPookpeStatus(result.message, 'success');
+    } catch (error) {
+      this.setPookpeStatus(error instanceof Error ? error.message : 'Não foi possível publicar a oferta.', 'error');
+    } finally {
+      this.pookpeActionBusy = false;
+    }
+  }
+
+  private async handlePookpeAction(button: HTMLButtonElement) {
+    if (!this.account || this.pookpeActionBusy) return;
+    const listingId = Number(button.dataset.listingId);
+    if (!Number.isSafeInteger(listingId) || listingId <= 0) return;
+    this.pookpeActionBusy = true;
+    try {
+      if (button.dataset.pookpeAction === 'buy') {
+        this.setPookpeStatus('Concluindo compra...');
+        const result = await pookpeApi.buy(listingId);
+        await this.refreshPookpe(true);
+        this.setPookpeStatus(`${result.message} Total: ₽ ${new Intl.NumberFormat('pt-BR').format(result.price)}.`, 'success');
+      } else if (button.dataset.pookpeAction === 'cancel') {
+        const result = await pookpeApi.cancel(listingId);
+        await this.refreshPookpe(true);
+        this.setPookpeStatus(result.message, 'success');
+      }
+    } catch (error) {
+      this.setPookpeStatus(error instanceof Error ? error.message : 'Não foi possível concluir essa ação.', 'error');
+    } finally {
+      this.pookpeActionBusy = false;
+    }
+  }
+
+  private confirmPokegramGroupDeletion(groupName: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const overlay = document.createElement('div');
+      overlay.className = 'pokegram-confirm-overlay';
+      overlay.setAttribute('role', 'presentation');
+      const dialog = document.createElement('section');
+      dialog.className = 'pokegram-confirm-dialog';
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-labelledby', 'pokegram-confirm-title');
+      dialog.tabIndex = -1;
+
+      const header = document.createElement('header');
+      const icon = document.createElement('span');
+      icon.className = 'pokegram-confirm-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = '!';
+      const heading = document.createElement('div');
+      const title = document.createElement('strong');
+      title.id = 'pokegram-confirm-title';
+      title.textContent = 'EXCLUIR GRUPO?';
+      const subtitle = document.createElement('small');
+      subtitle.textContent = 'Esta ação não pode ser desfeita.';
+      heading.append(title, subtitle);
+      header.append(icon, heading);
+
+      const message = document.createElement('p');
+      message.append('Deseja excluir o grupo ');
+      const name = document.createElement('strong');
+      name.textContent = `“${groupName}”`;
+      message.append(name, ' e apagar suas mensagens, convites e desafios?');
+
+      const actions = document.createElement('footer');
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'pokegram-confirm-cancel';
+      cancel.textContent = 'CANCELAR';
+      const confirm = document.createElement('button');
+      confirm.type = 'button';
+      confirm.className = 'pokegram-confirm-delete';
+      confirm.textContent = 'EXCLUIR GRUPO';
+      actions.append(cancel, confirm);
+      dialog.append(header, message, actions);
+      overlay.append(dialog);
+
+      let settled = false;
+      const finish = (accepted: boolean) => {
+        if (settled) return;
+        settled = true;
+        document.removeEventListener('keydown', onKeyDown, true);
+        overlay.remove();
+        previousFocus?.focus();
+        resolve(accepted);
+      };
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          finish(false);
+        } else if (event.key === 'Tab') {
+          event.preventDefault();
+          const focusOrder = event.shiftKey ? [confirm, cancel] : [cancel, confirm];
+          const current = focusOrder.indexOf(document.activeElement as HTMLButtonElement);
+          focusOrder[(current + 1) % focusOrder.length].focus();
+        }
+      };
+      cancel.addEventListener('click', () => finish(false));
+      confirm.addEventListener('click', () => finish(true));
+      overlay.addEventListener('click', (event) => {
+        if (event.target === overlay) finish(false);
+      });
+      document.addEventListener('keydown', onKeyDown, true);
+      document.body.append(overlay);
+      cancel.focus();
+    });
   }
 
   private setPokebankStatus(message: string, kind: 'success' | 'error' | null = null) {
@@ -2589,7 +2981,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   update() {
-    if (this.changingMap || !this.gameStarted || this.menuOpen || this.inventoryOpen || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
+    if (this.changingMap || !this.gameStarted || this.menuOpen || this.inventoryOpen || this.storageOpen || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
     if (this.waitForMovementRelease) {
       if (this.isMovementKeyDown()) return;
       this.waitForMovementRelease = false;
@@ -3108,7 +3500,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private interact() {
-    if (this.changingMap || !this.gameStarted || this.menuOpen || this.starterModalOpen || this.battleOpen || this.battleOverlay.isOpen()) return;
+    if (this.changingMap || !this.gameStarted || this.menuOpen || this.starterModalOpen || this.storageOpen || this.battleOpen || this.battleOverlay.isOpen()) return;
     if (this.healConfirmBox) {
       this.resolveHealConfirmChoice();
       return;
@@ -3238,14 +3630,7 @@ class RouteScene extends Phaser.Scene {
             this.showHealConfirmDialog();
           }
         } else if (target === 'PC') {
-          const teamCount = this.playerTeam.length;
-          const healthyCount = this.playerTeam.filter((p) => p.current_hp > 0).length;
-          this.showMessage(
-            'PC DO CENTRO POKÉMON',
-            teamCount > 0
-              ? `Sistema de Armazenamento Pokémon conectado! Equipe atual: ${teamCount} Pokémon (${healthyCount} prontos para batalha).`
-              : 'Sistema de Armazenamento Pokémon conectado! Nenhum Pokémon registrado na equipe ainda.'
-          );
+          void this.openPokemonStorage();
         } else if (target === 'PLANT') {
           this.showMessage(
             'CENTRO POKÉMON',
@@ -3731,7 +4116,9 @@ class RouteScene extends Phaser.Scene {
           : Promise.resolve(),
       ]);
       this.playerTeam = healRes.team.sort((a, b) => a.slot_position - b.slot_position).slice(0, 6);
-      await this.refreshPartyIndicator();
+      // A resposta da cura já contém o time inteiro atualizado. Não faça uma
+      // segunda leitura concorrente que possa substituir esses HPs por dados antigos.
+      this.renderPartyIndicator();
       healingBanner.destroy(true);
       this.pokecenterHealing = false;
       this.showMessage(
@@ -3896,12 +4283,262 @@ class RouteScene extends Phaser.Scene {
     }
   }
 
-  private openInventory() {
+  private async openPokemonStorage() {
+    if (this.changingMap || this.battleOpen || this.inventoryOpen || this.storageOpen) return;
+    this.resetMovementKeys();
+    this.stopPlayer();
+    const screen = document.getElementById('storage-screen');
+    if (!screen) return;
+    this.storageOpen = true;
+    this.storageBoxNumber = 1;
+    this.selectedStoragePokemon = null;
+    screen.hidden = false;
+    this.setPokemonStorageStatus('Conectando ao sistema de armazenamento…');
+    try {
+      const state = await battleApi.getPokemonStorage();
+      this.storageTeam = state.team.sort((a, b) => a.slot_position - b.slot_position);
+      this.storedPokemon = state.stored;
+      this.renderPokemonStorage();
+      this.setPokemonStorageStatus('Pokémon armazenados nas boxes ficam salvos na sua conta.');
+    } catch (error) {
+      this.storageTeam = [...this.playerTeam];
+      this.storedPokemon = [];
+      this.renderPokemonStorage();
+      this.setPokemonStorageStatus(error instanceof Error ? error.message : 'Não foi possível carregar as boxes.');
+    }
+  }
+
+  private closePokemonStorage() {
+    const screen = document.getElementById('storage-screen');
+    if (!this.storageOpen || !screen) return;
+    this.storageOpen = false;
+    screen.hidden = true;
+    this.selectedStoragePokemon = null;
+    this.resetMovementKeys();
+  }
+
+  private setPokemonStorageStatus(message: string, isError = false) {
+    const status = document.getElementById('storage-status');
+    if (!status) return;
+    status.textContent = message;
+    status.classList.toggle('is-error', isError);
+  }
+
+  private beginStorageDrag(event: PointerEvent) {
+    if (this.storageBusy || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    const target = event.target as HTMLElement;
+    const teamCard = target.closest<HTMLButtonElement>('[data-storage-team-id]');
+    const boxCard = target.closest<HTMLButtonElement>('[data-storage-box-id]');
+    const card = teamCard ?? boxCard;
+    const id = Number(teamCard?.dataset.storageTeamId ?? boxCard?.dataset.storageBoxId);
+    if (!card || !Number.isInteger(id) || id <= 0) return;
+    this.storageDrag = {
+      id,
+      source: teamCard ? 'team' : 'box',
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      active: false,
+    };
+  }
+
+  private updateStorageDrag(event: PointerEvent) {
+    const drag = this.storageDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag.active && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) >= 9) {
+      drag.active = true;
+      const selector = drag.source === 'team' ? `[data-storage-team-id="${drag.id}"]` : `[data-storage-box-id="${drag.id}"]`;
+      document.querySelector(selector)?.classList.add('is-dragging');
+    }
+    if (!drag.active) return;
+    document.querySelectorAll('#storage-party-panel, #storage-box-panel').forEach((panel) => panel.classList.remove('is-drop-target'));
+    const hovered = document.elementFromPoint(event.clientX, event.clientY);
+    const dropPanel = drag.source === 'team'
+      ? hovered?.closest('#storage-box-panel')
+      : hovered?.closest('#storage-party-panel');
+    dropPanel?.classList.add('is-drop-target');
+  }
+
+  private async finishStorageDrag(event: PointerEvent) {
+    const drag = this.storageDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    this.storageDrag = null;
+    document.querySelectorAll('.storage-pokemon-card, .storage-box-slot, #storage-party-panel, #storage-box-panel')
+      .forEach((node) => node.classList.remove('is-dragging', 'is-drop-target'));
+    if (!drag.active) return;
+    event.preventDefault();
+    this.suppressStorageClick = true;
+    window.setTimeout(() => { this.suppressStorageClick = false; }, 0);
+    const hovered = document.elementFromPoint(event.clientX, event.clientY);
+    const droppedInBox = drag.source === 'team' && Boolean(hovered?.closest('#storage-box-panel'));
+    const droppedInTeam = drag.source === 'box' && Boolean(hovered?.closest('#storage-party-panel'));
+    if (!droppedInBox && !droppedInTeam) return;
+    const pokemon = drag.source === 'team'
+      ? this.storageTeam.find((member) => member.id === drag.id)
+      : this.storedPokemon.find((member) => member.id === drag.id);
+    if (pokemon) await this.transferStoragePokemon(pokemon, drag.source);
+  }
+
+  private cancelStorageDrag() {
+    this.storageDrag = null;
+    document.querySelectorAll('.storage-pokemon-card, .storage-box-slot, #storage-party-panel, #storage-box-panel')
+      .forEach((node) => node.classList.remove('is-dragging', 'is-drop-target'));
+  }
+
+  private renderPokemonStorage() {
+    const teamList = document.getElementById('storage-team-list');
+    const boxGrid = document.getElementById('storage-box-grid');
+    const detail = document.getElementById('storage-detail');
+    const action = document.getElementById('storage-action') as HTMLButtonElement | null;
+    const title = document.getElementById('storage-box-title');
+    const teamCount = document.getElementById('storage-team-count');
+    const previousBox = document.getElementById('storage-box-prev') as HTMLButtonElement | null;
+    const nextBox = document.getElementById('storage-box-next') as HTMLButtonElement | null;
+    if (!teamList || !boxGrid || !detail || !action) return;
+
+    const maxBox = Math.max(1, ...this.storedPokemon.map((pokemon) => pokemon.box_number ?? 1));
+    if (this.storageBoxNumber > maxBox) this.storageBoxNumber = maxBox;
+    if (title) title.textContent = `BOX ${this.storageBoxNumber}`;
+    if (teamCount) teamCount.textContent = `${this.storageTeam.length} / 6`;
+    if (previousBox) previousBox.disabled = this.storageBoxNumber <= 1;
+    if (nextBox) nextBox.disabled = this.storageBoxNumber >= maxBox;
+
+    teamList.replaceChildren();
+    this.storageTeam.forEach((pokemon) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `storage-pokemon-card${this.selectedStoragePokemon?.pokemon.id === pokemon.id ? ' is-selected' : ''}`;
+      card.dataset.storageTeamId = String(pokemon.id);
+      card.setAttribute('aria-pressed', String(this.selectedStoragePokemon?.pokemon.id === pokemon.id));
+      const sprite = document.createElement('img');
+      sprite.src = pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url;
+      sprite.alt = '';
+      sprite.draggable = false;
+      const copy = document.createElement('span');
+      copy.className = 'storage-pokemon-copy';
+      const name = document.createElement('strong');
+      name.textContent = pokemon.nickname;
+      const info = document.createElement('small');
+      info.textContent = `Nv. ${pokemon.level} · HP ${pokemon.current_hp}/${pokemon.max_hp}`;
+      copy.append(name, info);
+      const state = document.createElement('b');
+      state.className = pokemon.is_active ? 'is-active' : '';
+      state.textContent = pokemon.is_active ? 'ATIVO' : 'TIME';
+      card.append(sprite, copy, state);
+      teamList.append(card);
+    });
+
+    boxGrid.replaceChildren();
+    const pokemonByPosition = new Map(
+      this.storedPokemon
+        .filter((pokemon) => (pokemon.box_number ?? 1) === this.storageBoxNumber)
+        .map((pokemon) => [pokemon.box_position ?? 1, pokemon] as const)
+    );
+    for (let position = 1; position <= 30; position += 1) {
+      const pokemon = pokemonByPosition.get(position);
+      if (!pokemon) {
+        const empty = document.createElement('div');
+        empty.className = 'storage-box-slot is-empty';
+        empty.setAttribute('aria-label', `Espaço vazio ${position}`);
+        boxGrid.append(empty);
+        continue;
+      }
+      const slot = document.createElement('button');
+      slot.type = 'button';
+      slot.className = `storage-box-slot${this.selectedStoragePokemon?.pokemon.id === pokemon.id ? ' is-selected' : ''}`;
+      slot.dataset.storageBoxId = String(pokemon.id);
+      slot.title = `${pokemon.nickname} · Nv. ${pokemon.level} · HP ${pokemon.current_hp}/${pokemon.max_hp}`;
+      slot.setAttribute('aria-pressed', String(this.selectedStoragePokemon?.pokemon.id === pokemon.id));
+      const sprite = document.createElement('img');
+      sprite.src = pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url;
+      sprite.alt = pokemon.nickname;
+      sprite.draggable = false;
+      const name = document.createElement('span');
+      name.textContent = pokemon.nickname;
+      slot.append(sprite, name);
+      boxGrid.append(slot);
+    }
+
+    detail.replaceChildren();
+    const detailLabel = document.createElement('span');
+    detailLabel.className = 'storage-detail-label';
+    detailLabel.textContent = 'DADOS DO POKÉMON';
+    detail.append(detailLabel);
+    if (!this.selectedStoragePokemon) {
+      const empty = document.createElement('div');
+      empty.className = 'storage-detail-empty';
+      empty.textContent = 'Selecione um Pokémon para ver os dados.';
+      detail.append(empty);
+      action.disabled = true;
+      action.textContent = 'SELECIONE UM POKÉMON';
+      return;
+    }
+    const { pokemon, source } = this.selectedStoragePokemon;
+    const image = document.createElement('img');
+    image.className = 'storage-detail-sprite';
+    image.src = pokemon.species.sprite_front_url || pokemon.species.sprite_icon_url;
+    image.alt = pokemon.nickname;
+    image.draggable = false;
+    const name = document.createElement('strong');
+    name.className = 'storage-detail-name';
+    name.textContent = pokemon.nickname;
+    const species = document.createElement('span');
+    species.className = 'storage-detail-species';
+    species.textContent = `#${String(pokemon.species.pokedex_number).padStart(3, '0')} ${pokemon.species.name} · Nv. ${pokemon.level}`;
+    const hp = document.createElement('span');
+    hp.className = 'storage-detail-hp';
+    hp.textContent = `HP ${pokemon.current_hp} / ${pokemon.max_hp}`;
+    const types = createPokemonTypeBadges(pokemon.species.type_primary, pokemon.species.type_secondary);
+    types.classList.add('storage-detail-types');
+    detail.append(image, name, species, hp, types);
+    action.disabled = this.storageBusy || (source === 'team' ? this.storageTeam.length <= 1 : this.storageTeam.length >= 6);
+    action.textContent = source === 'team' ? 'GUARDAR NA BOX' : 'RETIRAR PARA O TIME';
+  }
+
+  private async moveSelectedStoragePokemon() {
+    if (this.storageBusy || !this.selectedStoragePokemon) return;
+    const { pokemon, source } = this.selectedStoragePokemon;
+    await this.transferStoragePokemon(pokemon, source);
+  }
+
+  private async transferStoragePokemon(pokemon: PlayerPokemon, source: 'team' | 'box') {
+    if (this.storageBusy) return;
+    this.storageBusy = true;
+    const action = document.getElementById('storage-action') as HTMLButtonElement | null;
+    if (action) action.disabled = true;
+    this.setPokemonStorageStatus(source === 'team' ? `Guardando ${pokemon.nickname}…` : `Retirando ${pokemon.nickname} da box…`);
+    try {
+      const state = source === 'team'
+        ? await battleApi.storePokemon(pokemon.id)
+        : await battleApi.retrievePokemon(pokemon.id);
+      this.storageTeam = state.team.sort((a, b) => a.slot_position - b.slot_position);
+      this.storedPokemon = state.stored;
+      this.playerTeam = [...this.storageTeam];
+      if (source === 'team') {
+        this.storageBoxNumber = this.storedPokemon.find((member) => member.id === pokemon.id)?.box_number ?? this.storageBoxNumber;
+      }
+      this.playerTeam.forEach(ensurePokemonMoves);
+      this.selectedStoragePokemon = null;
+      this.renderPartyIndicator();
+      this.renderPokemonStorage();
+      this.setPokemonStorageStatus(source === 'team' ? `${pokemon.nickname} foi guardado na Box.` : `${pokemon.nickname} voltou para o time.`);
+    } catch (error) {
+      this.setPokemonStorageStatus(error instanceof Error ? error.message : 'Não foi possível atualizar o armazenamento.', true);
+    } finally {
+      this.storageBusy = false;
+      this.renderPokemonStorage();
+    }
+  }
+
+  private openInventory(fromPokecell = false) {
     if (this.changingMap || !this.inventoryScreen) return;
     this.resetMovementKeys();
     this.stopPlayer();
+    this.inventoryOpenedFromPokecell = fromPokecell;
     this.inventoryOpen = true;
     this.inventoryScreen.hidden = false;
+    const pokecellBack = document.getElementById('inventory-pokecell-back');
+    if (pokecellBack) pokecellBack.hidden = !fromPokecell;
     const location = document.getElementById('inventory-location');
     if (location) location.textContent = LOCATIONS[this.location].title;
     const title = document.getElementById('inventory-title');
@@ -3940,6 +4577,9 @@ class RouteScene extends Phaser.Scene {
     const nonTm = this.inventoryItems.filter((item) => !tmHmKind(item));
     const isBall = (item: InventoryItem) => item.category === 'POKEBALL';
     const isMedicine = (item: InventoryItem) => item.category === 'POTION' || item.category === 'STATUS';
+    const tmItems = this.inventoryItems
+      .map((item) => ({ item, kind: tmHmKind(item) }))
+      .filter((entry): entry is { item: InventoryItem; kind: 'TM' | 'HM' } => entry.kind !== null);
     const exits: InventoryViewContext['exits'] = {};
     for (const [side, exit] of Object.entries(EXITS[this.location] ?? {})) {
       if (exit) exits[side as Side] = LOCATIONS[exit.location]?.title ?? exit.location;
@@ -3961,10 +4601,9 @@ class RouteScene extends Phaser.Scene {
         { id: 'balls', name: 'POKÉ BOLAS', icon: 'ball', items: nonTm.filter(isBall) },
         { id: 'medicine', name: 'MEDICINA', icon: 'med', items: nonTm.filter(isMedicine) },
         { id: 'other', name: 'ITENS', icon: 'bag', items: nonTm.filter((item) => !isBall(item) && !isMedicine(item)) },
+        { id: 'tmhm', name: 'TMs / HMs', icon: 'tm', items: tmItems.map(({ item }) => item) },
       ],
-      tmItems: this.inventoryItems
-        .map((item) => ({ item, kind: tmHmKind(item) }))
-        .filter((entry): entry is { item: InventoryItem; kind: 'TM' | 'HM' } => entry.kind !== null),
+      tmItems,
       dexIds,
       discovered: this.discoveredPokemon,
       badges: BADGES,
@@ -4050,6 +4689,23 @@ class RouteScene extends Phaser.Scene {
       });
       subTabs.append(btn);
     }
+    if (this.teamSubTab === 'summary') {
+      const reorderButton = document.createElement('button');
+      reorderButton.type = 'button';
+      reorderButton.className = `team-subtab${this.teamReorderMode ? ' is-active' : ''}`;
+      reorderButton.setAttribute('aria-pressed', String(this.teamReorderMode));
+      reorderButton.textContent = this.teamReorderMode ? 'Concluir ordem' : 'Organizar';
+      reorderButton.addEventListener('click', () => {
+        this.playButtonClick();
+        this.teamReorderMode = !this.teamReorderMode;
+        this.teamReorderSelectionId = null;
+        this.teamReorderNotice = this.teamReorderMode
+          ? 'Clique em um Pokémon e depois no destino para trocar as posições.'
+          : '';
+        this.renderInventoryTab();
+      });
+      subTabs.append(reorderButton);
+    }
 
     headerRow.append(titleEl, subTabs);
     if (this.teamSubTab === 'summary') content.append(headerRow);
@@ -4090,75 +4746,48 @@ class RouteScene extends Phaser.Scene {
       teamGrid.className = 'inventory-team-grid';
       const reorderHint = document.createElement('p');
       reorderHint.className = 'team-reorder-hint';
-      reorderHint.textContent = this.teamReorderNotice || 'Arraste um Pokémon sobre outro para trocar a ordem do time.';
+      reorderHint.textContent = this.teamReorderNotice || 'Use Organizar e clique em dois Pokémon para trocar a ordem.';
       content.append(reorderHint);
-      let pointerDrag: { pokemonId: number; pointerId: number; startX: number; startY: number; active: boolean } | null = null;
-      const clearPointerDrag = () => {
-        teamGrid.querySelectorAll('.is-dragging, .is-drop-target').forEach((card) => {
-          card.classList.remove('is-dragging', 'is-drop-target');
-        });
-        pointerDrag = null;
-      };
-      const cardAtPointer = (event: PointerEvent) =>
-        document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('.inventory-team-card') ?? null;
-      teamGrid.addEventListener('pointermove', (event) => {
-        if (!pointerDrag || event.pointerId !== pointerDrag.pointerId) return;
-        if (!pointerDrag.active) {
-          const moved = Math.hypot(event.clientX - pointerDrag.startX, event.clientY - pointerDrag.startY);
-          if (moved < 8) return;
-          pointerDrag.active = true;
-          teamGrid.querySelector(`[data-team-pokemon-id="${pointerDrag.pokemonId}"]`)?.classList.add('is-dragging');
-        }
-        event.preventDefault();
-        teamGrid.querySelectorAll('.is-drop-target').forEach((card) => card.classList.remove('is-drop-target'));
-        const target = cardAtPointer(event);
-        if (target?.dataset.teamPokemonId !== String(pointerDrag.pokemonId)) target?.classList.add('is-drop-target');
-      });
-      teamGrid.addEventListener('pointerup', (event) => {
-        if (!pointerDrag || event.pointerId !== pointerDrag.pointerId) return;
-        const drag = pointerDrag;
-        const target = drag.active ? cardAtPointer(event) : null;
-        const targetId = Number(target?.dataset.teamPokemonId);
-        clearPointerDrag();
-        if (!drag.active) return;
-        this.suppressTeamCardClick = true;
-        window.setTimeout(() => { this.suppressTeamCardClick = false; }, 80);
-        if (Number.isInteger(targetId) && targetId > 0 && targetId !== drag.pokemonId) {
-          void this.moveTeamPokemon(drag.pokemonId, targetId);
-        }
-      });
-      teamGrid.addEventListener('pointercancel', clearPointerDrag);
 
       this.playerTeam.forEach((pokemon) => {
         const isSelected = pokemon.id === selected.id;
         const row = document.createElement('div');
-        row.className = `inventory-pokemon-row inventory-team-card${isSelected ? ' is-selected' : ''}`;
+        const isReorderSource = this.teamReorderSelectionId === pokemon.id;
+        row.className = `inventory-pokemon-row inventory-team-card${isSelected ? ' is-selected' : ''}${isReorderSource ? ' is-reorder-source' : ''}`;
         row.setAttribute('role', 'button');
         row.tabIndex = 0;
         row.dataset.teamPokemonId = String(pokemon.id);
         row.setAttribute('aria-pressed', String(isSelected));
-        row.setAttribute('aria-label', `${pokemon.nickname}, nível ${pokemon.level}. Arraste para mudar a posição no time.`);
+        row.setAttribute('aria-label', `${pokemon.nickname}, nível ${pokemon.level}${this.teamReorderMode ? '. Clique para organizar a posição no time.' : ''}`);
         const selectCard = () => {
+          if (this.teamReorderMode) {
+            if (this.teamReorderSelectionId === null) {
+              this.teamReorderSelectionId = pokemon.id;
+              this.teamReorderNotice = `${pokemon.nickname} selecionado. Agora clique no Pokémon de destino.`;
+            } else if (this.teamReorderSelectionId === pokemon.id) {
+              this.teamReorderSelectionId = null;
+              this.teamReorderNotice = 'Selecione o Pokémon de origem e depois o destino.';
+            } else {
+              const sourceId = this.teamReorderSelectionId;
+              this.teamReorderSelectionId = null;
+              this.teamReorderNotice = '';
+              void this.moveTeamPokemon(sourceId, pokemon.id);
+              return;
+            }
+            this.renderInventoryTab();
+            return;
+          }
           this.playButtonClick();
           this.selectedTeamPokemonId = pokemon.id;
           this.renderInventoryTab();
         };
-        row.addEventListener('click', (event) => {
-          if (this.suppressTeamCardClick) { event.preventDefault(); return; }
-          selectCard();
-        });
+        row.addEventListener('click', selectCard);
         row.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             selectCard();
           }
         });
-        row.addEventListener('pointerdown', (event) => {
-          if (this.teamReorderPending || (event.pointerType === 'mouse' && event.button !== 0)) return;
-          pointerDrag = { pokemonId: pokemon.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, active: false };
-          row.setPointerCapture(event.pointerId);
-        });
-
         const sprite = document.createElement('img');
         sprite.src = pokemon.species.sprite_front_url || pokemon.species.sprite_icon_url;
         sprite.alt = pokemon.nickname;
@@ -4609,13 +5238,36 @@ class RouteScene extends Phaser.Scene {
   private closeInventory() {
     this.resetMovementKeys();
     this.stopPlayer();
+    const returnToPokecell = this.inventoryOpenedFromPokecell;
+    this.inventoryOpenedFromPokecell = false;
     this.inventoryOpen = false;
     if (this.inventoryScreen) this.inventoryScreen.hidden = true;
+    const pokecellBack = document.getElementById('inventory-pokecell-back');
+    if (pokecellBack) pokecellBack.hidden = true;
     if (this.returnToTitleAfterInventory) {
       this.returnToTitleAfterInventory = false;
       this.menuOpen = true;
       this.titleScreen?.classList.remove('is-hidden');
     }
+    if (returnToPokecell) this.openPokecellHome();
+  }
+
+  private openPokecellHome() {
+    const pokecell = document.getElementById('pokecell');
+    const launcher = document.getElementById('pokecell-launcher');
+    const device = document.getElementById('pokecell-device');
+    const home = device?.querySelector<HTMLElement>('.game-quick-menu');
+    if (!pokecell || !launcher || !device || !home) return;
+    this.pokecellOpen = true;
+    device.hidden = false;
+    home.hidden = false;
+    for (const screenId of ['pokebank-screen', 'pokegram-screen', 'pookpe-screen']) {
+      const screen = document.getElementById(screenId);
+      if (screen) screen.hidden = true;
+    }
+    this.stopPokegramPolling();
+    launcher.setAttribute('aria-expanded', 'true');
+    pokecell.classList.add('is-open');
   }
 
   private openBattle(speciesId?: number) {

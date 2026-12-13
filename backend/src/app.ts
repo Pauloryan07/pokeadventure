@@ -6,6 +6,7 @@ import { authRouter } from './routes/auth.routes.js';
 import { battleRouter } from './routes/battle.routes.js';
 import { resourceRouter } from './routes/resource.routes.js';
 import { pokegramRouter } from './routes/pokegram.routes.js';
+import { pookpeRouter } from './routes/pookpe.routes.js';
 
 export function createApp() {
   const app = express();
@@ -26,6 +27,9 @@ export function createApp() {
 
   app.use('/pokegram', pokegramRouter);
   app.use('/api/pokegram', pokegramRouter);
+
+  app.use('/pookpe', pookpeRouter);
+  app.use('/api/pookpe', pookpeRouter);
 
   // Aceita tanto rotas diretas (/battles/...) quanto prefixadas (/api/battles/...)
   app.use('/battles', battleRouter);

@@ -77,6 +77,11 @@ export class PokegramRepository {
     return result.insertId;
   }
 
+  async deleteGroup(groupId: number): Promise<boolean> {
+    const result = await execute('DELETE FROM pokegram_groups WHERE id = ?', [groupId]);
+    return result.changes > 0;
+  }
+
   isMember(groupId: number, trainerId: number): Promise<{ role: 'OWNER' | 'MEMBER' } | null> {
     return queryOne<{ role: 'OWNER' | 'MEMBER' }>(
       'SELECT role FROM pokegram_group_members WHERE group_id = ? AND trainer_id = ?',

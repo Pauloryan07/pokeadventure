@@ -8,6 +8,9 @@ resourceRouter.get('/species', (req, res, next) => resourceController.listSpecie
 resourceRouter.get('/moves', (req, res, next) => resourceController.listMoves(req, res, next));
 resourceRouter.use(requireAuth);
 resourceRouter.get('/team', (req, res, next) => resourceController.getTeam(req, res, next));
+resourceRouter.get('/boxes', (req, res, next) => resourceController.getPokemonStorage(req, res, next));
+resourceRouter.post('/boxes/store', (req, res, next) => resourceController.storePokemon(req, res, next));
+resourceRouter.post('/boxes/retrieve', (req, res, next) => resourceController.retrievePokemon(req, res, next));
 resourceRouter.post('/team/active', (req, res, next) => resourceController.setActivePokemon(req, res, next));
 resourceRouter.post('/team/reorder', (req, res, next) => resourceController.reorderTeam(req, res, next));
 resourceRouter.post('/team/heal', (req, res, next) => resourceController.healTeam(req, res, next));

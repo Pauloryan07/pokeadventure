@@ -28,6 +28,11 @@ export class PokegramController {
     } catch (error) { next(error); }
   }
 
+  async deleteGroup(req: Request, res: Response, next: NextFunction) {
+    try { res.json(await pokegramService.deleteGroup(parseId(req.params.id), req.auth!.trainerId)); }
+    catch (error) { next(error); }
+  }
+
   async invitePlayer(req: Request, res: Response, next: NextFunction) {
     try {
       const { trainerId } = z.object({ trainerId: z.number().int().positive() }).parse(req.body ?? {});

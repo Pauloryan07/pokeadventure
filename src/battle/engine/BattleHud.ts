@@ -34,6 +34,15 @@ function captureBallSpriteUrl(name: string): string {
   return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${aliases[slug] ?? slug}.png`;
 }
 
+function captureChanceLabel(name: string): string {
+  const normalized = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (normalized.includes('master') || normalized.includes('mestre')) return '100%';
+  if (normalized.includes('ultra')) return '11,9%';
+  if (normalized.includes('great') || normalized.includes('grande')) return '8,95%';
+  if (normalized.includes('poke')) return '5,97%';
+  return '—';
+}
+
 function capturePokemonAnimatedSpriteUrl(pokedexNumber: number): string {
   const base = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon';
   if (pokedexNumber > 386 && pokedexNumber <= 649) {
@@ -543,7 +552,6 @@ export class BattleHud {
 
   private renderCaptureOverlay(snap: ArenaHudSnapshot): string {
     const opponent = snap.opponent.pokemon;
-    const partyFull = snap.playerTeam.length >= 6;
     const ballItems = this.captureItems.filter((item) => item.quantity > 0);
     const targetSprite = getCachedOrPrimaryDisplaySprite(opponent.species.pokedex_number, {
       preferAnimated: false,
@@ -553,9 +561,9 @@ export class BattleHud {
     const selectedBall = ballItems.find((item) => item.id === this.captureSelectedItemId) ?? ballItems[0] ?? null;
     if (selectedBall && selectedBall.id !== this.captureSelectedItemId) this.captureSelectedItemId = selectedBall.id;
     const itemsHtml = ballItems.map((item) => `
-      <button type="button" class="th-capture-ball-choice${item.id === selectedBall?.id ? ' is-selected' : ''}" data-hud-action="capture-select" data-item-id="${item.id}" aria-pressed="${item.id === selectedBall?.id}" aria-label="Selecionar ${esc(item.name)}, restantes: ${item.quantity}." ${this.captureBusy || this.captureSucceeded || this.captureFled || partyFull ? 'disabled' : ''}>
+      <button type="button" class="th-capture-ball-choice${item.id === selectedBall?.id ? ' is-selected' : ''}" data-hud-action="capture-select" data-item-id="${item.id}" aria-pressed="${item.id === selectedBall?.id}" aria-label="Selecionar ${esc(item.name)}, restantes: ${item.quantity}." ${this.captureBusy || this.captureSucceeded || this.captureFled ? 'disabled' : ''}>
         <span class="th-capture-ball-icon" aria-hidden="true"><i></i><img class="th-capture-ball-sprite" src="${esc(captureBallSpriteUrl(item.name))}" alt="" draggable="false"></span>
-        <span><strong>${esc(item.name)}</strong><small>Restantes: ${item.quantity}</small></span>
+        <span><strong>${esc(item.name)}</strong><small>Captura: ${captureChanceLabel(item.name)} · Restantes: ${item.quantity}</small></span>
         <b>${item.id === selectedBall?.id ? 'SELECIONADA' : 'SELECIONAR'}</b>
       </button>
     `).join('');
@@ -581,7 +589,7 @@ export class BattleHud {
               <img class="th-capture-target-sprite" src="${esc(targetAnimatedSprite)}" data-fallback-src="${esc(targetSprite)}" alt="${esc(opponent.nickname)}" />
             </div>
             <div class="th-capture-ground"></div>
-            ${selectedBall && !this.captureBusy && !this.captureSucceeded && !this.captureFled && !partyFull ? `
+            ${selectedBall && !this.captureBusy && !this.captureSucceeded && !this.captureFled ? `
               <button type="button" class="th-capture-ball-ready" data-item-id="${selectedBall.id}" aria-label="Segure e arraste a ${esc(selectedBall.name)} até o Pokémon para lançar">
                 <span class="th-capture-ball-icon" aria-hidden="true"><i></i><img class="th-capture-ball-sprite" src="${esc(captureBallSpriteUrl(selectedBall.name))}" alt="" draggable="false"></span>
               </button>
@@ -590,7 +598,7 @@ export class BattleHud {
             ${flashHtml}
             <div class="th-capture-dialog${this.captureSucceeded ? ' is-success' : this.captureFled ? ' is-fled' : this.captureResult ? ' is-failure' : ''}">
               <strong>${this.captureSucceeded ? 'CAPTURADO!' : this.captureFled ? 'FUGIU!' : this.captureResult ? 'QUASE!' : 'ARREMESSE UMA POKÉ BOLA'}</strong>
-              <span>${esc(this.captureSucceeded ? 'Captura concluída. Voltando ao mapa...' : this.captureFled ? 'O Pokémon fugiu e não pode mais ser capturado nesta batalha.' : this.captureResult ?? (partyFull ? 'Seu time está cheio. Libere um espaço para capturar.' : selectedBall ? 'Segure a Pokébola e arraste até o Pokémon para lançar. Se a captura falhar, o Pokémon pode fugir.' : 'Escolha uma Pokébola para começar.'))}</span>
+              <span>${esc(this.captureSucceeded ? 'Captura concluída. Voltando ao mapa...' : this.captureFled ? 'O Pokémon fugiu e não pode mais ser capturado nesta batalha.' : this.captureResult ?? (selectedBall ? 'Segure a Pokébola e arraste até o Pokémon para lançar. Se o time estiver cheio, ele será enviado ao PC automaticamente.' : 'Escolha uma Pokébola para começar.'))}</span>
             </div>
           </div>
           <div class="th-capture-options">
@@ -598,8 +606,6 @@ export class BattleHud {
               ? '<p class="th-capture-returning">CAPTURA CONCLUÍDA · VOLTANDO AO MAPA</p>'
               : this.captureFled
                 ? '<p class="th-capture-fled-message">O Pokémon fugiu. Não é possível tentar novamente.</p>'
-                : partyFull
-                ? '<p>Seu time está cheio. Libere um espaço antes de capturar.</p>'
                 : itemsHtml || '<p>Você não tem Poké Bolas na mochila.</p>'}
             ${this.captureSucceeded ? '' : `<button type="button" class="th-btn th-btn--secondary" data-hud-action="capture-back" ${this.captureBusy ? 'disabled' : ''}>${this.captureFled ? 'VOLTAR AO MAPA' : 'VOLTAR'}</button>`}
           </div>
@@ -662,7 +668,9 @@ export class BattleHud {
       this.captureSucceeded = result.success;
       this.captureFled = result.fled;
       this.captureResult = result.success
-        ? `${result.pokemon?.nickname ?? this.lastSnapshot?.opponent.pokemon.nickname ?? 'Pokémon'} agora faz parte do seu time!`
+        ? result.pokemon?.is_in_box
+          ? `${result.pokemon.nickname} foi capturado e enviado para uma Box do PC!`
+          : `${result.pokemon?.nickname ?? this.lastSnapshot?.opponent.pokemon.nickname ?? 'Pokémon'} agora faz parte do seu time!`
         : result.fled
           ? 'O Pokémon escapou da bola e fugiu. Não será possível tentar novamente.'
           : 'O Pokémon escapou! Tente novamente com outra Poké Bola.';

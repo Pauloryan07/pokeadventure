@@ -64,11 +64,29 @@ export type PokegramMessage = {
   createdAt: string;
 };
 
+export type PookpeKind = 'ITEM' | 'TM' | 'HM' | 'POKEMON';
+
+export type PookpeListing = {
+  id: number;
+  sellerTrainerId: number;
+  sellerName: string;
+  kind: PookpeKind;
+  item: { name: string; category: string | null; effectValue: number | null; description: string | null; quantity: number } | null;
+  pokemon: { id: number; name: string; level: number; gender: string | null; hp: number; maxHp: number; sprite: string | null; pokedexNumber: number | null } | null;
+  price: number;
+  createdAt: string;
+};
+
 export interface CaptureAttemptResult {
   success: boolean;
   chancePercent: number;
   fled: boolean;
   pokemon?: PlayerPokemon;
+}
+
+export interface PokemonStorageState {
+  team: PlayerPokemon[];
+  stored: PlayerPokemon[];
 }
 
 export function getAuthToken(): string | null {
@@ -185,6 +203,24 @@ export const battleApi = {
 
   getTeam(): Promise<PlayerPokemon[]> {
     return request<PlayerPokemon[]>('/team');
+  },
+
+  getPokemonStorage(): Promise<PokemonStorageState> {
+    return request<PokemonStorageState>('/boxes');
+  },
+
+  storePokemon(pokemonId: number): Promise<PokemonStorageState> {
+    return request<PokemonStorageState>('/boxes/store', {
+      method: 'POST',
+      body: JSON.stringify({ pokemonId }),
+    });
+  },
+
+  retrievePokemon(pokemonId: number): Promise<PokemonStorageState> {
+    return request<PokemonStorageState>('/boxes/retrieve', {
+      method: 'POST',
+      body: JSON.stringify({ pokemonId }),
+    });
   },
 
   setActivePokemon(pokemonId: number): Promise<PlayerPokemon[]> {
@@ -369,6 +405,9 @@ export const pokegramApi = {
   createGroup(name: string): Promise<{ group: PokegramGroup }> {
     return request('/pokegram/groups', { method: 'POST', body: JSON.stringify({ name }) });
   },
+  deleteGroup(groupId: number): Promise<{ deleted: boolean }> {
+    return request(`/pokegram/groups/${groupId}`, { method: 'DELETE' });
+  },
   members(groupId: number): Promise<{ members: PokegramMember[] }> {
     return request(`/pokegram/groups/${groupId}/members`);
   },
@@ -393,5 +432,23 @@ export const pokegramApi = {
   },
   respondChallenge(challengeId: number, accept: boolean): Promise<{ status: 'ACCEPTED' | 'DECLINED' }> {
     return request(`/pokegram/challenges/${challengeId}/respond`, { method: 'POST', body: JSON.stringify({ accept }) });
+  },
+};
+
+export const pookpeApi = {
+  listings(kind?: PookpeKind): Promise<{ listings: PookpeListing[] }> {
+    return request(`/pookpe/listings${kind ? `?kind=${kind}` : ''}`);
+  },
+  mine(): Promise<{ listings: PookpeListing[] }> {
+    return request('/pookpe/mine');
+  },
+  createListing(input: { itemId?: number; pokemonId?: number; quantity?: number; price: number }): Promise<{ id: number; message: string }> {
+    return request('/pookpe/listings', { method: 'POST', body: JSON.stringify(input) });
+  },
+  buy(listingId: number): Promise<{ listingId: number; price: number; kind: PookpeKind; message: string }> {
+    return request(`/pookpe/listings/${listingId}/buy`, { method: 'POST', body: JSON.stringify({}) });
+  },
+  cancel(listingId: number): Promise<{ message: string }> {
+    return request(`/pookpe/listings/${listingId}`, { method: 'DELETE' });
   },
 };

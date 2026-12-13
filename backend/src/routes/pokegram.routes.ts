@@ -7,6 +7,7 @@ pokegramRouter.use(requireAuth);
 
 pokegramRouter.get('/overview', (req, res, next) => pokegramController.overview(req, res, next));
 pokegramRouter.post('/groups', (req, res, next) => pokegramController.createGroup(req, res, next));
+pokegramRouter.delete('/groups/:id', (req, res, next) => pokegramController.deleteGroup(req, res, next));
 pokegramRouter.get('/groups/:id/members', (req, res, next) => pokegramController.members(req, res, next));
 pokegramRouter.post('/groups/:id/invites', (req, res, next) => pokegramController.invitePlayer(req, res, next));
 pokegramRouter.get('/groups/:id/messages', (req, res, next) => pokegramController.groupMessages(req, res, next));

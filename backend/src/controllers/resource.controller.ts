@@ -27,6 +27,8 @@ const teamOrderSchema = z.object({
   pokemonIds: z.array(z.number().int().positive()).min(1).max(6),
 });
 
+const storagePokemonSchema = z.object({ pokemonId: z.number().int().positive() });
+
 const inventoryDiscardSchema = z.object({
   quantity: z.number().int().positive(),
 });
@@ -65,7 +67,7 @@ export class ResourceController {
       const trainerId = req.auth!.trainerId;
       const { pokemonId } = inventoryPokemonSchema.parse(req.body ?? {});
       const pokemon = await pokemonRepository.findById(pokemonId);
-      if (!pokemon || pokemon.trainer_id !== trainerId) {
+      if (!pokemon || pokemon.trainer_id !== trainerId || pokemon.is_in_box) {
         throw new AppError('Pokémon não encontrado na sua equipe.', 404);
       }
       if (pokemon.current_hp <= 0) {
@@ -97,11 +99,91 @@ export class ResourceController {
     }
   }
 
+  async getPokemonStorage(req: Request, res: Response, next: NextFunction) {
+    try {
+      const trainerId = req.auth!.trainerId;
+      const [team, stored] = await Promise.all([
+        pokemonRepository.findByTrainer(trainerId),
+        pokemonRepository.findStoredByTrainer(trainerId),
+      ]);
+      res.json({ team, stored });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async storePokemon(req: Request, res: Response, next: NextFunction) {
+    try {
+      const trainerId = req.auth!.trainerId;
+      const { pokemonId } = storagePokemonSchema.parse(req.body ?? {});
+      const [team, stored, pokemon] = await Promise.all([
+        pokemonRepository.findByTrainer(trainerId),
+        pokemonRepository.findStoredByTrainer(trainerId),
+        pokemonRepository.findById(pokemonId),
+      ]);
+      if (!pokemon || pokemon.trainer_id !== trainerId || pokemon.is_in_box) {
+        throw new AppError('Esse Pokémon não está no seu time.', 404);
+      }
+      if (team.length <= 1) throw new AppError('Mantenha pelo menos um Pokémon no time.', 400);
+
+      const occupied = new Set(stored.map((member) => `${member.box_number}:${member.box_position}`));
+      let boxNumber = 1;
+      let boxPosition = 1;
+      while (occupied.has(`${boxNumber}:${boxPosition}`)) {
+        boxPosition += 1;
+        if (boxPosition > 30) { boxNumber += 1; boxPosition = 1; }
+      }
+      if (!await pokemonRepository.storeForTrainer(pokemonId, trainerId, boxNumber, boxPosition)) {
+        throw new AppError('Não foi possível guardar esse Pokémon.', 409);
+      }
+      if (pokemon.is_active) {
+        const replacement = team.find((member) => member.id !== pokemonId && member.current_hp > 0)
+          ?? team.find((member) => member.id !== pokemonId);
+        if (replacement) await pokemonRepository.setActiveForTrainer(trainerId, replacement.id);
+      }
+      const [nextTeam, nextStored] = await Promise.all([
+        pokemonRepository.findByTrainer(trainerId),
+        pokemonRepository.findStoredByTrainer(trainerId),
+      ]);
+      res.json({ team: nextTeam, stored: nextStored });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async retrievePokemon(req: Request, res: Response, next: NextFunction) {
+    try {
+      const trainerId = req.auth!.trainerId;
+      const { pokemonId } = storagePokemonSchema.parse(req.body ?? {});
+      const [team, pokemon] = await Promise.all([
+        pokemonRepository.findByTrainer(trainerId),
+        pokemonRepository.findById(pokemonId),
+      ]);
+      if (!pokemon || pokemon.trainer_id !== trainerId || !pokemon.is_in_box) {
+        throw new AppError('Esse Pokémon não está em uma box sua.', 404);
+      }
+      if (team.length >= 6) throw new AppError('Seu time já tem seis Pokémon. Guarde um antes de retirar outro.', 400);
+      const occupied = new Set(team.map((member) => member.slot_position));
+      const slotPosition = [1, 2, 3, 4, 5, 6].find((slot) => !occupied.has(slot));
+      if (!slotPosition) throw new AppError('Não há espaço no time para esse Pokémon.', 409);
+      const makeActive = !team.some((member) => member.is_active);
+      if (!await pokemonRepository.retrieveFromBox(pokemonId, trainerId, slotPosition, makeActive)) {
+        throw new AppError('Não foi possível retirar esse Pokémon da box.', 409);
+      }
+      const [nextTeam, stored] = await Promise.all([
+        pokemonRepository.findByTrainer(trainerId),
+        pokemonRepository.findStoredByTrainer(trainerId),
+      ]);
+      res.json({ team: nextTeam, stored });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async healTeam(req: Request, res: Response, next: NextFunction) {
     try {
       const trainerId = req.auth!.trainerId;
-      await pokemonRepository.healTrainerTeam(trainerId);
-      const team = await pokemonRepository.findByTrainer(trainerId);
+      const team = await pokemonRepository.healTrainerTeam(trainerId);
       res.json({ message: 'Equipe curada completamente no Centro Pokémon!', team });
     } catch (err) {
       next(err);

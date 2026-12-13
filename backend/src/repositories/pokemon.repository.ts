@@ -19,6 +19,9 @@ interface JoinedPokemonRow {
   speed: number;
   is_active: number;
   slot_position: number;
+  is_in_box: number | boolean;
+  box_number: number;
+  box_position: number;
   held_item: string | null;
   s_id: number;
   s_pokedex_number: number;
@@ -41,7 +44,7 @@ const BASE_SELECT = `
   SELECT
     p.id, p.trainer_id, p.species_id, p.nickname, p.level, p.exp, p.gender,
     p.current_hp, p.max_hp, p.attack, p.defense, p.sp_attack, p.sp_defense, p.speed,
-    p.is_active, p.slot_position, p.held_item,
+    p.is_active, p.slot_position, p.held_item, p.is_in_box, p.box_number, p.box_position,
     s.id AS s_id, s.pokedex_number AS s_pokedex_number, s.name AS s_name,
     s.type_primary AS s_type_primary, s.type_secondary AS s_type_secondary,
     s.base_hp AS s_base_hp, s.base_attack AS s_base_attack, s.base_defense AS s_base_defense,
@@ -110,6 +113,9 @@ function mapRow(row: JoinedPokemonRow): PlayerPokemon {
     speed: Number(row.speed),
     is_active: Boolean(row.is_active),
     slot_position: Number(row.slot_position),
+    is_in_box: Boolean(row.is_in_box),
+    box_number: Number(row.box_number || 1),
+    box_position: Number(row.box_position || 1),
     held_item: row.held_item ? String(row.held_item) : null,
     species,
   };
@@ -197,8 +203,18 @@ export class PokemonRepository {
 
   async findByTrainer(trainerId: number): Promise<PlayerPokemon[]> {
     const rows = await queryAll<JoinedPokemonRow>(
-      `${BASE_SELECT} WHERE p.trainer_id = ? ORDER BY p.slot_position ASC, p.id ASC`,
+      `${BASE_SELECT} WHERE p.trainer_id = ? AND p.is_in_box = FALSE ORDER BY p.slot_position ASC, p.id ASC`,
       [trainerId]
+    );
+    return rows.map(mapRow);
+  }
+
+  async findStoredByTrainer(trainerId: number, boxNumber?: number): Promise<PlayerPokemon[]> {
+    const boxFilter = boxNumber === undefined ? '' : ' AND p.box_number = ?';
+    const params = boxNumber === undefined ? [trainerId] : [trainerId, boxNumber];
+    const rows = await queryAll<JoinedPokemonRow>(
+      `${BASE_SELECT} WHERE p.trainer_id = ? AND p.is_in_box = TRUE${boxFilter} ORDER BY p.box_number ASC, p.box_position ASC, p.id ASC`,
+      params
     );
     return rows.map(mapRow);
   }
@@ -301,11 +317,11 @@ export class PokemonRepository {
 
   async setActiveForTrainer(trainerId: number, pokemonId: number): Promise<void> {
     await execute(
-      `UPDATE player_pokemons SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE trainer_id = ?`,
+      `UPDATE player_pokemons SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE trainer_id = ? AND is_in_box = FALSE`,
       [trainerId]
     );
     await execute(
-      `UPDATE player_pokemons SET is_active = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND trainer_id = ?`,
+      `UPDATE player_pokemons SET is_active = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND trainer_id = ? AND is_in_box = FALSE`,
       [pokemonId, trainerId]
     );
   }
@@ -327,18 +343,56 @@ export class PokemonRepository {
   async transferToTrainer(pokemonId: number, fromTrainerId: number, toTrainerId: number, slotPosition: number): Promise<boolean> {
     const result = await execute(
       `UPDATE player_pokemons
-       SET trainer_id = ?, slot_position = ?, is_active = 0, updated_at = CURRENT_TIMESTAMP
+       SET trainer_id = ?, slot_position = ?, is_active = 0, is_in_box = FALSE, updated_at = CURRENT_TIMESTAMP
        WHERE id = ? AND trainer_id = ?`,
       [toTrainerId, slotPosition, pokemonId, fromTrainerId]
     );
     return result.changes > 0;
   }
 
-  async healTrainerTeam(trainerId: number): Promise<void> {
+  async transferToTrainerBox(pokemonId: number, fromTrainerId: number, toTrainerId: number, boxNumber: number, boxPosition: number): Promise<boolean> {
+    const result = await execute(
+      `UPDATE player_pokemons
+       SET trainer_id = ?, slot_position = 1, is_active = 0, is_in_box = TRUE,
+           box_number = ?, box_position = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND trainer_id = ?`,
+      [toTrainerId, boxNumber, boxPosition, pokemonId, fromTrainerId]
+    );
+    return result.changes > 0;
+  }
+
+  async storeForTrainer(pokemonId: number, trainerId: number, boxNumber: number, boxPosition: number): Promise<boolean> {
+    const result = await execute(
+      `UPDATE player_pokemons
+       SET is_in_box = TRUE, is_active = 0, box_number = ?, box_position = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND trainer_id = ? AND is_in_box = FALSE`,
+      [boxNumber, boxPosition, pokemonId, trainerId]
+    );
+    return result.changes > 0;
+  }
+
+  async retrieveFromBox(pokemonId: number, trainerId: number, slotPosition: number, makeActive: boolean): Promise<boolean> {
+    const result = await execute(
+      `UPDATE player_pokemons
+       SET is_in_box = FALSE, slot_position = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND trainer_id = ? AND is_in_box = TRUE`,
+      [slotPosition, makeActive ? 1 : 0, pokemonId, trainerId]
+    );
+    return result.changes > 0;
+  }
+
+  async healTrainerTeam(trainerId: number): Promise<PlayerPokemon[]> {
     await execute(
-      `UPDATE player_pokemons SET current_hp = max_hp, updated_at = CURRENT_TIMESTAMP WHERE trainer_id = ?`,
+      `UPDATE player_pokemons
+       SET current_hp = max_hp, updated_at = CURRENT_TIMESTAMP
+       WHERE trainer_id = ? AND COALESCE(is_in_box, FALSE) = FALSE`,
       [trainerId]
     );
+    const team = await this.findByTrainer(trainerId);
+    if (team.some((pokemon) => pokemon.current_hp < pokemon.max_hp)) {
+      throw new Error('Nem todos os Pokémon do time foram curados.');
+    }
+    return team;
   }
 
   async countByTrainer(trainerId: number): Promise<number> {
