@@ -23,6 +23,47 @@ export type AccountProfile = {
 
 export type BankRecipient = { trainerId: number; trainerName: string };
 
+export type PokegramGroup = {
+  id: number;
+  name: string;
+  ownerTrainerId: number;
+  role: 'OWNER' | 'MEMBER';
+  memberCount: number;
+};
+
+export type PokegramMember = { trainerId: number; trainerName: string; role: 'OWNER' | 'MEMBER' };
+
+export type PokegramInvite = {
+  id: number;
+  groupId: number;
+  groupName: string;
+  inviterTrainerId: number;
+  inviterName: string;
+  createdAt: string;
+};
+
+export type PokegramChallenge = {
+  id: number;
+  groupId: number;
+  groupName: string;
+  challengerTrainerId: number;
+  challengerName: string;
+  challengedTrainerId: number;
+  challengedName: string;
+  status: 'PENDING' | 'ACCEPTED' | 'DECLINED';
+  createdAt: string;
+};
+
+export type PokegramMessage = {
+  id: number;
+  channelType: 'GLOBAL' | 'GROUP';
+  groupId: number | null;
+  senderTrainerId: number;
+  senderName: string;
+  message: string;
+  createdAt: string;
+};
+
 export interface CaptureAttemptResult {
   success: boolean;
   chancePercent: number;
@@ -319,4 +360,38 @@ export const authApi = {
     finally { saveAuthToken(null); }
   },
   clearSession() { saveAuthToken(null); },
+};
+
+export const pokegramApi = {
+  overview(): Promise<{ groups: PokegramGroup[]; invites: PokegramInvite[]; challenges: PokegramChallenge[] }> {
+    return request('/pokegram/overview');
+  },
+  createGroup(name: string): Promise<{ group: PokegramGroup }> {
+    return request('/pokegram/groups', { method: 'POST', body: JSON.stringify({ name }) });
+  },
+  members(groupId: number): Promise<{ members: PokegramMember[] }> {
+    return request(`/pokegram/groups/${groupId}/members`);
+  },
+  invite(groupId: number, trainerId: number): Promise<{ message: string }> {
+    return request(`/pokegram/groups/${groupId}/invites`, { method: 'POST', body: JSON.stringify({ trainerId }) });
+  },
+  respondInvite(inviteId: number, accept: boolean): Promise<{ groupId: number; status: 'ACCEPTED' | 'DECLINED' }> {
+    return request(`/pokegram/invites/${inviteId}/respond`, { method: 'POST', body: JSON.stringify({ accept }) });
+  },
+  messages(channel: 'global' | 'groups', after: number, groupId?: number): Promise<{ messages: PokegramMessage[] }> {
+    const path = channel === 'global'
+      ? `/pokegram/global/messages?after=${after}`
+      : `/pokegram/groups/${groupId}/messages?after=${after}`;
+    return request(path);
+  },
+  sendMessage(channel: 'global' | 'groups', message: string, groupId?: number): Promise<{ id: number }> {
+    const path = channel === 'global' ? '/pokegram/global/messages' : `/pokegram/groups/${groupId}/messages`;
+    return request(path, { method: 'POST', body: JSON.stringify({ message }) });
+  },
+  challenge(groupId: number, trainerId: number): Promise<{ message: string }> {
+    return request(`/pokegram/groups/${groupId}/challenges`, { method: 'POST', body: JSON.stringify({ trainerId }) });
+  },
+  respondChallenge(challengeId: number, accept: boolean): Promise<{ status: 'ACCEPTED' | 'DECLINED' }> {
+    return request(`/pokegram/challenges/${challengeId}/respond`, { method: 'POST', body: JSON.stringify({ accept }) });
+  },
 };

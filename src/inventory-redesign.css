@@ -1669,6 +1669,17 @@
   cursor: pointer;
   font: 900 20px/1 Arial, sans-serif;
 }
+#game #game-menu-button {
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border: 1px solid #704346;
+  border-radius: 5px;
+  background: #24191a;
+  color: #f4eddf;
+  cursor: pointer;
+  font: 900 15px/1 Arial, sans-serif;
+}
 #game .pokecell-device .game-quick-menu {
   position: static;
   display: grid;
@@ -2000,3 +2011,115 @@ body:has(#inventory-screen:not([hidden])) {
     max-height: 100%;
   }
 }
+
+/* Pokegram social app inside the PokéCell. */
+#game .pokecell-device .game-quick-menu button[data-pokegram-open] > span {
+  border-color: #1b335e;
+  background: #4279c8;
+  color: #f5f9ff;
+  font-weight: 900;
+}
+#game .pokegram-screen[hidden] { display: none !important; }
+#game .pokegram-screen {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  gap: 7px;
+  min-height: 0;
+  padding: 7px 3px 3px;
+  border: 2px solid #050505;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #050505;
+  color: #f5f1e8;
+  font-family: Arial, Helvetica, sans-serif;
+}
+#game .pokegram-appbar { display: flex; align-items: center; gap: 8px; padding: 0 2px 6px; border-bottom: 1px solid #6ca6d466; }
+#game .pokegram-appbar > button {
+  display: grid; width: 28px; height: 28px; place-items: center;
+  border: 1px solid #354d74; border-radius: 6px; background: #171c25; color: #fff;
+  cursor: pointer; font: 900 24px/1 Arial, sans-serif;
+}
+#game .pokegram-appbar > div { display: grid; flex: 1; gap: 2px; }
+#game .pokegram-appbar > div strong { color: #a8cfff; font: 900 12px Arial, sans-serif; letter-spacing: .08em; }
+#game .pokegram-appbar > div small { color: #abb8ca; font: 800 7px Arial, sans-serif; letter-spacing: .09em; }
+#game .pokegram-appbar > span { color: #8ebfff; font-size: 19px; }
+#game .pokegram-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+#game .pokegram-tabs button {
+  min-height: 27px; border: 1px solid #394252; border-radius: 5px; background: #171b22;
+  color: #b7c2d1; cursor: pointer; font: 800 8px Arial, sans-serif;
+}
+#game .pokegram-tabs button[aria-pressed="true"] { border-color: #80b7ff; background: #2d568b; color: #fff; }
+#game .pokegram-status { min-height: 12px; margin: 0; color: #b9c8d8; font: 700 8px/1.3 Arial, sans-serif; overflow-wrap: anywhere; }
+#game .pokegram-status.is-success { color: #a7e5ae; }
+#game .pokegram-status.is-error { color: #ffaaa2; }
+#game .pokegram-content { min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #5884bc #17191d; }
+#game .pokegram-channel { display: grid; grid-template-rows: auto minmax(100px, 1fr) auto; gap: 6px; min-height: 100%; }
+#game .pokegram-channel > header,
+#game .pokegram-group-detail > header,
+#game .pokegram-inbox-section > header { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+#game .pokegram-channel > header strong,
+#game .pokegram-group-detail > header strong,
+#game .pokegram-inbox-section > header strong { color: #c7dcff; font: 900 8px Arial, sans-serif; letter-spacing: .08em; }
+#game .pokegram-channel > header small,
+#game .pokegram-group-detail > header small,
+#game .pokegram-inbox-section > header small { color: #9eacbd; font: 700 7px Arial, sans-serif; }
+#game .pokegram-messages { display: flex; flex-direction: column; gap: 5px; min-height: 100px; max-height: 192px; padding: 6px; overflow-y: auto; border: 1px solid #39414d; border-radius: 6px; background: #11151a; scrollbar-width: thin; }
+#game .pokegram-message { max-width: 91%; padding: 5px 7px; border: 1px solid #34465d; border-radius: 6px 6px 6px 2px; background: #1d2d40; overflow-wrap: anywhere; }
+#game .pokegram-message.is-mine { align-self: flex-end; border-color: #38684c; border-radius: 6px 6px 2px 6px; background: #213a2a; }
+#game .pokegram-message > div { display: flex; justify-content: space-between; gap: 8px; }
+#game .pokegram-message strong { color: #a9ceff; font: 800 7px Arial, sans-serif; }
+#game .pokegram-message time { color: #9aa6b5; font: 700 6px Arial, sans-serif; }
+#game .pokegram-message p { margin: 3px 0 0; color: #f3f1eb; font: 600 9px/1.35 Arial, sans-serif; white-space: pre-wrap; }
+#game .pokegram-empty { margin: 5px 0; color: #aab3bf; font: 700 8px/1.4 Arial, sans-serif; text-align: center; }
+#game .pokegram-empty-state { display: grid; gap: 6px; padding: 18px 8px; color: #bbc8d9; text-align: center; }
+#game .pokegram-empty-state strong { color: #dce9fa; font: 900 11px Arial, sans-serif; }
+#game .pokegram-empty-state span { font: 700 9px/1.4 Arial, sans-serif; }
+#game .pokegram-channel > form,
+#game .pokegram-create-group > div,
+#game .pokegram-invite-form > div { display: grid; grid-template-columns: minmax(0, 1fr) 33px; gap: 4px; }
+#game .pokegram-channel input,
+#game .pokegram-create-group input,
+#game .pokegram-invite-form input { min-width: 0; height: 31px; padding: 0 8px; border: 1px solid #626775; border-radius: 5px; background: #f4f2ea; color: #18202a; font: 700 9px Arial, sans-serif; }
+#game .pokegram-channel form button,
+#game .pokegram-create-group form button,
+#game .pokegram-create-group button,
+#game .pokegram-invite-form button,
+#game .pokegram-invite-results button,
+#game .pokegram-members button,
+#game .pokegram-inbox-card button {
+  min-height: 28px; padding: 0 7px; border: 1px solid #254877; border-radius: 5px;
+  background: #386cae; color: #fff; cursor: pointer; font: 900 7px Arial, sans-serif;
+}
+#game .pokegram-channel form button { font-size: 15px; }
+#game .pokegram-create-group,
+#game .pokegram-invite-form { display: grid; gap: 5px; margin-bottom: 7px; }
+#game .pokegram-create-group label,
+#game .pokegram-invite-form label { color: #a8cfff; font: 900 8px Arial, sans-serif; letter-spacing: .07em; }
+#game .pokegram-create-group > div,
+#game .pokegram-invite-form > div { grid-template-columns: minmax(0, 1fr) auto; }
+#game .pokegram-group-list { display: grid; gap: 4px; }
+#game .pokegram-group-card { display: flex; justify-content: space-between; gap: 6px; min-width: 0; padding: 7px; border: 1px solid #39414d; border-radius: 5px; background: #1a1e25; color: #eef3fb; text-align: left; cursor: pointer; }
+#game .pokegram-group-card.is-selected { border-color: #80b7ff; background: #263f5e; }
+#game .pokegram-group-card strong { overflow: hidden; font: 800 9px Arial, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+#game .pokegram-group-card small { flex: 0 0 auto; color: #aebbd0; font: 700 7px Arial, sans-serif; }
+#game .pokegram-group-detail { display: grid; gap: 7px; margin-top: 8px; padding-top: 7px; border-top: 1px solid #39414d; }
+#game .pokegram-members { display: grid; gap: 4px; }
+#game .pokegram-members > strong { color: #a8cfff; font: 900 7px Arial, sans-serif; letter-spacing: .08em; }
+#game .pokegram-members > div,
+#game .pokegram-invite-results > div { display: flex; justify-content: space-between; align-items: center; gap: 5px; min-width: 0; }
+#game .pokegram-members > div > span,
+#game .pokegram-invite-results > div > span { min-width: 0; overflow: hidden; color: #edf1f5; font: 700 8px Arial, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+#game .pokegram-members button { min-height: 23px; background: #8e5535; border-color: #56331f; }
+#game .pokegram-invite-results { display: grid; gap: 4px; }
+#game .pokegram-invite-results button { min-height: 23px; }
+#game .pokegram-group-chat { min-height: 210px; }
+#game .pokegram-group-chat .pokegram-messages { max-height: 150px; }
+#game .pokegram-inbox-section { display: grid; gap: 6px; margin-bottom: 11px; }
+#game .pokegram-inbox-section > header { padding-bottom: 4px; border-bottom: 1px solid #39414d; }
+#game .pokegram-inbox-card { display: grid; gap: 7px; padding: 7px; border: 1px solid #384354; border-radius: 6px; background: #1a2029; }
+#game .pokegram-inbox-card > div { display: grid; gap: 3px; }
+#game .pokegram-inbox-card strong { color: #e4edfb; font: 800 9px Arial, sans-serif; }
+#game .pokegram-inbox-card small { color: #afbbc9; font: 700 8px Arial, sans-serif; }
+#game .pokegram-inbox-card > footer { display: flex; justify-content: flex-end; gap: 5px; }
+#game .pokegram-inbox-card > footer button:first-child { background: #47343a; border-color: #6d4348; }
+#game .pokegram-note { margin: 3px 0; color: #9eacbd; font: 700 7px/1.4 Arial, sans-serif; }

@@ -5,6 +5,7 @@ import { errorMiddleware } from './middlewares/error.middleware.js';
 import { authRouter } from './routes/auth.routes.js';
 import { battleRouter } from './routes/battle.routes.js';
 import { resourceRouter } from './routes/resource.routes.js';
+import { pokegramRouter } from './routes/pokegram.routes.js';
 
 export function createApp() {
   const app = express();
@@ -22,6 +23,9 @@ export function createApp() {
 
   app.use('/auth', authRouter);
   app.use('/api/auth', authRouter);
+
+  app.use('/pokegram', pokegramRouter);
+  app.use('/api/pokegram', pokegramRouter);
 
   // Aceita tanto rotas diretas (/battles/...) quanto prefixadas (/api/battles/...)
   app.use('/battles', battleRouter);

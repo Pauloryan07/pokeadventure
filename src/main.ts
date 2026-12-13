@@ -1,6 +1,18 @@
 import Phaser from 'phaser';
 import { BattleArena } from './battle/engine/BattleArena';
-import { authApi, battleApi, getAuthToken, type AccountProfile, type BankRecipient } from './battle/battleApi';
+import {
+  authApi,
+  battleApi,
+  pokegramApi,
+  getAuthToken,
+  type AccountProfile,
+  type BankRecipient,
+  type PokegramChallenge,
+  type PokegramGroup,
+  type PokegramInvite,
+  type PokegramMember,
+  type PokegramMessage,
+} from './battle/battleApi';
 import { getLearnsetForSpecies, getMoveById, getMoveCooldown, type MoveCategory as BattleMoveCategory } from './battle/movesData';
 import {
   assignMoveToSlot,
@@ -381,6 +393,17 @@ class RouteScene extends Phaser.Scene {
   private pokebankRecipients: BankRecipient[] = [];
   private pokebankSelectedRecipient: BankRecipient | null = null;
   private pokebankTransferBusy = false;
+  private pokegramTab: 'global' | 'groups' | 'inbox' = 'global';
+  private pokegramGroups: PokegramGroup[] = [];
+  private pokegramInvites: PokegramInvite[] = [];
+  private pokegramChallenges: PokegramChallenge[] = [];
+  private pokegramSelectedGroupId: number | null = null;
+  private pokegramMembers: PokegramMember[] = [];
+  private pokegramMessages = new Map<string, PokegramMessage[]>();
+  private pokegramInviteResults: BankRecipient[] = [];
+  private pokegramPollTimer?: number;
+  private pokegramPollBusy = false;
+  private pokegramActionBusy = false;
   private inBuildingInterior = false;
   private currentInteriorTitle = '';
   private interiorOrigin = { x: 0, y: 0 };
@@ -689,10 +712,30 @@ class RouteScene extends Phaser.Scene {
     const pokecellHome = pokecellDevice?.querySelector<HTMLElement>('.game-quick-menu');
     const pokebankScreen = document.getElementById('pokebank-screen');
     const pokebankResults = document.getElementById('pokebank-player-results');
+    const pokegramScreen = document.getElementById('pokegram-screen');
+    const pokegramContent = document.getElementById('pokegram-content');
+    const showPokegram = (open: boolean) => {
+      if (!pokecellHome || !pokebankScreen || !pokegramScreen) return;
+      pokecellHome.hidden = open;
+      pokebankScreen.hidden = true;
+      pokegramScreen.hidden = !open;
+      if (!open) {
+        this.stopPokegramPolling();
+        return;
+      }
+      this.pokegramTab = 'global';
+      this.pokegramInviteResults = [];
+      this.renderPokegram();
+      void this.refreshPokegram(true);
+      this.stopPokegramPolling();
+      this.pokegramPollTimer = window.setInterval(() => void this.refreshPokegram(false), 4500);
+    };
     const showPokebank = (open: boolean) => {
-      if (!pokecellHome || !pokebankScreen) return;
+      if (!pokecellHome || !pokebankScreen || !pokegramScreen) return;
+      this.stopPokegramPolling();
       pokecellHome.hidden = open;
       pokebankScreen.hidden = !open;
+      pokegramScreen.hidden = true;
       if (!open) return;
       this.pokebankSelectedRecipient = null;
       this.pokebankRecipients = [];
@@ -716,6 +759,8 @@ class RouteScene extends Phaser.Scene {
       this.pokecellOpen = open;
       pokecellDevice.hidden = !open;
       if (open) showPokebank(false);
+      if (open) showPokegram(false);
+      else this.stopPokegramPolling();
       pokecellLauncher.setAttribute('aria-expanded', String(open));
       pokecell.classList.toggle('is-open', open);
       if (open) pokecellClose?.focus();
@@ -726,6 +771,10 @@ class RouteScene extends Phaser.Scene {
     pokecell?.querySelector<HTMLButtonElement>('[data-pokebank-open]')?.addEventListener('click', (event) => {
       event.stopPropagation();
       showPokebank(true);
+    });
+    pokecell?.querySelector<HTMLButtonElement>('[data-pokegram-open]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      showPokegram(true);
     });
     document.getElementById('pokebank-back')?.addEventListener('click', () => showPokebank(false));
     document.getElementById('pokebank-search-form')?.addEventListener('submit', (event) => {
@@ -749,6 +798,27 @@ class RouteScene extends Phaser.Scene {
     document.getElementById('pokebank-transfer-form')?.addEventListener('submit', (event) => {
       event.preventDefault();
       void this.sendPokebankTransfer();
+    });
+    document.getElementById('pokegram-back')?.addEventListener('click', () => showPokegram(false));
+    document.querySelectorAll<HTMLButtonElement>('[data-pokegram-tab]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const tab = button.dataset.pokegramTab;
+        if (tab !== 'global' && tab !== 'groups' && tab !== 'inbox') return;
+        this.pokegramTab = tab;
+        this.renderPokegram();
+        void this.refreshPokegramMessages();
+      });
+    });
+    pokegramContent?.addEventListener('submit', (event) => {
+      const form = (event.target as HTMLElement).closest<HTMLFormElement>('form[data-pg-form]');
+      if (!form) return;
+      event.preventDefault();
+      void this.handlePokegramSubmit(form);
+    });
+    pokegramContent?.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-pg-action]');
+      if (!button) return;
+      void this.handlePokegramAction(button);
     });
     pokecell?.querySelector('.game-quick-menu')?.addEventListener('click', (event) => {
       if ((event.target as HTMLElement).closest('button')) togglePokecell(false);
@@ -781,6 +851,7 @@ class RouteScene extends Phaser.Scene {
     });
     document.getElementById('game-menu-button')?.addEventListener('click', () => {
       if (this.changingMap) return;
+      togglePokecell(false);
       this.menuOpen = true;
       this.titleScreen?.classList.remove('is-hidden');
       this.setStartButtonLabel('VOLTAR AO JOGO');
@@ -839,6 +910,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private applyAccount(account: AccountProfile) {
+    if (this.account && this.account.trainerId !== account.trainerId) this.resetPokegramState();
     this.account = account;
     this.money = account.money;
     this.discoveredPokemon = new Set(account.discoveredPokemon);
@@ -983,7 +1055,7 @@ class RouteScene extends Phaser.Scene {
     if (teamCount) teamCount.textContent = String(this.playerTeam.length);
     if (dexCount) dexCount.textContent = String(this.discoveredPokemon.size);
     if (money) money.textContent = new Intl.NumberFormat('pt-BR').format(this.money);
-    if (location) location.textContent = LOCATIONS[this.location]?.title ?? 'Hoenn';
+    if (location) location.textContent = LOCATIONS[this.location]?.title ?? 'Russas';
 
     const selectedAvatar = this.pendingProfileImage ?? this.account?.profileImage ?? PROFILE_AVATARS[0];
     const largeAvatar = document.getElementById('account-avatar-large') as HTMLImageElement | null;
@@ -1243,6 +1315,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private async signOut() {
+    this.resetPokegramState();
     if (this.accountSaveTimer !== undefined) window.clearTimeout(this.accountSaveTimer);
     this.accountSaveTimer = undefined;
     await authApi.logout().catch(() => undefined);
@@ -1899,6 +1972,266 @@ class RouteScene extends Phaser.Scene {
     if (balance) balance.textContent = new Intl.NumberFormat('pt-BR').format(this.money);
   }
 
+  private stopPokegramPolling() {
+    if (this.pokegramPollTimer !== undefined) {
+      window.clearInterval(this.pokegramPollTimer);
+      this.pokegramPollTimer = undefined;
+    }
+  }
+
+  private resetPokegramState() {
+    this.stopPokegramPolling();
+    this.pokegramGroups = [];
+    this.pokegramInvites = [];
+    this.pokegramChallenges = [];
+    this.pokegramSelectedGroupId = null;
+    this.pokegramMembers = [];
+    this.pokegramMessages.clear();
+    this.pokegramInviteResults = [];
+    this.pokegramActionBusy = false;
+    const screen = document.getElementById('pokegram-screen');
+    if (screen) screen.hidden = true;
+    document.getElementById('pokegram-content')?.replaceChildren();
+  }
+
+  private setPokegramStatus(message: string, kind: 'success' | 'error' | null = null) {
+    const status = document.getElementById('pokegram-status');
+    if (!status) return;
+    status.textContent = message;
+    status.classList.toggle('is-success', kind === 'success');
+    status.classList.toggle('is-error', kind === 'error');
+  }
+
+  private async refreshPokegram(forceRender: boolean) {
+    if (!this.account || this.pokegramPollBusy) return;
+    this.pokegramPollBusy = true;
+    try {
+      const overview = await pokegramApi.overview();
+      const before = JSON.stringify([this.pokegramGroups, this.pokegramInvites, this.pokegramChallenges]);
+      this.pokegramGroups = overview.groups;
+      this.pokegramInvites = overview.invites;
+      this.pokegramChallenges = overview.challenges;
+      if (this.pokegramSelectedGroupId && !this.pokegramGroups.some((group) => group.id === this.pokegramSelectedGroupId)) {
+        this.pokegramSelectedGroupId = null;
+        this.pokegramMembers = [];
+      }
+      const changed = before !== JSON.stringify([this.pokegramGroups, this.pokegramInvites, this.pokegramChallenges]);
+      if (forceRender || changed) this.renderPokegram();
+      if (this.pokegramTab === 'groups' && this.pokegramSelectedGroupId) {
+        const { members } = await pokegramApi.members(this.pokegramSelectedGroupId);
+        const oldMembers = JSON.stringify(this.pokegramMembers.map((member) => member.trainerId));
+        this.pokegramMembers = members;
+        if (oldMembers !== JSON.stringify(members.map((member) => member.trainerId))) this.renderPokegram();
+      }
+      await this.refreshPokegramMessages();
+      if (forceRender) this.setPokegramStatus('Conectado ao Pokegram.');
+    } catch (error) {
+      this.setPokegramStatus(error instanceof Error ? error.message : 'Não foi possível atualizar o Pokegram.', 'error');
+    } finally {
+      this.pokegramPollBusy = false;
+    }
+  }
+
+  private async refreshPokegramMessages() {
+    if (!this.account) return;
+    const groupId = this.pokegramTab === 'groups' ? this.pokegramSelectedGroupId : null;
+    if (this.pokegramTab !== 'global' && (!groupId || this.pokegramTab !== 'groups')) return;
+    const key = groupId ? `group:${groupId}` : 'global';
+    const cached = this.pokegramMessages.get(key) ?? [];
+    try {
+      const { messages } = await pokegramApi.messages(groupId ? 'groups' : 'global', cached[cached.length - 1]?.id ?? 0, groupId ?? undefined);
+      if (!messages.length) return;
+      const merged = [...cached, ...messages.filter((message) => !cached.some((item) => item.id === message.id))].slice(-60);
+      this.pokegramMessages.set(key, merged);
+      this.renderPokegramMessages(key);
+    } catch (error) {
+      this.setPokegramStatus(error instanceof Error ? error.message : 'Não foi possível carregar as mensagens.', 'error');
+    }
+  }
+
+  private renderPokegramMessages(key: string) {
+    const feed = document.querySelector<HTMLElement>(`#pokegram-messages[data-pg-feed="${key}"]`);
+    if (!feed) return;
+    const messages = this.pokegramMessages.get(key) ?? [];
+    const ownId = this.account?.trainerId;
+    feed.innerHTML = messages.length
+      ? messages.map((message) => {
+          const mine = message.senderTrainerId === ownId;
+          const time = new Date(message.createdAt);
+          const timeLabel = Number.isNaN(time.getTime()) ? '' : time.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+          return `<article class="pokegram-message${mine ? ' is-mine' : ''}"><div><strong>${this.escapePokegramHtml(message.senderName || 'Treinador')}</strong><time>${timeLabel}</time></div><p>${this.escapePokegramHtml(message.message)}</p></article>`;
+        }).join('')
+      : '<p class="pokegram-empty">Ainda não há mensagens. Comece a conversa!</p>';
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  private escapePokegramHtml(value: string) {
+    const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return value.replace(/[&<>"']/g, (char) => entities[char] ?? char);
+  }
+
+  private renderPokegram() {
+    const content = document.getElementById('pokegram-content');
+    if (!content) return;
+    document.querySelectorAll<HTMLButtonElement>('[data-pokegram-tab]').forEach((button) => {
+      const active = button.dataset.pokegramTab === this.pokegramTab;
+      button.setAttribute('aria-pressed', String(active));
+    });
+    if (!this.account) {
+      content.innerHTML = '<div class="pokegram-empty-state"><strong>Entre na sua conta</strong><span>Use o Pokegram para conversar e formar grupos.</span></div>';
+      this.setPokegramStatus('Entre na sua conta para usar o Pokegram.', 'error');
+      return;
+    }
+    if (this.pokegramTab === 'global') {
+      content.innerHTML = `<div class="pokegram-channel"><header><strong>CHAT GLOBAL</strong><small>Converse com treinadores de todo o jogo</small></header><div id="pokegram-messages" class="pokegram-messages" data-pg-feed="global"></div><form data-pg-form="send-message" data-pg-channel="global"><input name="message" maxlength="400" autocomplete="off" placeholder="Escreva uma mensagem..." aria-label="Mensagem do chat global" required /><button type="submit" aria-label="Enviar mensagem">➤</button></form></div>`;
+      this.renderPokegramMessages('global');
+      return;
+    }
+    if (this.pokegramTab === 'groups') {
+      this.renderPokegramGroups(content);
+      return;
+    }
+    this.renderPokegramInbox(content);
+  }
+
+  private renderPokegramGroups(content: HTMLElement) {
+    const groupCards = this.pokegramGroups.length
+      ? this.pokegramGroups.map((group) => `<button type="button" class="pokegram-group-card${group.id === this.pokegramSelectedGroupId ? ' is-selected' : ''}" data-pg-action="select-group" data-group-id="${group.id}"><strong>${this.escapePokegramHtml(group.name)}</strong><small>${group.memberCount} membro(s)${group.role === 'OWNER' ? ' · LÍDER' : ''}</small></button>`).join('')
+      : '<p class="pokegram-empty">Você ainda não participa de nenhum grupo.</p>';
+    const selectedGroup = this.pokegramGroups.find((group) => group.id === this.pokegramSelectedGroupId);
+    const members = selectedGroup
+      ? `<section class="pokegram-members"><strong>MEMBROS</strong>${this.pokegramMembers.map((member) => {
+          const self = member.trainerId === this.account?.trainerId;
+          return `<div><span>${this.escapePokegramHtml(member.trainerName || 'Treinador')}${member.role === 'OWNER' ? ' · LÍDER' : ''}${self ? ' · VOCÊ' : ''}</span>${self ? '' : `<button type="button" data-pg-action="challenge" data-trainer-id="${member.trainerId}" data-group-id="${selectedGroup.id}">DESAFIAR</button>`}</div>`;
+        }).join('')}</section>`
+      : '';
+    const inviteForm = selectedGroup?.role === 'OWNER'
+      ? `<form data-pg-form="search-invite" class="pokegram-invite-form"><label>CONVIDAR TREINADOR</label><div><input name="query" maxlength="32" placeholder="Nome ou ID" required /><button type="submit">BUSCAR</button></div></form><div class="pokegram-invite-results">${this.pokegramInviteResults.map((player) => `<div><span>${this.escapePokegramHtml(player.trainerName)} · #${String(player.trainerId).slice(-5)}</span><button type="button" data-pg-action="invite" data-trainer-id="${player.trainerId}" data-group-id="${selectedGroup.id}">CONVIDAR</button></div>`).join('')}</div>`
+      : '';
+    const groupChat = selectedGroup
+      ? `<div class="pokegram-channel pokegram-group-chat"><header><strong>${this.escapePokegramHtml(selectedGroup.name)}</strong><small>Chat do grupo</small></header><div id="pokegram-messages" class="pokegram-messages" data-pg-feed="group:${selectedGroup.id}"></div><form data-pg-form="send-message" data-pg-channel="groups" data-pg-group-id="${selectedGroup.id}"><input name="message" maxlength="400" autocomplete="off" placeholder="Mensagem para o grupo..." aria-label="Mensagem do grupo ${this.escapePokegramHtml(selectedGroup.name)}" required /><button type="submit" aria-label="Enviar mensagem">➤</button></form></div>`
+      : '';
+    content.innerHTML = `<form data-pg-form="create-group" class="pokegram-create-group"><label for="pokegram-group-name">CRIAR UM GRUPO</label><div><input id="pokegram-group-name" name="name" maxlength="32" placeholder="Nome do grupo" required /><button type="submit">CRIAR</button></div></form><div class="pokegram-group-list">${groupCards}</div>${selectedGroup ? `<section class="pokegram-group-detail"><header><strong>${this.escapePokegramHtml(selectedGroup.name)}</strong><small>${selectedGroup.memberCount} membro(s)</small></header>${members}${inviteForm}${groupChat}</section>` : ''}`;
+    if (selectedGroup) this.renderPokegramMessages(`group:${selectedGroup.id}`);
+  }
+
+  private renderPokegramInbox(content: HTMLElement) {
+    const invites = this.pokegramInvites.map((invite) => `<article class="pokegram-inbox-card"><div><strong>Convite para ${this.escapePokegramHtml(invite.groupName)}</strong><small>${this.escapePokegramHtml(invite.inviterName)} chamou você para o grupo</small></div><footer><button type="button" data-pg-action="respond-invite" data-invite-id="${invite.id}" data-accept="false">RECUSAR</button><button type="button" data-pg-action="respond-invite" data-invite-id="${invite.id}" data-accept="true">ACEITAR</button></footer></article>`).join('');
+    const challenges = this.pokegramChallenges.map((challenge) => {
+      const incoming = challenge.challengedTrainerId === this.account?.trainerId;
+      const otherName = incoming ? challenge.challengerName : challenge.challengedName;
+      const label = challenge.status === 'ACCEPTED' ? 'DESAFIO ACEITO' : incoming ? 'DESAFIO RECEBIDO' : 'DESAFIO ENVIADO';
+      const actions = incoming && challenge.status === 'PENDING'
+        ? `<footer><button type="button" data-pg-action="respond-challenge" data-challenge-id="${challenge.id}" data-accept="false">RECUSAR</button><button type="button" data-pg-action="respond-challenge" data-challenge-id="${challenge.id}" data-accept="true">ACEITAR</button></footer>`
+        : '';
+      return `<article class="pokegram-inbox-card"><div><strong>${label} · ${this.escapePokegramHtml(challenge.groupName)}</strong><small>${incoming ? 'Desafiado por' : 'Desafio para'} ${this.escapePokegramHtml(otherName)}</small></div>${actions}</article>`;
+    }).join('');
+    content.innerHTML = `<section class="pokegram-inbox-section"><header><strong>CONVITES DE GRUPO</strong><small>${this.pokegramInvites.length}</small></header>${invites || '<p class="pokegram-empty">Nenhum convite pendente.</p>'}</section><section class="pokegram-inbox-section"><header><strong>DESAFIOS</strong><small>${this.pokegramChallenges.filter((item) => item.status === 'PENDING').length} pendente(s)</small></header>${challenges || '<p class="pokegram-empty">Nenhum desafio por enquanto.</p>'}<p class="pokegram-note">Aceitar registra o desafio; vocês podem combinar a batalha dentro do jogo.</p></section>`;
+  }
+
+  private async handlePokegramSubmit(form: HTMLFormElement) {
+    if (!this.account || this.pokegramActionBusy) return;
+    const kind = form.dataset.pgForm;
+    const data = new FormData(form);
+    try {
+      if (kind === 'create-group') {
+        const name = String(data.get('name') ?? '').trim();
+        this.pokegramActionBusy = true;
+        const { group } = await pokegramApi.createGroup(name);
+        this.pokegramSelectedGroupId = group.id;
+        this.pokegramMembers = [{ trainerId: this.account.trainerId, trainerName: this.trainer?.name ?? 'Você', role: 'OWNER' }];
+        this.pokegramGroups = [group, ...this.pokegramGroups.filter((item) => item.id !== group.id)];
+        this.pokegramTab = 'groups';
+        this.renderPokegram();
+        this.setPokegramStatus(`Grupo ${group.name} criado.`, 'success');
+        void this.refreshPokegram(true);
+        return;
+      }
+      if (kind === 'send-message') {
+        const input = form.elements.namedItem('message') as HTMLInputElement | null;
+        const message = String(data.get('message') ?? '').trim();
+        const channel = form.dataset.pgChannel === 'groups' ? 'groups' : 'global';
+        const groupId = Number(form.dataset.pgGroupId) || undefined;
+        if (!message) return;
+        this.pokegramActionBusy = true;
+        const { id } = await pokegramApi.sendMessage(channel, message, groupId);
+        const key = channel === 'global' ? 'global' : `group:${groupId}`;
+        const cached = this.pokegramMessages.get(key) ?? [];
+        cached.push({
+          id, channelType: channel === 'global' ? 'GLOBAL' : 'GROUP', groupId: groupId ?? null,
+          senderTrainerId: this.account.trainerId, senderName: this.trainer?.name ?? 'Você',
+          message, createdAt: new Date().toISOString(),
+        });
+        this.pokegramMessages.set(key, cached.slice(-60));
+        if (input) input.value = '';
+        this.renderPokegramMessages(key);
+        this.setPokegramStatus('Mensagem enviada.', 'success');
+        void this.refreshPokegramMessages();
+        return;
+      }
+      if (kind === 'search-invite') {
+        const query = String(data.get('query') ?? '').trim();
+        if (query.length < 2) {
+          this.setPokegramStatus('Digite pelo menos 2 caracteres para buscar.', 'error');
+          return;
+        }
+        this.pokegramActionBusy = true;
+        const { players } = await authApi.searchPlayers(query);
+        this.pokegramInviteResults = players.filter((player) => player.trainerId !== this.account?.trainerId);
+        this.renderPokegram();
+        this.setPokegramStatus(this.pokegramInviteResults.length ? 'Escolha um treinador para convidar.' : 'Nenhum treinador encontrado.');
+      }
+    } catch (error) {
+      this.setPokegramStatus(error instanceof Error ? error.message : 'Não foi possível concluir a ação.', 'error');
+    } finally {
+      this.pokegramActionBusy = false;
+    }
+  }
+
+  private async handlePokegramAction(button: HTMLButtonElement) {
+    if (!this.account || this.pokegramActionBusy) return;
+    const action = button.dataset.pgAction;
+    try {
+      if (action === 'select-group') {
+        const groupId = Number(button.dataset.groupId);
+        if (!Number.isSafeInteger(groupId) || groupId <= 0) return;
+        this.pokegramSelectedGroupId = groupId;
+        this.pokegramInviteResults = [];
+        const [{ members }] = await Promise.all([pokegramApi.members(groupId)]);
+        this.pokegramMembers = members;
+        this.renderPokegram();
+        void this.refreshPokegramMessages();
+        return;
+      }
+      this.pokegramActionBusy = true;
+      if (action === 'invite') {
+        const groupId = Number(button.dataset.groupId);
+        const trainerId = Number(button.dataset.trainerId);
+        await pokegramApi.invite(groupId, trainerId);
+        this.pokegramInviteResults = [];
+        this.renderPokegram();
+        this.setPokegramStatus('Convite enviado.', 'success');
+      } else if (action === 'challenge') {
+        await pokegramApi.challenge(Number(button.dataset.groupId), Number(button.dataset.trainerId));
+        this.setPokegramStatus('Desafio enviado ao membro.', 'success');
+        void this.refreshPokegram(true);
+      } else if (action === 'respond-invite') {
+        const result = await pokegramApi.respondInvite(Number(button.dataset.inviteId), button.dataset.accept === 'true');
+        if (result.status === 'ACCEPTED') this.pokegramSelectedGroupId = result.groupId;
+        this.setPokegramStatus(result.status === 'ACCEPTED' ? 'Você entrou no grupo.' : 'Convite recusado.', 'success');
+        void this.refreshPokegram(true);
+      } else if (action === 'respond-challenge') {
+        const result = await pokegramApi.respondChallenge(Number(button.dataset.challengeId), button.dataset.accept === 'true');
+        this.setPokegramStatus(result.status === 'ACCEPTED' ? 'Desafio aceito.' : 'Desafio recusado.', 'success');
+        void this.refreshPokegram(true);
+      }
+    } catch (error) {
+      this.setPokegramStatus(error instanceof Error ? error.message : 'Não foi possível concluir a ação.', 'error');
+    } finally {
+      this.pokegramActionBusy = false;
+    }
+  }
+
   private setPokebankStatus(message: string, kind: 'success' | 'error' | null = null) {
     const status = document.getElementById('pokebank-status');
     if (!status) return;
@@ -2158,7 +2491,7 @@ class RouteScene extends Phaser.Scene {
     g.fillStyle(0x8c5840).fillRect(doorLocalX - 16, 97, 32, 47);
     g.fillStyle(0xe7c45b).fillRect(doorLocalX - 2, 118, 4, 4);
     g.fillStyle(0xe5d0a1).fillRect(0, 141, buildingWidth, 7);
-    station.add(this.add.text(buildingWidth / 2, 55, 'HOENN STATION', {
+    station.add(this.add.text(buildingWidth / 2, 55, 'RUSSAS STATION', {
       fontFamily: 'monospace', fontSize: '17px', color: '#fff0cf', stroke: '#263b3d', strokeThickness: 3,
     }).setOrigin(0.5));
     this.stationArt = station;
@@ -2848,7 +3181,7 @@ class RouteScene extends Phaser.Scene {
             const partner = this.starterPokemonName ?? this.playerTeam[0]?.nickname ?? 'seu parceiro';
             this.showMessage(
               'CARLOS HENRIQUE · CIENTISTA',
-              `Parabéns por escolher ${partner}! Com física, estratégia e dedicação vocês irão longe. Desejo uma excelente jornada por Hoenn!`
+              `Parabéns por escolher ${partner}! Com física, estratégia e dedicação vocês irão longe. Desejo uma excelente jornada por Russas!`
             );
           }
         } else if (target === 'TABLE') {
@@ -3052,7 +3385,7 @@ class RouteScene extends Phaser.Scene {
         { x1: 14, x2: 17, y1: 13, y2: 16 },
       ];
       if (oldaleHouses.some(({ x1, x2, y1, y2 }) => frontX >= x1 && frontX <= x2 && frontY >= y1 && frontY <= y2)) {
-        return { title: 'CASA DE HOENN' };
+        return { title: 'CASA DE RUSSAS' };
       }
     }
 
@@ -3083,7 +3416,7 @@ class RouteScene extends Phaser.Scene {
     const serviceName = (service?.name ?? '').toLowerCase();
     if (serviceName.includes('shopkeeper') || serviceName.includes('mart')) return { title: 'POKÉ LOJA' };
     if (serviceName.includes('nurse') || serviceName.includes('center')) return { title: 'CENTRO POKÉMON' };
-    return { title: 'CASA DE HOENN' };
+    return { title: 'CASA DE RUSSAS' };
   }
 
   private enterBuilding(title: string) {

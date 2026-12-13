@@ -51,9 +51,9 @@ export const ALL_STARTERS: StarterSpec[] = [
   makeStarter(2, 'Johto', 158, 'Totodile', 'Water', null, [50, 65, 64, 44, 48, 43], 63),
 
   // Gen 3 — Hoenn
-  makeStarter(3, 'Hoenn', 252, 'Treecko', 'Grass', null, [40, 45, 35, 65, 55, 70], 62),
-  makeStarter(3, 'Hoenn', 255, 'Torchic', 'Fire', null, [45, 60, 40, 70, 50, 45], 62),
-  makeStarter(3, 'Hoenn', 258, 'Mudkip', 'Water', null, [50, 70, 50, 50, 50, 40], 62),
+  makeStarter(3, 'Russas', 252, 'Treecko', 'Grass', null, [40, 45, 35, 65, 55, 70], 62),
+  makeStarter(3, 'Russas', 255, 'Torchic', 'Fire', null, [45, 60, 40, 70, 50, 45], 62),
+  makeStarter(3, 'Russas', 258, 'Mudkip', 'Water', null, [50, 70, 50, 50, 50, 40], 62),
 
   // Gen 4 — Sinnoh
   makeStarter(4, 'Sinnoh', 387, 'Turtwig', 'Grass', null, [55, 68, 64, 45, 55, 31], 64),

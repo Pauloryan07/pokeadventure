@@ -179,7 +179,7 @@ export async function execute(
 ): Promise<{ insertId: number; changes: number }> {
   if (postgresPool) {
     const accountInsert = /^\s*INSERT\s+INTO\s+game_accounts\b/i.test(sql);
-    const returnsId = /^\s*INSERT\s+INTO\s+(player_pokemons|battles)\b/i.test(sql);
+    const returnsId = /^\s*INSERT\s+INTO\s+(player_pokemons|battles|pokegram_groups|pokegram_messages)\b/i.test(sql);
     const sqlWithReturning = (returnsId || accountInsert) && !/\bRETURNING\b/i.test(sql)
       ? `${sql.trim().replace(/;$/, '')} RETURNING ${accountInsert ? 'trainer_id AS id' : 'id'}`
       : sql;

@@ -1,6 +1,6 @@
 # PokeAdventure
 
-Protótipo de aventura Pokémon em Hoenn, feito com Phaser 3, TypeScript e Vite.
+Protótipo de aventura Pokémon em Russas, feito com Phaser 3, TypeScript e Vite.
 
 ## Executar localmente
 

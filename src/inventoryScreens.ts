@@ -656,7 +656,7 @@ function buildDex(root: HTMLElement, ctx: InventoryViewContext) {
   head.append(lights, el('strong', 'dex-device-title', 'POKÉDEX'));
 
   const progress = el('div', 'dex-device-progress');
-  const progressLabel = el('span', '', `HOENN · ${seen} / ${total} REGISTRADOS`);
+  const progressLabel = el('span', '', `RUSSAS · ${seen} / ${total} REGISTRADOS`);
   const track = el('div', 'dex-track');
   const fill = el('span');
   fill.style.width = `${Math.round((seen / total) * 100)}%`;
@@ -667,7 +667,7 @@ function buildDex(root: HTMLElement, ctx: InventoryViewContext) {
   const body = el('div', 'dex-device-body');
   const catalog = el('section', 'dex-catalog-screen');
   const catalogHead = el('header', 'dex-catalog-head');
-  catalogHead.append(el('strong', '', 'CATÁLOGO DE HOENN'), el('span', '', `${ctx.dexIds.length} ESPÉCIES`));
+  catalogHead.append(el('strong', '', 'CATÁLOGO DE RUSSAS'), el('span', '', `${ctx.dexIds.length} ESPÉCIES`));
   catalog.append(catalogHead);
 
   const grid = el('div', 'dex-grid');
@@ -700,7 +700,7 @@ function buildDex(root: HTMLElement, ctx: InventoryViewContext) {
       el('span', `dex-entry-status${known ? ' is-known' : ''}`, known ? 'REGISTRADO' : 'NÃO DESCOBERTO'),
     );
     const description = el('p', 'dex-entry-description', known
-      ? 'Dados registrados na Pokédex da região de Hoenn.'
+      ? 'Dados registrados na Pokédex da região de Russas.'
       : 'Encontre este Pokémon durante a aventura para revelar sua ficha.');
     const bar = el('div', 'dex-entry-meter');
     bar.append(el('span'));
@@ -741,9 +741,9 @@ function buildTmCase(root: HTMLElement, ctx: InventoryViewContext) {
 
 /* ------------------------------------------------------------------- MAPA */
 function buildMap(root: HTMLElement, ctx: InventoryViewContext) {
-  root.append(title('MAPA DE HOENN'));
+  root.append(title('MAPA DE RUSSAS'));
   const mapBoard = el('section', 'map-board');
-  mapBoard.setAttribute('aria-label', 'Mapa esquemático de Hoenn');
+  mapBoard.setAttribute('aria-label', 'Mapa esquemático de Russas');
   const compass = el('div', 'compass');
   const cell = (cls: string, arrow: string, label: string | undefined, side: string) => {
     const node = el('div', `compass-cell ${cls}${label ? '' : ' is-closed'}`);
