@@ -20,6 +20,34 @@ function drawFallbackPokeball(g: Phaser.GameObjects.Graphics, cx: number, cy: nu
   g.fillStyle(0xffffff).fillCircle(cx, cy, 1.3);
 }
 
+export function drawPokemonPc(g: Phaser.GameObjects.Graphics, x: number, y: number, tile: number): void {
+  const scale = tile / 48;
+  const px = (value: number) => x + value * scale;
+  const py = (value: number) => y + value * scale;
+  const pw = tile * 2 - 12 * scale;
+  const ph = tile * 1.65;
+  const rect = (color: number, rx: number, ry: number, width: number, height: number, radius = 0) => {
+    const xx = px(rx), yy = py(ry), ww = width * scale, hh = height * scale;
+    if (radius) g.fillStyle(color).fillRoundedRect(xx, yy, ww, hh, radius * scale);
+    else g.fillStyle(color).fillRect(xx, yy, ww, hh);
+  };
+
+  g.fillStyle(0x1b2622, 0.28).fillRect(px(4), py(ph / scale - 2), pw, 8 * scale);
+  rect(0x18212b, 0, 28, pw / scale, ph / scale - 28, 5);
+  rect(0xdce6f0, 3, 31, pw / scale - 6, 16);
+  rect(0x7c90a6, 3, 47, pw / scale - 6, ph / scale - 50);
+  rect(0x18212b, 6, 0, 46, 36, 4);
+  rect(0xc6d5e3, 9, 3, 40, 30, 3);
+  rect(0x133352, 12, 6, 34, 21);
+  rect(0x38bdf8, 14, 8, 30, 17);
+  rect(0xbae6fd, 16, 10, 14, 5);
+  rect(0x4ade80, 41, 29, 5, 3);
+  rect(0x18212b, 56, 6, 22, 38);
+  rect(0xe2ebf2, 59, 9, 16, 32);
+  rect(0x38bdf8, 62, 14, 10, 4);
+  rect(0x22c55e, 68, 32, 4, 4);
+}
+
 /**
  * Vaso de planta top-down 3/4 com a mesma paleta esmeralda/contorno escuro da arena de batalha.
  */
@@ -396,26 +424,7 @@ export function buildPokecenterInterior(
   // 8. PC NO CANTO SUPERIOR DIREITO (x = 10..11, y = 1..2)
   const pcX = originX + tile * 10 + 4;
   const pcY = originY + tile * 1.15;
-  const pcW = tile * 2 - 12;
-  const pcH = tile * 1.65;
-  // Sombra no chão
-  counterGfx.fillStyle(0x1b2622, 0.28).fillRect(pcX + 4, pcY + pcH - 2, pcW, 8);
-  // Bancada do PC
-  counterGfx.fillStyle(0x18212b).fillRoundedRect(pcX, pcY + 28, pcW, pcH - 28, 5);
-  counterGfx.fillStyle(0xdce6f0).fillRect(pcX + 3, pcY + 31, pcW - 6, 16);
-  counterGfx.fillStyle(0x7c90a6).fillRect(pcX + 3, pcY + 47, pcW - 6, pcH - 50);
-  // Monitor azul luminoso estilo GBA
-  counterGfx.fillStyle(0x18212b).fillRoundedRect(pcX + 6, pcY, 46, 36, 4);
-  counterGfx.fillStyle(0xc6d5e3).fillRoundedRect(pcX + 9, pcY + 3, 40, 30, 3);
-  counterGfx.fillStyle(0x133352).fillRect(pcX + 12, pcY + 6, 34, 21);
-  counterGfx.fillStyle(0x38bdf8).fillRect(pcX + 14, pcY + 8, 30, 17);
-  counterGfx.fillStyle(0xbae6fd).fillRect(pcX + 16, pcY + 10, 14, 5);
-  counterGfx.fillStyle(0x4ade80).fillRect(pcX + 41, pcY + 29, 5, 3);
-  // Torre CPU ao lado
-  counterGfx.fillStyle(0x18212b).fillRect(pcX + 56, pcY + 6, 22, 38);
-  counterGfx.fillStyle(0xe2ebf2).fillRect(pcX + 59, pcY + 9, 16, 32);
-  counterGfx.fillStyle(0x38bdf8).fillRect(pcX + 62, pcY + 14, 10, 4);
-  counterGfx.fillStyle(0x22c55e).fillRect(pcX + 68, pcY + 32, 4, 4);
+  drawPokemonPc(counterGfx, pcX, pcY, tile);
 
   // 9. BANCOS DE ESPERA LATERAIS DISCRETOS (x=0 e x=11, y=6..7)
   for (const bx of [originX + 4, originX + width - 38]) {

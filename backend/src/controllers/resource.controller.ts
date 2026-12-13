@@ -112,6 +112,14 @@ export class ResourceController {
     }
   }
 
+  async openPokemonStorageAtCenter(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json(await pokemonRepository.openStorageAtPokemonCenter(req.auth!.trainerId));
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async storePokemon(req: Request, res: Response, next: NextFunction) {
     try {
       const trainerId = req.auth!.trainerId;
@@ -183,8 +191,8 @@ export class ResourceController {
   async healTeam(req: Request, res: Response, next: NextFunction) {
     try {
       const trainerId = req.auth!.trainerId;
-      const team = await pokemonRepository.healTrainerTeam(trainerId);
-      res.json({ message: 'Equipe curada completamente no Centro Pokémon!', team });
+      const result = await pokemonRepository.healTrainerTeam(trainerId);
+      res.json({ message: 'Equipe curada completamente no Centro Pokémon!', ...result });
     } catch (err) {
       next(err);
     }

@@ -73,6 +73,21 @@
                   <kbd>Tab</kbd>
                 </button>
                 <div id="pokecell-device" class="pokecell-device" hidden>
+                  <section id="pokecell-lock-screen" class="pokecell-lock-screen" aria-label="Tela de bloqueio do PokéCell" data-period="morning">
+                    <div class="pokecell-lock-top"><span id="pokecell-lock-day">DIA 001</span><span class="pokecell-lock-signal">● ● ●</span></div>
+                    <div class="pokecell-lock-clock">
+                      <span id="pokecell-lock-icon" class="pokecell-lock-icon" aria-hidden="true">☀</span>
+                      <time id="pokecell-lock-time" datetime="06:00">06:00</time>
+                      <strong id="pokecell-lock-period">MANHÃ</strong>
+                      <small id="pokecell-lock-greeting">BOM DIA, TREINADOR</small>
+                    </div>
+                    <div class="pokecell-lock-bottom">
+                      <div class="pokecell-lock-shortcuts" aria-hidden="true"><span>ϟ</span><span>◎</span></div>
+                      <button id="pokecell-unlock" class="pokecell-unlock" type="button">
+                        <span>TOQUE PARA DESBLOQUEAR</span><b aria-hidden="true">⌃</b>
+                      </button>
+                    </div>
+                  </section>
                   <header class="pokecell-statusbar">
                     <div><span class="pokecell-signal" aria-hidden="true">● ● ●</span><strong>POKÉCELL</strong><small>RUSSAS MOBILE</small></div>
                     <button id="game-menu-button" type="button" title="Abrir menu do jogo" aria-label="Abrir menu do jogo">☰</button>
@@ -88,6 +103,7 @@
                     <button type="button" data-fullscreen-toggle aria-label="Entrar em tela cheia" aria-pressed="false"><span class="fullscreen-icon">⛶</span><span class="fullscreen-label">PokeScreen</span></button>
                     <button type="button" data-pokegram-open title="Pokegram"><span aria-hidden="true">✉</span>Pokegram</button>
                     <button type="button" data-pookpe-open title="Pookpe"><span aria-hidden="true">◇</span>Pookpe</button>
+                    <button type="button" data-pokeimoveis-open title="PokeImóveis"><span aria-hidden="true">⌂</span>PokeImóveis</button>
                     <button type="button" data-pokebank-open title="Pokebank"><span aria-hidden="true">₽</span>Pokebank</button>
                   </nav>
                   <section id="pokebank-screen" class="pokebank-screen" aria-label="Pokebank" hidden>
@@ -134,23 +150,53 @@
                     <p id="pokegram-status" class="pokegram-status" role="status" aria-live="polite"></p>
                     <div id="pokegram-content" class="pokegram-content"></div>
                   </section>
-                  <section id="pookpe-screen" class="pookpe-screen" aria-label="Pookpe" hidden>
-                    <header class="pookpe-appbar">
-                      <button id="pookpe-back" type="button" aria-label="Voltar aos apps">‹</button>
-                      <div><strong>Pookpe</strong><small>FEIRA DE TREINADORES</small></div>
-                      <span aria-hidden="true">◇</span>
-                    </header>
-                    <nav class="pookpe-tabs" aria-label="Seções do Pookpe">
-                      <button type="button" data-pookpe-page="browse" aria-pressed="true">COMPRAR</button>
-                      <button type="button" data-pookpe-page="sell" aria-pressed="false">VENDER</button>
-                      <button type="button" data-pookpe-page="mine" aria-pressed="false">MINHAS OFERTAS</button>
-                    </nav>
-                    <p id="pookpe-status" class="pookpe-status" role="status" aria-live="polite"></p>
-                    <div id="pookpe-content" class="pookpe-content"></div>
-                  </section>
                   <footer class="pokecell-homebar"><span></span><small>TAB · FECHAR</small></footer>
                 </div>
               </section>
+            </section>
+
+            <section id="pookpe-screen" class="pookpe-screen" aria-label="Pookpe — feira de treinadores" hidden>
+              <div class="pookpe-panel">
+                <div class="pookpe-layout">
+                  <section class="pookpe-main" aria-label="Feira de treinadores">
+                    <header class="pookpe-toolbar bag-top">
+                      <div class="pookpe-wallet bag-money"><span>DINHEIRO</span><strong id="pookpe-money-value">₽ 0</strong></div>
+                      <nav id="pookpe-tabs" class="pookpe-tabs bag-pockets" aria-label="Seções do Pookpe">
+                        <button type="button" data-pookpe-page="browse" aria-pressed="true"><span class="pookpe-tab-icon"></span><span>FEIRA</span><em>0</em></button>
+                        <button type="button" data-pookpe-page="sell" aria-pressed="false"><span class="pookpe-tab-icon"></span><span>VENDER</span><em>0</em></button>
+                        <button type="button" data-pookpe-page="mine" aria-pressed="false"><span class="pookpe-tab-icon"></span><span>MINHAS OFERTAS</span><em>0</em></button>
+                        <button type="button" data-pookpe-page="houses" aria-pressed="false"><span class="pookpe-tab-icon"></span><span>MINHAS CASAS</span><em>0</em></button>
+                      </nav>
+                    </header>
+                    <p id="pookpe-status" class="pookpe-status" role="status" aria-live="polite"></p>
+                    <div id="pookpe-content" class="pookpe-content bag-grid"></div>
+                  </section>
+                  <aside id="pookpe-detail" class="pookpe-detail bag-detail" aria-live="polite"></aside>
+                </div>
+                <button id="pookpe-back" class="pookpe-close" type="button" aria-label="Voltar ao PokéCell" title="Voltar ao PokéCell">×</button>
+              </div>
+            </section>
+
+            <section id="pokeimoveis-screen" class="pookpe-screen pokeimoveis-screen" aria-label="PokeImóveis" hidden>
+              <div class="pookpe-panel">
+                <div class="pookpe-layout">
+                  <section class="pookpe-main" aria-label="Gerenciar imóveis">
+                    <header class="pookpe-toolbar bag-top">
+                      <div class="pookpe-wallet bag-money"><span>DINHEIRO</span><strong id="pokeimoveis-money">₽ 0</strong></div>
+                      <nav class="pookpe-tabs bag-pockets" aria-label="Seções do PokeImóveis">
+                        <button type="button" data-pokeimoveis-tab="houses" aria-pressed="true"><span class="pookpe-tab-icon">⌂</span><span>MINHAS CASAS</span><em id="pokeimoveis-house-count">0</em></button>
+                        <button type="button" data-pokeimoveis-tab="customize" aria-pressed="false"><span class="pookpe-tab-icon">✎</span><span>PERSONALIZAR</span></button>
+                        <button type="button" data-pokeimoveis-tab="shop" aria-pressed="false"><span class="pookpe-tab-icon">▤</span><span>COMPRAR</span></button>
+                        <button type="button" data-pokeimoveis-tab="access" aria-pressed="false"><span class="pookpe-tab-icon">♙</span><span>ACESSO</span></button>
+                      </nav>
+                    </header>
+                    <p id="pokeimoveis-status" class="pookpe-status" role="status" aria-live="polite"></p>
+                    <div id="pokeimoveis-content" class="pookpe-content bag-grid"></div>
+                  </section>
+                  <aside id="pokeimoveis-detail" class="pookpe-detail bag-detail" aria-live="polite"></aside>
+                </div>
+                <button id="pokeimoveis-back" class="pookpe-close" type="button" aria-label="Voltar ao PokéCell" title="Voltar ao PokéCell">×</button>
+              </div>
             </section>
 
             <!-- ============ MENU PRINCIPAL ============ -->
@@ -334,6 +380,17 @@
                   <p id="storage-status" role="status" aria-live="polite">O armazenamento mantém seus Pokémon salvos.</p>
                   <button id="storage-action" type="button" disabled>SELECIONE UM POKÉMON</button>
                 </footer>
+              </div>
+            </section>
+
+            <section id="house-chest-screen" class="house-chest-screen" role="dialog" aria-modal="true" aria-label="Baú da casa" hidden>
+              <div class="house-chest-shell">
+                <header><div><span>ARMAZENAMENTO DA CASA</span><h2 id="house-chest-title">BAÚ</h2></div><button id="house-chest-close" type="button">FECHAR ×</button></header>
+                <div class="house-chest-columns">
+                  <section><h3>MOCHILA</h3><div id="house-chest-inventory" class="house-chest-list"></div></section>
+                  <section><h3>ITENS NO BAÚ <small id="house-chest-capacity">0 / 10 itens</small></h3><div id="house-chest-items" class="house-chest-list"></div></section>
+                </div>
+                <footer><p id="house-chest-status" role="status" aria-live="polite">Escolha os itens para guardar ou retirar.</p><span>ENTER · GUARDAR/RETIRAR　 ESC · FECHAR</span></footer>
               </div>
             </section>
 

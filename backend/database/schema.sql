@@ -188,6 +188,60 @@ CREATE TABLE IF NOT EXISTS pokepe_listings (
 CREATE INDEX IF NOT EXISTS idx_pokepe_listings_open ON pokepe_listings(status, kind, id);
 CREATE INDEX IF NOT EXISTS idx_pokepe_listings_seller ON pokepe_listings(seller_trainer_id, status, id);
 
+CREATE TABLE IF NOT EXISTS trainer_houses (
+  property_id TEXT PRIMARY KEY,
+  owner_trainer_id INTEGER NOT NULL REFERENCES game_accounts(trainer_id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  location TEXT NOT NULL,
+  purchase_price INTEGER NOT NULL CHECK (purchase_price >= 0),
+  interior_style TEXT NOT NULL DEFAULT 'classic' CHECK (interior_style IN ('classic', 'modern', 'garden')),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_trainer_houses_owner ON trainer_houses(owner_trainer_id);
+
+CREATE TABLE IF NOT EXISTS pookpe_house_listings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  property_id TEXT NOT NULL REFERENCES trainer_houses(property_id) ON DELETE CASCADE,
+  seller_trainer_id INTEGER NOT NULL REFERENCES game_accounts(trainer_id) ON DELETE CASCADE,
+  price INTEGER NOT NULL CHECK (price BETWEEN 1 AND 2000000000),
+  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'SOLD', 'CANCELLED')),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_pookpe_house_listings_open ON pookpe_house_listings(status, id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pookpe_house_listings_property_open
+  ON pookpe_house_listings(property_id) WHERE status = 'OPEN';
+
+CREATE TABLE IF NOT EXISTS trainer_house_furniture (
+  id TEXT PRIMARY KEY,
+  property_id TEXT NOT NULL REFERENCES trainer_houses(property_id) ON DELETE CASCADE,
+  item_key TEXT NOT NULL,
+  grid_x INTEGER,
+  grid_y INTEGER,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CHECK ((grid_x IS NULL AND grid_y IS NULL) OR (grid_x BETWEEN 1 AND 10 AND grid_y BETWEEN 1 AND 8))
+);
+CREATE INDEX IF NOT EXISTS idx_trainer_house_furniture_property ON trainer_house_furniture(property_id);
+CREATE TABLE IF NOT EXISTS trainer_house_chest_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  furniture_id TEXT NOT NULL REFERENCES trainer_house_furniture(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('POTION', 'POKEBALL', 'STATUS')),
+  effect_value INTEGER NOT NULL DEFAULT 0,
+  quantity INTEGER NOT NULL CHECK (quantity > 0),
+  description TEXT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (furniture_id, name)
+);
+CREATE TABLE IF NOT EXISTS trainer_house_visitors (
+  property_id TEXT NOT NULL REFERENCES trainer_houses(property_id) ON DELETE CASCADE,
+  guest_trainer_id INTEGER NOT NULL REFERENCES game_accounts(trainer_id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (property_id, guest_trainer_id)
+);
+
 -- 5. Sessões de Batalha
 CREATE TABLE IF NOT EXISTS battles (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -1,6 +1,7 @@
-import { execute, queryAll, queryOne } from '../config/database.js';
+import { execute, queryAll, queryOne, withTransaction } from '../config/database.js';
 import { Gender, PlayerPokemon } from '../models/types.js';
 import { calculatePokemonStats, estimateBaseExp, expForLevel } from '../utils/stats.js';
+import { AppError } from '../utils/errors.js';
 
 interface JoinedPokemonRow {
   id: number;
@@ -219,6 +220,30 @@ export class PokemonRepository {
     return rows.map(mapRow);
   }
 
+  async openStorageAtPokemonCenter(trainerId: number): Promise<{ team: PlayerPokemon[]; stored: PlayerPokemon[]; money: number }> {
+    return withTransaction(async (tx) => {
+      const payment = await tx.execute(
+        `UPDATE game_accounts SET money = money - 100, updated_at = CURRENT_TIMESTAMP
+         WHERE trainer_id = ? AND money >= 100`,
+        [trainerId]
+      );
+      if (payment.changes !== 1) {
+        throw new AppError('Você precisa de ₽ 100 para usar o PC do Centro Pokémon.', 400);
+      }
+      const teamRows = await tx.queryAll<JoinedPokemonRow>(
+        `${BASE_SELECT} WHERE p.trainer_id = ? AND p.is_in_box = FALSE ORDER BY p.slot_position ASC, p.id ASC`,
+        [trainerId]
+      );
+      const storedRows = await tx.queryAll<JoinedPokemonRow>(
+        `${BASE_SELECT} WHERE p.trainer_id = ? AND p.is_in_box = TRUE ORDER BY p.box_number ASC, p.box_position ASC, p.id ASC`,
+        [trainerId]
+      );
+      const account = await tx.queryOne<{ money: number }>('SELECT money FROM game_accounts WHERE trainer_id = ?', [trainerId]);
+      if (!account) throw new AppError('Conta do treinador não encontrada.', 404);
+      return { team: teamRows.map(mapRow), stored: storedRows.map(mapRow), money: Number(account.money) };
+    });
+  }
+
   async findAll(): Promise<PlayerPokemon[]> {
     const rows = await queryAll<JoinedPokemonRow>(`${BASE_SELECT} ORDER BY p.id ASC`);
     return rows.map(mapRow);
@@ -381,18 +406,37 @@ export class PokemonRepository {
     return result.changes > 0;
   }
 
-  async healTrainerTeam(trainerId: number): Promise<PlayerPokemon[]> {
-    await execute(
-      `UPDATE player_pokemons
-       SET current_hp = max_hp, updated_at = CURRENT_TIMESTAMP
-       WHERE trainer_id = ? AND COALESCE(is_in_box, FALSE) = FALSE`,
-      [trainerId]
-    );
-    const team = await this.findByTrainer(trainerId);
-    if (team.some((pokemon) => pokemon.current_hp < pokemon.max_hp)) {
-      throw new Error('Nem todos os Pokémon do time foram curados.');
-    }
-    return team;
+  async healTrainerTeam(trainerId: number): Promise<{ team: PlayerPokemon[]; money: number }> {
+    return withTransaction(async (tx) => {
+      const payment = await tx.execute(
+        `UPDATE game_accounts SET money = money - 100, updated_at = CURRENT_TIMESTAMP
+         WHERE trainer_id = ? AND money >= 100`,
+        [trainerId]
+      );
+      if (payment.changes !== 1) {
+        throw new AppError('Você precisa de ₽ 100 para curar seu time no Centro Pokémon.', 400);
+      }
+
+      await tx.execute(
+        `UPDATE player_pokemons
+         SET current_hp = max_hp, updated_at = CURRENT_TIMESTAMP
+         WHERE trainer_id = ? AND COALESCE(is_in_box, FALSE) = FALSE`,
+        [trainerId]
+      );
+      const rows = await tx.queryAll<JoinedPokemonRow>(
+        `${BASE_SELECT} WHERE p.trainer_id = ? AND p.is_in_box = FALSE ORDER BY p.slot_position ASC, p.id ASC`,
+        [trainerId]
+      );
+      const team = rows.map(mapRow);
+      if (team.some((pokemon) => pokemon.current_hp < pokemon.max_hp)) {
+        throw new AppError('Nem todos os Pokémon do time foram curados.', 500);
+      }
+      const account = await tx.queryOne<{ money: number }>(
+        'SELECT money FROM game_accounts WHERE trainer_id = ?', [trainerId]
+      );
+      if (!account) throw new AppError('Conta do treinador não encontrada.', 404);
+      return { team, money: Number(account.money) };
+    });
   }
 
   async countByTrainer(trainerId: number): Promise<number> {

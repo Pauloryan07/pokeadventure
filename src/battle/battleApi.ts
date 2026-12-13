@@ -65,6 +65,33 @@ export type PokegramMessage = {
 };
 
 export type PookpeKind = 'ITEM' | 'TM' | 'HM' | 'POKEMON';
+export type HouseInteriorStyle = 'classic' | 'modern' | 'garden';
+export type House = {
+  propertyId: string;
+  ownerTrainerId: number;
+  ownerName: string;
+  title: string;
+  location: string;
+  purchasePrice: number;
+  interiorStyle: HouseInteriorStyle;
+  listingPrice: number | null;
+};
+export type HouseFurniture = { id: string; property_id: string; item_key: string; grid_x: number | null; grid_y: number | null };
+export type HouseFurnitureCatalogItem = { key: string; name: string; price: number; description: string; future?: boolean };
+export type HouseChestItem = { id: number; furniture_id: string; name: string; category: 'POTION' | 'POKEBALL' | 'STATUS'; effect_value: number; quantity: number; description: string | null };
+export type HouseChestContents = { items: HouseChestItem[]; inventory: InventoryItem[]; capacity: number };
+export type HouseVisitor = { guest_trainer_id: number; trainer_name: string };
+export type HouseListing = {
+  id: number;
+  propertyId: string;
+  sellerTrainerId: number;
+  sellerName: string;
+  title: string;
+  location: string;
+  interiorStyle: HouseInteriorStyle;
+  price: number;
+  createdAt: string;
+};
 
 export type PookpeListing = {
   id: number;
@@ -209,6 +236,13 @@ export const battleApi = {
     return request<PokemonStorageState>('/boxes');
   },
 
+  openPokemonStorageAtCenter(): Promise<PokemonStorageState & { money: number }> {
+    return request<PokemonStorageState & { money: number }>('/boxes/center-access', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
   storePokemon(pokemonId: number): Promise<PokemonStorageState> {
     return request<PokemonStorageState>('/boxes/store', {
       method: 'POST',
@@ -300,7 +334,7 @@ export const battleApi = {
     });
   },
 
-  healTeam(): Promise<{ message: string; team: PlayerPokemon[] }> {
+  healTeam(): Promise<{ message: string; team: PlayerPokemon[]; money: number }> {
     return request('/team/heal', {
       method: 'POST',
       body: JSON.stringify({}),
@@ -450,5 +484,53 @@ export const pookpeApi = {
   },
   cancel(listingId: number): Promise<{ message: string }> {
     return request(`/pookpe/listings/${listingId}`, { method: 'DELETE' });
+  },
+};
+
+export const housesApi = {
+  status(propertyId: string): Promise<{ available: true; propertyId: string; location: string; title: string; price: number } | ({ available: false; ownedByYou: boolean; hasAccess: boolean } & House)> {
+    const query = new URLSearchParams({ propertyId });
+    return request(`/houses/status?${query.toString()}`);
+  },
+  owned(): Promise<{ houses: House[] }> {
+    return request('/houses/owned');
+  },
+  buy(propertyId: string): Promise<{ house: House; message: string }> {
+    return request('/houses/buy', { method: 'POST', body: JSON.stringify({ propertyId }) });
+  },
+  customize(propertyId: string, style: HouseInteriorStyle): Promise<{ interiorStyle: HouseInteriorStyle; message: string }> {
+    return request('/houses/interior', { method: 'PATCH', body: JSON.stringify({ propertyId, style }) });
+  },
+  catalog(): Promise<{ items: HouseFurnitureCatalogItem[] }> { return request('/houses/catalog'); },
+  rename(propertyId: string, title: string): Promise<{ title: string; message: string }> { return request('/houses/name', { method: 'PATCH', body: JSON.stringify({ propertyId, title }) }); },
+  furniture(propertyId: string): Promise<{ furniture: HouseFurniture[] }> { return request(`/houses/furniture?${new URLSearchParams({ propertyId })}`); },
+  chest(propertyId: string, furnitureId: string): Promise<HouseChestContents> {
+    return request(`/houses/chest?${new URLSearchParams({ propertyId, furnitureId })}`);
+  },
+  depositChestItem(propertyId: string, furnitureId: string, inventoryItemId: number, quantity: number): Promise<HouseChestContents> {
+    return request('/houses/chest/deposit', { method: 'POST', body: JSON.stringify({ propertyId, furnitureId, inventoryItemId, quantity }) });
+  },
+  withdrawChestItem(propertyId: string, furnitureId: string, chestItemId: number, quantity: number): Promise<HouseChestContents> {
+    return request('/houses/chest/withdraw', { method: 'POST', body: JSON.stringify({ propertyId, furnitureId, chestItemId, quantity }) });
+  },
+  buyFurniture(propertyId: string, itemKey: string): Promise<{ message: string; moneySpent: number }> { return request('/houses/furniture/buy', { method: 'POST', body: JSON.stringify({ propertyId, itemKey }) }); },
+  placeFurniture(propertyId: string, id: string, x: number, y: number): Promise<{ message: string }> { return request(`/houses/furniture/${id}/place`, { method: 'PATCH', body: JSON.stringify({ propertyId, x, y }) }); },
+  visitors(propertyId: string): Promise<{ visitors: HouseVisitor[] }> { return request(`/houses/visitors?${new URLSearchParams({ propertyId })}`); },
+  addVisitor(propertyId: string, guestTrainerId: number): Promise<{ message: string }> { return request('/houses/visitors', { method: 'POST', body: JSON.stringify({ propertyId, guestTrainerId }) }); },
+  removeVisitor(propertyId: string, guestTrainerId: number): Promise<{ message: string }> { return request(`/houses/visitors/${guestTrainerId}?${new URLSearchParams({ propertyId })}`, { method: 'DELETE' }); },
+  listings(): Promise<{ listings: HouseListing[] }> {
+    return request('/houses/listings');
+  },
+  mine(): Promise<{ listings: HouseListing[] }> {
+    return request('/houses/mine');
+  },
+  createListing(propertyId: string, price: number): Promise<{ id: number; message: string }> {
+    return request('/houses/listings', { method: 'POST', body: JSON.stringify({ propertyId, price }) });
+  },
+  buyListing(listingId: number): Promise<{ listingId: number; propertyId: string; price: number; message: string }> {
+    return request(`/houses/listings/${listingId}/buy`, { method: 'POST', body: JSON.stringify({}) });
+  },
+  cancelListing(listingId: number): Promise<{ message: string }> {
+    return request(`/houses/listings/${listingId}`, { method: 'DELETE' });
   },
 };

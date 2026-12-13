@@ -1,0 +1,26 @@
+import { Router } from 'express';
+import { housingController } from '../controllers/housing.controller.js';
+import { requireAuth } from '../middlewares/auth.middleware.js';
+
+export const housingRouter = Router();
+housingRouter.use(requireAuth);
+housingRouter.get('/status', (req, res, next) => housingController.status(req, res, next));
+housingRouter.get('/owned', (req, res, next) => housingController.owned(req, res, next));
+housingRouter.post('/buy', (req, res, next) => housingController.buy(req, res, next));
+housingRouter.patch('/interior', (req, res, next) => housingController.customize(req, res, next));
+housingRouter.get('/catalog', (req, res) => housingController.catalog(req, res));
+housingRouter.patch('/name', (req, res, next) => housingController.rename(req, res, next));
+housingRouter.get('/furniture', (req, res, next) => housingController.furniture(req, res, next));
+housingRouter.get('/chest', (req, res, next) => housingController.chestContents(req, res, next));
+housingRouter.post('/chest/deposit', (req, res, next) => housingController.depositChestItem(req, res, next));
+housingRouter.post('/chest/withdraw', (req, res, next) => housingController.withdrawChestItem(req, res, next));
+housingRouter.post('/furniture/buy', (req, res, next) => housingController.buyFurniture(req, res, next));
+housingRouter.patch('/furniture/:id/place', (req, res, next) => housingController.placeFurniture(req, res, next));
+housingRouter.get('/visitors', (req, res, next) => housingController.visitors(req, res, next));
+housingRouter.post('/visitors', (req, res, next) => housingController.addVisitor(req, res, next));
+housingRouter.delete('/visitors/:id', (req, res, next) => housingController.removeVisitor(req, res, next));
+housingRouter.get('/listings', (req, res, next) => housingController.list(req, res, next));
+housingRouter.get('/mine', (req, res, next) => housingController.mine(req, res, next));
+housingRouter.post('/listings', (req, res, next) => housingController.createListing(req, res, next));
+housingRouter.post('/listings/:id/buy', (req, res, next) => housingController.buyListing(req, res, next));
+housingRouter.delete('/listings/:id', (req, res, next) => housingController.cancelListing(req, res, next));

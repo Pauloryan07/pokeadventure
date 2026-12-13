@@ -9,6 +9,7 @@ resourceRouter.get('/moves', (req, res, next) => resourceController.listMoves(re
 resourceRouter.use(requireAuth);
 resourceRouter.get('/team', (req, res, next) => resourceController.getTeam(req, res, next));
 resourceRouter.get('/boxes', (req, res, next) => resourceController.getPokemonStorage(req, res, next));
+resourceRouter.post('/boxes/center-access', (req, res, next) => resourceController.openPokemonStorageAtCenter(req, res, next));
 resourceRouter.post('/boxes/store', (req, res, next) => resourceController.storePokemon(req, res, next));
 resourceRouter.post('/boxes/retrieve', (req, res, next) => resourceController.retrievePokemon(req, res, next));
 resourceRouter.post('/team/active', (req, res, next) => resourceController.setActivePokemon(req, res, next));
