@@ -13,3 +13,4 @@ battleRouter.post('/:id/switch', (req, res, next) => battleController.switchPoke
 battleRouter.post('/:id/item', (req, res, next) => battleController.useItem(req, res, next));
 battleRouter.post('/:id/run', (req, res, next) => battleController.run(req, res, next));
 battleRouter.post('/:id/finish', (req, res, next) => battleController.finish(req, res, next));
+battleRouter.post('/:id/capture', (req, res, next) => battleController.capture(req, res, next));

@@ -41,6 +41,10 @@ export interface PlayerPokemon {
   speed: number;
   is_active: boolean;
   slot_position: number;
+  is_in_box: boolean;
+  box_number: number;
+  box_position: number;
+  held_item: string | null;
   species: PokemonSpecies;
 }
 

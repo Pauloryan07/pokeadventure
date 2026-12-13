@@ -353,7 +353,7 @@ export function iniciarEncontro(options: WildEncounterOptions): { cancelar: () =
       return;
     }
     versus.classList.add('is-dissolving');
-    if (await wait(run, 1250)) finishEncounter(run, true, options);
+    if (await wait(run, 750)) finishEncounter(run, true, options);
   })();
 
   return { cancelar: () => cleanup(run) };

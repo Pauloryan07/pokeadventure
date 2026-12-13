@@ -155,6 +155,17 @@ export class BattleController {
       next(err);
     }
   }
+
+  async capture(req: Request, res: Response, next: NextFunction) {
+    try {
+      const battleId = parseBattleId(req.params.id);
+      const payload = z.object({ itemId: z.number().int().positive() }).parse(req.body);
+      const result = await battleService.captureAfterVictory(battleId, payload.itemId, req.auth!.trainerId);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
 }
 
 export const battleController = new BattleController();

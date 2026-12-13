@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import type { ConnectionOptions } from 'node:tls';
 import initSqlJs, { Database, SqlValue } from 'sql.js';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { env } from './env.js';
 
 const require = createRequire(import.meta.url);
@@ -84,6 +84,15 @@ function createPostgresPool(rawDatabaseUrl: string): Pool {
 
 const postgresPool = env.databaseUrl ? createPostgresPool(env.databaseUrl) : null;
 
+let databaseQueue: Promise<void> = Promise.resolve();
+
+function withDatabaseLock<T>(operation: () => Promise<T>): Promise<T> {
+  const previous = databaseQueue;
+  let release!: () => void;
+  databaseQueue = new Promise<void>((resolve) => { release = resolve; });
+  return previous.then(operation).finally(release);
+}
+
 function toPostgresPlaceholders(sql: string): string {
   let parameterIndex = 0;
   return sql.replace(/\?/g, () => `$${++parameterIndex}`);
@@ -140,16 +149,20 @@ export async function getDatabase(): Promise<Database> {
   return initPromise;
 }
 
-export async function queryAll<T = Record<string, unknown>>(
+async function queryAllOn<T = Record<string, unknown>>(
   sql: string,
-  params: SqlValue[] = []
+  params: SqlValue[] = [],
+  client?: PoolClient,
+  sqlite?: Database,
 ): Promise<T[]> {
   if (postgresPool) {
-    const result = await postgresPool.query(toPostgresPlaceholders(sql), params);
+    const result = client
+      ? await client.query(toPostgresPlaceholders(sql), params)
+      : await postgresPool.query(toPostgresPlaceholders(sql), params);
     return result.rows as T[];
   }
 
-  const db = await getDatabase();
+  const db = sqlite ?? await getDatabase();
   const stmt = db.prepare(sql);
   try {
     if (params.length > 0) {
@@ -165,6 +178,13 @@ export async function queryAll<T = Record<string, unknown>>(
   }
 }
 
+export function queryAll<T = Record<string, unknown>>(
+  sql: string,
+  params: SqlValue[] = []
+): Promise<T[]> {
+  return withDatabaseLock(() => queryAllOn<T>(sql, params));
+}
+
 export async function queryOne<T = Record<string, unknown>>(
   sql: string,
   params: SqlValue[] = []
@@ -173,37 +193,85 @@ export async function queryOne<T = Record<string, unknown>>(
   return rows[0] ?? null;
 }
 
-export async function execute(
+async function executeOn(
   sql: string,
-  params: SqlValue[] = []
+  params: SqlValue[] = [],
+  client?: PoolClient,
+  sqlite?: Database,
 ): Promise<{ insertId: number; changes: number }> {
   if (postgresPool) {
     const accountInsert = /^\s*INSERT\s+INTO\s+game_accounts\b/i.test(sql);
-    const returnsId = /^\s*INSERT\s+INTO\s+(player_pokemons|battles)\b/i.test(sql);
+    const returnsId = /^\s*INSERT\s+INTO\s+(player_pokemons|battles|pokegram_groups|pokegram_messages|pokepe_listings|pookpe_house_listings)\b/i.test(sql);
     const sqlWithReturning = (returnsId || accountInsert) && !/\bRETURNING\b/i.test(sql)
       ? `${sql.trim().replace(/;$/, '')} RETURNING ${accountInsert ? 'trainer_id AS id' : 'id'}`
       : sql;
-    const result = await postgresPool.query(toPostgresPlaceholders(sqlWithReturning), params);
+    const result = client
+      ? await client.query(toPostgresPlaceholders(sqlWithReturning), params)
+      : await postgresPool.query(toPostgresPlaceholders(sqlWithReturning), params);
     return {
       insertId: Number(result.rows[0]?.id ?? 0),
       changes: result.rowCount ?? 0,
     };
   }
 
-  const db = await getDatabase();
+  const db = sqlite ?? await getDatabase();
   db.run(sql, params);
   const changes = db.getRowsModified();
   const idRes = db.exec('SELECT last_insert_rowid() AS id');
   const insertId = Number(idRes[0]?.values?.[0]?.[0] ?? 0);
-  persistDatabase(db);
+  if (!sqlite) persistDatabase(db);
   return { insertId, changes };
 }
 
+export function execute(sql: string, params: SqlValue[] = []): Promise<{ insertId: number; changes: number }> {
+  return withDatabaseLock(() => executeOn(sql, params));
+}
+
+export interface DatabaseTransaction {
+  queryAll<T = Record<string, unknown>>(sql: string, params?: SqlValue[]): Promise<T[]>;
+  queryOne<T = Record<string, unknown>>(sql: string, params?: SqlValue[]): Promise<T | null>;
+  execute(sql: string, params?: SqlValue[]): Promise<{ insertId: number; changes: number }>;
+}
+
+export function withTransaction<T>(operation: (transaction: DatabaseTransaction) => Promise<T>): Promise<T> {
+  return withDatabaseLock(async () => {
+    const client = postgresPool ? await postgresPool.connect() : undefined;
+    const sqlite = postgresPool ? undefined : await getDatabase();
+    const transaction: DatabaseTransaction = {
+      queryAll: <Row = Record<string, unknown>>(sql: string, params: SqlValue[] = []) => queryAllOn<Row>(sql, params, client, sqlite),
+      queryOne: async <Row = Record<string, unknown>>(sql: string, params: SqlValue[] = []) => {
+        const rows = await queryAllOn<Row>(sql, params, client, sqlite);
+        return rows[0] ?? null;
+      },
+      execute: (sql: string, params: SqlValue[] = []) => executeOn(sql, params, client, sqlite),
+    };
+    try {
+      if (client) await client.query('BEGIN');
+      else sqlite!.run('BEGIN IMMEDIATE');
+      const result = await operation(transaction);
+      if (client) await client.query('COMMIT');
+      else {
+        sqlite!.run('COMMIT');
+        persistDatabase(sqlite!);
+      }
+      return result;
+    } catch (error) {
+      if (client) await client.query('ROLLBACK').catch(() => undefined);
+      else sqlite!.run('ROLLBACK');
+      throw error;
+    } finally {
+      client?.release();
+    }
+  });
+}
+
 export async function execScript(sql: string): Promise<void> {
-  const db = await getDatabase();
-  db.exec(sql);
-  db.run('PRAGMA foreign_keys = ON;');
-  persistDatabase(db);
+  return withDatabaseLock(async () => {
+    const db = await getDatabase();
+    db.exec(sql);
+    db.run('PRAGMA foreign_keys = ON;');
+    persistDatabase(db);
+  });
 }
 
 export async function closeDatabase(): Promise<void> {

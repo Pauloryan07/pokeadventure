@@ -19,6 +19,20 @@ const evolvePokemonSchema = z.object({
   targetPokedexNumber: z.number().int().positive().optional(),
 });
 
+const inventoryPokemonSchema = z.object({
+  pokemonId: z.number().int().positive(),
+});
+
+const teamOrderSchema = z.object({
+  pokemonIds: z.array(z.number().int().positive()).min(1).max(6),
+});
+
+const storagePokemonSchema = z.object({ pokemonId: z.number().int().positive() });
+
+const inventoryDiscardSchema = z.object({
+  quantity: z.number().int().positive(),
+});
+
 export class ResourceController {
   async listSpecies(_req: Request, res: Response, next: NextFunction) {
     try {
@@ -48,12 +62,137 @@ export class ResourceController {
     }
   }
 
+  async setActivePokemon(req: Request, res: Response, next: NextFunction) {
+    try {
+      const trainerId = req.auth!.trainerId;
+      const { pokemonId } = inventoryPokemonSchema.parse(req.body ?? {});
+      const pokemon = await pokemonRepository.findById(pokemonId);
+      if (!pokemon || pokemon.trainer_id !== trainerId || pokemon.is_in_box) {
+        throw new AppError('Pokémon não encontrado na sua equipe.', 404);
+      }
+      if (pokemon.current_hp <= 0) {
+        throw new AppError('Esse Pokémon está desmaiado e não pode ficar em uso.', 400);
+      }
+      await pokemonRepository.setActiveForTrainer(trainerId, pokemon.id);
+      res.json(await pokemonRepository.findByTrainer(trainerId));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async reorderTeam(req: Request, res: Response, next: NextFunction) {
+    try {
+      const trainerId = req.auth!.trainerId;
+      const { pokemonIds } = teamOrderSchema.parse(req.body ?? {});
+      if (new Set(pokemonIds).size !== pokemonIds.length) {
+        throw new AppError('A ordem contém um Pokémon repetido.', 400);
+      }
+      const team = await pokemonRepository.findByTrainer(trainerId);
+      const requested = new Set(pokemonIds);
+      if (team.length !== pokemonIds.length || team.some((pokemon) => !requested.has(pokemon.id))) {
+        throw new AppError('A equipe mudou. Atualize a tela e tente reorganizar novamente.', 409);
+      }
+      await pokemonRepository.reorderForTrainer(trainerId, pokemonIds);
+      res.json(await pokemonRepository.findByTrainer(trainerId));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getPokemonStorage(req: Request, res: Response, next: NextFunction) {
+    try {
+      const trainerId = req.auth!.trainerId;
+      const [team, stored] = await Promise.all([
+        pokemonRepository.findByTrainer(trainerId),
+        pokemonRepository.findStoredByTrainer(trainerId),
+      ]);
+      res.json({ team, stored });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async openPokemonStorageAtCenter(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json(await pokemonRepository.openStorageAtPokemonCenter(req.auth!.trainerId));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async storePokemon(req: Request, res: Response, next: NextFunction) {
+    try {
+      const trainerId = req.auth!.trainerId;
+      const { pokemonId } = storagePokemonSchema.parse(req.body ?? {});
+      const [team, stored, pokemon] = await Promise.all([
+        pokemonRepository.findByTrainer(trainerId),
+        pokemonRepository.findStoredByTrainer(trainerId),
+        pokemonRepository.findById(pokemonId),
+      ]);
+      if (!pokemon || pokemon.trainer_id !== trainerId || pokemon.is_in_box) {
+        throw new AppError('Esse Pokémon não está no seu time.', 404);
+      }
+      if (team.length <= 1) throw new AppError('Mantenha pelo menos um Pokémon no time.', 400);
+
+      const occupied = new Set(stored.map((member) => `${member.box_number}:${member.box_position}`));
+      let boxNumber = 1;
+      let boxPosition = 1;
+      while (occupied.has(`${boxNumber}:${boxPosition}`)) {
+        boxPosition += 1;
+        if (boxPosition > 30) { boxNumber += 1; boxPosition = 1; }
+      }
+      if (!await pokemonRepository.storeForTrainer(pokemonId, trainerId, boxNumber, boxPosition)) {
+        throw new AppError('Não foi possível guardar esse Pokémon.', 409);
+      }
+      if (pokemon.is_active) {
+        const replacement = team.find((member) => member.id !== pokemonId && member.current_hp > 0)
+          ?? team.find((member) => member.id !== pokemonId);
+        if (replacement) await pokemonRepository.setActiveForTrainer(trainerId, replacement.id);
+      }
+      const [nextTeam, nextStored] = await Promise.all([
+        pokemonRepository.findByTrainer(trainerId),
+        pokemonRepository.findStoredByTrainer(trainerId),
+      ]);
+      res.json({ team: nextTeam, stored: nextStored });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async retrievePokemon(req: Request, res: Response, next: NextFunction) {
+    try {
+      const trainerId = req.auth!.trainerId;
+      const { pokemonId } = storagePokemonSchema.parse(req.body ?? {});
+      const [team, pokemon] = await Promise.all([
+        pokemonRepository.findByTrainer(trainerId),
+        pokemonRepository.findById(pokemonId),
+      ]);
+      if (!pokemon || pokemon.trainer_id !== trainerId || !pokemon.is_in_box) {
+        throw new AppError('Esse Pokémon não está em uma box sua.', 404);
+      }
+      if (team.length >= 6) throw new AppError('Seu time já tem seis Pokémon. Guarde um antes de retirar outro.', 400);
+      const occupied = new Set(team.map((member) => member.slot_position));
+      const slotPosition = [1, 2, 3, 4, 5, 6].find((slot) => !occupied.has(slot));
+      if (!slotPosition) throw new AppError('Não há espaço no time para esse Pokémon.', 409);
+      const makeActive = !team.some((member) => member.is_active);
+      if (!await pokemonRepository.retrieveFromBox(pokemonId, trainerId, slotPosition, makeActive)) {
+        throw new AppError('Não foi possível retirar esse Pokémon da box.', 409);
+      }
+      const [nextTeam, stored] = await Promise.all([
+        pokemonRepository.findByTrainer(trainerId),
+        pokemonRepository.findStoredByTrainer(trainerId),
+      ]);
+      res.json({ team: nextTeam, stored });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async healTeam(req: Request, res: Response, next: NextFunction) {
     try {
       const trainerId = req.auth!.trainerId;
-      await pokemonRepository.healTrainerTeam(trainerId);
-      const team = await pokemonRepository.findByTrainer(trainerId);
-      res.json({ message: 'Equipe curada completamente no Centro Pokémon!', team });
+      const result = await pokemonRepository.healTrainerTeam(trainerId);
+      res.json({ message: 'Equipe curada completamente no Centro Pokémon!', ...result });
     } catch (err) {
       next(err);
     }
@@ -64,6 +203,82 @@ export class ResourceController {
       const trainerId = req.auth!.trainerId;
       const items = await inventoryRepository.findByTrainer(trainerId);
       res.json(items);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async useInventoryItem(req: Request, res: Response, next: NextFunction) {
+    try {
+      const itemId = Number(req.params.id);
+      const { pokemonId } = inventoryPokemonSchema.parse(req.body ?? {});
+      const trainerId = req.auth!.trainerId;
+      const item = Number.isInteger(itemId) && itemId > 0 ? await inventoryRepository.findById(itemId) : null;
+      if (!item || item.trainer_id !== trainerId) throw new AppError('Item não encontrado na sua mochila.', 404);
+      if (item.category !== 'POTION') throw new AppError('Este item não pode ser usado fora de uma batalha.', 400);
+      if (item.quantity <= 0) throw new AppError(`Você não possui mais ${item.name}.`, 400);
+
+      const pokemon = await pokemonRepository.findById(pokemonId);
+      if (!pokemon || pokemon.trainer_id !== trainerId) throw new AppError('Pokémon não encontrado na sua equipe.', 404);
+      if (pokemon.current_hp <= 0) throw new AppError('Poções não podem reviver um Pokémon desmaiado.', 400);
+      if (pokemon.current_hp >= pokemon.max_hp) throw new AppError(`${pokemon.nickname} já está com HP cheio.`, 400);
+
+      const consumed = await inventoryRepository.decrementQuantity(item.id);
+      if (!consumed) throw new AppError('O item não está mais disponível na mochila.', 409);
+      const nextHp = Math.min(pokemon.max_hp, pokemon.current_hp + Math.max(1, item.effect_value));
+      await pokemonRepository.updateHp(pokemon.id, nextHp);
+      res.json({ message: `${item.name} foi usado em ${pokemon.nickname}. HP: ${pokemon.current_hp} → ${nextHp}.` });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async giveInventoryItem(req: Request, res: Response, next: NextFunction) {
+    try {
+      const itemId = Number(req.params.id);
+      const { pokemonId } = inventoryPokemonSchema.parse(req.body ?? {});
+      const trainerId = req.auth!.trainerId;
+      const item = Number.isInteger(itemId) && itemId > 0 ? await inventoryRepository.findById(itemId) : null;
+      if (!item || item.trainer_id !== trainerId) throw new AppError('Item não encontrado na sua mochila.', 404);
+      if (item.category === 'POKEBALL') throw new AppError('Pokébolas não podem ser seguradas por Pokémon.', 400);
+      if (item.quantity <= 0) throw new AppError(`Você não possui mais ${item.name}.`, 400);
+
+      const pokemon = await pokemonRepository.findById(pokemonId);
+      if (!pokemon || pokemon.trainer_id !== trainerId) throw new AppError('Pokémon não encontrado na sua equipe.', 404);
+      if (pokemon.held_item) throw new AppError(`${pokemon.nickname} já está segurando ${pokemon.held_item}.`, 409);
+
+      const assigned = await pokemonRepository.giveHeldItem(pokemon.id, trainerId, item.name);
+      if (!assigned) throw new AppError('Este Pokémon já recebeu um item. Atualize a mochila e tente novamente.', 409);
+      try {
+        const consumed = await inventoryRepository.decrementQuantity(item.id);
+        if (!consumed) throw new AppError('O item não está mais disponível na mochila.', 409);
+      } catch (err) {
+        await pokemonRepository.clearHeldItem(pokemon.id, trainerId);
+        throw err;
+      }
+
+      res.json({ message: `${pokemon.nickname} agora está segurando ${item.name}.` });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async trashInventoryItem(req: Request, res: Response, next: NextFunction) {
+    try {
+      const itemId = Number(req.params.id);
+      const { quantity } = inventoryDiscardSchema.parse(req.body ?? {});
+      const trainerId = req.auth!.trainerId;
+      if (!Number.isInteger(itemId) || itemId <= 0) throw new AppError('Item inválido.', 400);
+      const item = await inventoryRepository.findById(itemId);
+      if (!item || item.trainer_id !== trainerId) throw new AppError('Item não encontrado na sua mochila.', 404);
+      if (quantity > item.quantity) throw new AppError('A quantidade escolhida não está mais disponível.', 409);
+      const discarded = await inventoryRepository.discardQuantityByTrainer(itemId, trainerId, quantity);
+      if (!discarded) throw new AppError('A quantidade escolhida não está mais disponível. Atualize a mochila.', 409);
+      const remaining = item.quantity - quantity;
+      const message = remaining > 0
+        ? `Você descartou ${quantity} × ${item.name}. Restam ${remaining} na mochila.`
+        : `Você descartou ${item.name} da mochila.`;
+      res.json({ message });
     } catch (err) {
       next(err);
     }

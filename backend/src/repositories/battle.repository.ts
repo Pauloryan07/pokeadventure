@@ -51,6 +51,21 @@ export class BattleRepository {
     );
   }
 
+  async hasCaptureFled(id: number): Promise<boolean> {
+    const row = await queryOne<{ capture_fled: number | boolean }>(
+      'SELECT capture_fled FROM battles WHERE id = ?',
+      [id]
+    );
+    return Boolean(row?.capture_fled);
+  }
+
+  async markCaptureFled(id: number): Promise<void> {
+    await execute(
+      'UPDATE battles SET capture_fled = TRUE, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [id]
+    );
+  }
+
   async updateState(
     id: number,
     fields: Partial<{

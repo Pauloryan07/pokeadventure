@@ -1315,6 +1315,7 @@ body.fullscreen-layout #game { width: 100%; height: 100%; aspect-ratio: auto; }
 .game-quick-menu button[data-fullscreen-toggle][aria-pressed="true"] .fullscreen-icon { background: #4c6a96; }
 .menu-fullscreen-toggle[aria-pressed="true"] { background: linear-gradient(145deg, #e91b70, #9f0b56); }
 #game.has-message .control-hints, #game.has-message .money-indicator, #game.has-message .game-hud { display: none !important; }
+#game.has-message #party-indicator { display: none !important; }
 
 @media (max-width: 800px) {
   .menu-fullscreen-toggle { width: 44px; border-width: 2px; border-radius: 10px; font-size: 25px; }
@@ -2610,8 +2611,10 @@ body { min-width: 320px; min-height: 0; color: #f1eee8; }
   display: block;
   isolation: auto;
   padding: 0;
-  background: #0003;
-  background-image: none !important;
+  background-color: transparent;
+}
+#title-screen {
+  background-image: linear-gradient(90deg, rgba(0, 0, 0, .68) 0%, rgba(0, 0, 0, .42) 48%, rgba(0, 0, 0, .08) 100%) !important;
 }
 .title-screen::before, .title-screen::after, .title-screen > .cloud { display: none !important; }
 .menu-display {
@@ -3384,46 +3387,287 @@ body.fullscreen-layout #game { height: 100%; }
   }
 }
 
-/* ===== MODO BATALHA FULLSCREEN (OCULTA MOLDURA EXTERNA E EXPANDE PARA 100vw x 100dvh) ===== */
-html:has(body.in-battle),
-body.in-battle {
-  overflow: hidden !important;
-  width: 100vw;
-  height: 100dvh;
-  margin: 0;
-  padding: 0;
+/* A arena fixa cobre a tela; evite redimensionar o canvas persistente do Phaser. */
+body.in-battle { overflow: hidden !important; }
+/* Append at the END of style.css. Flat colours only: older rules force background-image: none on #auth-screen *. */
+#auth-screen.auth-screen { container-type: size; display: grid; place-items: center; padding: 0; overflow: auto; background-color: #0a0707; }
+#auth-screen .pdx {
+  --dex: #c3262d; --dex-dark: #6d1217; --ink: #090909; --lcd: #0d1f17; --lcd-text: #8ff0a4; --amber: #e8c547;
+  display: grid; grid-template-columns: 1fr 1fr; width: 62em; height: 36em; font-size: min(1.4cqw, 2.3cqh);
+  border: .35em solid var(--ink); border-radius: 1.2em; background: var(--dex);
+  box-shadow: 0 .5em 0 var(--dex-dark), 0 1em 3em #000b; font-family: 'Courier New', monospace; color: #f1eee8;
 }
-body.in-battle .topbar,
-body.in-battle .side-panel,
-body.in-battle .frame-caption,
-body.in-battle .page-footer {
-  display: none !important;
+#auth-screen .pdx-half { display: flex; flex-direction: column; min-width: 0; padding: 2em 2.2em; }
+#auth-screen .pdx-right { border-left: .35em solid var(--ink); background: #b3232a; gap: 1.4em; }
+
+/* Left half */
+#auth-screen .pdx-top { display: flex; align-items: center; gap: 1.4em; }
+#auth-screen .pdx-lens { position: relative; flex: none; width: 7.5em; height: 7.5em; border: .5em solid #f1eee8; border-radius: 50%; background: #3ba7e8; box-shadow: 0 0 0 .3em var(--ink), inset -.7em -.7em 0 #2476b3; }
+#auth-screen .pdx-lens i { position: absolute; top: 1em; left: 1.1em; width: 2.2em; height: 1.4em; border-radius: 50%; background: #bfe8ff; }
+#auth-screen .pdx-leds { display: flex; gap: .7em; }
+#auth-screen .pdx-leds b { width: 1.3em; height: 1.3em; border: .2em solid var(--ink); border-radius: 50%; }
+#auth-screen .pdx-leds .r { background: #ff6b6b; } #auth-screen .pdx-leds .y { background: var(--amber); } #auth-screen .pdx-leds .g { background: #52c41a; }
+#auth-screen .pdx-logo { display: block; width: 100%; max-width: 24em; margin-top: 2.2em; object-fit: contain; object-position: left center; filter: drop-shadow(0 .2em 0 var(--ink)); }
+#auth-screen .pdx-tag { margin: 1em 0 0; font-size: .9em; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: #ffd7d7; }
+#auth-screen .pdx-bottom { display: flex; align-items: center; gap: 2em; margin-top: auto; }
+#auth-screen .pdx-dpad { position: relative; width: 5em; height: 5em; }
+#auth-screen .pdx-dpad::before, #auth-screen .pdx-dpad::after { position: absolute; content: ''; background: var(--ink); border-radius: .3em; }
+#auth-screen .pdx-dpad::before { top: 1.65em; left: 0; width: 5em; height: 1.7em; }
+#auth-screen .pdx-dpad::after { top: 0; left: 1.65em; width: 1.7em; height: 5em; }
+#auth-screen .pdx-dots { display: flex; gap: .8em; transform: rotate(-20deg); }
+#auth-screen .pdx-dots b { width: 1.7em; height: 1.7em; border-radius: 50%; background: var(--ink); }
+#auth-screen .pdx-speaker { display: flex; gap: .5em; margin-left: auto; }
+#auth-screen .pdx-speaker i { width: .4em; height: 3.2em; border-radius: .2em; background: var(--dex-dark); }
+
+/* Right half: LCD */
+#auth-screen .pdx-screen { display: flex; flex: 1; flex-direction: column; gap: 1em; min-height: 0; padding: 1.5em 1.8em; border: .5em solid var(--ink); border-radius: .8em; background: var(--lcd); box-shadow: inset 0 0 0 .2em #2a4a38; color: var(--lcd-text); }
+#auth-screen .pdx-kicker { margin: 0; font-size: .85em; letter-spacing: .2em; text-transform: uppercase; color: #4fb36a; }
+#auth-screen .pdx-screen h1 { margin: 0; font: 900 1.9em/1.1 'Courier New', monospace; color: #d7ffe0; }
+#auth-screen .pdx-field { display: grid; gap: .4em; }
+#auth-screen .pdx-field span { font-size: .8em; letter-spacing: .12em; text-transform: uppercase; }
+#auth-screen .pdx-field input { width: 100%; height: 2.9em; padding: 0 .8em; border: .2em solid #2f7a4b; border-radius: .3em; background: #07130d; color: #eaffee; font: 700 1.1em 'Courier New', monospace; }
+#auth-screen .pdx-field input::placeholder { color: #4f8a65; }
+#auth-screen .pdx-field input:focus { outline: 0; border-color: var(--lcd-text); box-shadow: 0 0 0 .2em #8ff0a455; }
+#auth-screen .pdx-hint { margin: -.3em 0 0; font-size: .8em; color: var(--amber); }
+#auth-screen .pdx-hint[hidden] { display: none; }
+#auth-screen .pdx-submit { height: 3em; margin-top: auto; border: .25em solid var(--ink); border-radius: .4em; background: var(--dex); color: #fff; box-shadow: 0 .3em 0 var(--dex-dark); font: 900 1.1em 'Courier New', monospace; letter-spacing: .15em; cursor: pointer; }
+#auth-screen .pdx-submit:hover, #auth-screen .pdx-submit:focus-visible { background: #df454b; outline: 0; transform: translateY(-.1em); }
+#auth-screen .pdx-submit:active { transform: translateY(.2em); box-shadow: 0 .1em 0 var(--dex-dark); }
+#auth-screen .pdx-submit:disabled { opacity: .6; cursor: progress; transform: none; }
+#auth-screen .pdx-status { min-height: 1.4em; margin: 0; font-size: .85em; color: var(--amber); }
+
+/* Mode keys (blue = log in, yellow = register) */
+#auth-screen .pdx-keys { display: flex; justify-content: center; gap: 1.4em; }
+#auth-screen .pdx-key { height: 2.8em; padding: 0 1.8em; border: .25em solid var(--ink); border-radius: 1.4em; background: #3b6fb6; color: #fff; box-shadow: 0 .3em 0 var(--ink); font: 900 1em 'Courier New', monospace; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+#auth-screen .pdx-key[data-auth-mode='register'] { background: var(--amber); color: #1a1403; }
+#auth-screen .pdx-key.is-active { transform: translateY(.2em); box-shadow: 0 .1em 0 var(--ink), 0 0 0 .25em #f1eee8; }
+#auth-screen .pdx-key:focus-visible { outline: .2em solid #f1eee8; outline-offset: .2em; }
+
+/* Narrow screens: single column, only the lens strip stays on top */
+@media (max-width: 700px) {
+  #auth-screen .pdx { grid-template-columns: 1fr; width: min(100%, 32em); height: auto; margin: auto; font-size: 13px; }
+  #auth-screen .pdx-left { padding: 1em 1.5em; }
+  #auth-screen .pdx-left > :not(.pdx-top) { display: none; }
+  #auth-screen .pdx-right { border-left: 0; border-top: .35em solid var(--ink); }
+  #auth-screen .pdx-screen { min-height: 22em; }
 }
-body.in-battle .page-shell {
+
+/* Fullscreen belongs to the game viewport, so the canvas can fill the screen. */
+.game-layout:fullscreen,
+body.fullscreen-layout .game-layout {
+  position: fixed;
+  inset: 0;
   display: block;
-  grid-template-rows: minmax(0, 1fr);
   width: 100vw;
+  height: 100vh;
   height: 100dvh;
-  max-width: none;
   margin: 0;
-  padding: 0;
-  zoom: 1 !important;
+  overflow: hidden;
+  background: #080808;
 }
-body.in-battle .game-layout {
+.game-layout:fullscreen .game-frame,
+body.fullscreen-layout .game-frame {
   display: block;
   width: 100%;
   height: 100%;
   margin: 0;
-}
-body.in-battle .game-frame {
-  width: 100%;
-  height: 100%;
   border: 0;
   box-shadow: none;
 }
-body.in-battle #game {
+.game-layout:fullscreen #game,
+body.fullscreen-layout #game {
+  display: block;
   width: 100%;
   height: 100%;
   max-width: none;
   aspect-ratio: auto;
 }
+.game-layout:fullscreen .frame-caption,
+body.fullscreen-layout .frame-caption { display: none !important; }
+body.fullscreen-layout .page-shell {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  zoom: 1;
+}
+
+/* Perfil e conta no mesmo formato de Pokédex da tela de acesso. */
+#account-screen.account-screen {
+  padding: clamp(6px, 1.5vw, 18px);
+  background: rgba(0, 0, 0, .72);
+  backdrop-filter: blur(4px);
+}
+#account-screen .account-panel {
+  width: min(1320px, 100%);
+  height: min(94%, 820px);
+  border: 6px solid #090909;
+  border-radius: 15px;
+  background: #c3262d;
+  box-shadow: 0 8px 0 #6d1217, 0 24px 60px #000a;
+  font-family: 'Courier New', monospace;
+}
+#account-screen .account-header {
+  position: relative;
+  flex: 0 0 auto;
+  min-height: 76px;
+  padding: 8px 18px 8px 122px;
+  border-bottom: 5px solid #090909;
+  background: #b3232a;
+}
+#account-screen .account-header::before {
+  position: absolute;
+  top: 13px;
+  left: 18px;
+  width: 42px;
+  height: 42px;
+  border: 5px solid #f1eee8;
+  border-radius: 50%;
+  background: #3ba7e8;
+  box-shadow: 0 0 0 4px #090909, inset -7px -7px 0 #2476b3;
+  content: '';
+}
+#account-screen .account-header::after {
+  position: absolute;
+  top: 28px;
+  left: 78px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #090909;
+  border-radius: 50%;
+  background: #ff6b6b;
+  box-shadow: 15px 0 #e8c547, 30px 0 #52c41a;
+  content: '';
+}
+#account-screen .account-header strong { color: #fff; font: 900 21px 'Courier New', monospace; letter-spacing: .08em; }
+#account-screen .account-header span:not(.account-header-tag) { color: #ffd7d7; font: 700 11px Arial, sans-serif; }
+#account-screen .account-header .account-header-tag { border: 2px solid #090909; border-radius: 3px; background: #0d1f17; color: #8ff0a4; font: 900 9px 'Courier New', monospace; }
+#account-screen .account-layout { grid-template-columns: 190px minmax(0, 1fr); background: #b3232a; }
+#account-screen .account-sidebar {
+  gap: 9px;
+  padding: 16px 12px;
+  border-right: 5px solid #090909;
+  background: #9f2027;
+}
+#account-screen .account-nav-button {
+  min-height: 44px;
+  gap: 8px;
+  padding: 0 9px;
+  border: 2px solid #4b1115;
+  border-radius: 3px;
+  background: #7b1c21;
+  box-shadow: 0 3px 0 #5b1115;
+  color: #fff4e8;
+  font: 900 10px 'Courier New', monospace;
+}
+#account-screen .account-nav-button > span { color: #f0c766; }
+#account-screen .account-nav-button.is-active {
+  border-color: #f0c766;
+  background: #c3262d;
+  box-shadow: inset 4px 0 #f0c766, 0 3px 0 #5b1115;
+  color: #fff;
+}
+#account-screen .account-nav-button.is-active > span { color: #fff; }
+#account-screen .account-logout { margin-top: 12px; color: #ffe3df; }
+#account-screen .account-sidebar-mark {
+  right: 25px;
+  bottom: 22px;
+  left: 25px;
+  height: 84px;
+  border: 5px solid #090909;
+  background: #591a1d;
+  box-shadow: inset 0 0 0 4px #9f2027;
+  color: #e8c547;
+  font-size: 62px;
+  opacity: .85;
+}
+#account-screen .account-content {
+  min-height: 0;
+  margin: 10px;
+  padding: clamp(10px, 1.5vw, 18px);
+  border: 5px solid #090909;
+  border-radius: 8px;
+  background: #0d1f17;
+  box-shadow: inset 0 0 0 3px #13291b;
+  color: #eaffee;
+}
+#account-screen .account-card { border: 1px solid #2f7a4b; border-radius: 5px; background: #10291b; box-shadow: none; }
+#account-screen .account-avatar-frame { border: 4px solid #090909; border-radius: 5px; background: #07130d; box-shadow: 0 4px 0 #6d1217; }
+#account-screen .account-avatar-copy span { color: #e8c547; }
+#account-screen .account-avatar-copy strong,
+#account-screen .account-info-row > strong,
+#account-screen .account-character-caption strong { color: #eaffee; }
+#account-screen .account-avatar-copy small { color: #9ac5a4; }
+#account-screen .profile-avatar-option { border: 2px solid #376a43; border-radius: 3px; background: #07130d; }
+#account-screen .profile-avatar-option.is-selected { border-color: #e8c547; box-shadow: 0 0 0 2px #e8c54755; }
+#account-screen .account-section-heading > span { border: 2px solid #090909; border-radius: 3px; background: #b3232a; color: #e8c547; }
+#account-screen .account-section-heading strong { color: #d7ffe0; font: 900 10px 'Courier New', monospace; }
+#account-screen .account-info-row { border-color: #24452d; }
+#account-screen .account-info-row > span,
+#account-screen .account-id-row span,
+#account-screen .account-security-intro,
+#account-screen .account-security-note { color: #9ac5a4; }
+#account-screen .account-info-row > button,
+#account-screen .account-edit-button {
+  border: 2px solid #090909;
+  border-radius: 3px;
+  background: #1d6232;
+  box-shadow: 0 3px 0 #030805;
+  color: #eaffee;
+}
+#account-screen .account-id-row strong,
+#account-screen .account-location-row strong { color: #eaffee; }
+#account-screen .account-divider { background: #2f7a4b; }
+#account-screen .account-stat,
+#account-screen .account-location-row { border-color: #376a43; border-radius: 3px; background: #0d1f17; }
+#account-screen .account-stat > span,
+#account-screen .account-stat > strong { color: #e8c547; }
+#account-screen .account-stat > small,
+#account-screen .account-location-row small { color: #9ac5a4; }
+#account-screen .account-location-row > span { color: #e8c547; }
+#account-screen .account-security-card { border-color: #2f7a4b; background: #10291b; }
+#account-screen .account-field-label { color: #8ff0a4; font-family: 'Courier New', monospace; }
+#account-screen .account-field-input { border: 2px solid #2f7a4b; border-radius: 3px; background: #07130d; color: #eaffee; font-family: 'Courier New', monospace; }
+#account-screen .account-field-input:focus { border-color: #8ff0a4; outline: 3px solid #8ff0a455; }
+#account-screen .account-footer { min-height: 60px; border-top: 5px solid #090909; background: #9f2027; }
+#account-screen .account-footer-button {
+  min-height: 39px;
+  border: 2px solid #090909;
+  border-radius: 3px;
+  background: #7b1c21;
+  box-shadow: 0 3px 0 #5b1115;
+  color: #fff;
+  font: 900 10px 'Courier New', monospace;
+}
+#account-screen .account-save { border-color: #090909; background: #c3262d; box-shadow: 0 3px 0 #621317; }
+#account-screen .account-status { color: #fff0b8; font: 700 10px Arial, sans-serif; }
+#account-screen .profile-image-upload { border: 2px solid #090909; border-radius: 3px; background: #c3262d; box-shadow: 0 3px 0 #621317; color: #fff; font-family: 'Courier New', monospace; }
+
+@media (max-width: 780px) {
+  #account-screen .account-layout { grid-template-columns: 128px minmax(0, 1fr); }
+  #account-screen .account-header { padding-left: 108px; }
+  #account-screen .account-sidebar { padding: 12px 8px; }
+}
+@media (max-width: 560px) {
+  #account-screen.account-screen { padding: 3px; }
+  #account-screen .account-panel { width: 100%; height: 99%; border-width: 4px; border-radius: 9px; }
+  #account-screen .account-header { min-height: 54px; padding: 5px 8px 5px 81px; border-bottom-width: 4px; }
+  #account-screen .account-header::before { top: 9px; left: 10px; width: 30px; height: 30px; border-width: 4px; box-shadow: 0 0 0 2px #090909, inset -5px -5px 0 #2476b3; }
+  #account-screen .account-header::after { top: 20px; left: 51px; width: 7px; height: 7px; border-width: 1px; box-shadow: 10px 0 #e8c547, 20px 0 #52c41a; }
+  #account-screen .account-header strong { font-size: 14px; }
+  #account-screen .account-header span:not(.account-header-tag) { font-size: 8px; }
+  #account-screen .account-header-tag { display: none; }
+  #account-screen .account-layout { display: flex; flex-direction: column; }
+  #account-screen .account-sidebar { flex-direction: row; gap: 5px; overflow-x: auto; padding: 6px; border-right: 0; border-bottom: 4px solid #090909; }
+  #account-screen .account-nav-button { flex: 1 0 auto; min-height: 34px; gap: 4px; padding: 0 6px; font-size: 8px; }
+  #account-screen .account-nav-button > span { width: 15px; font-size: 13px; }
+  #account-screen .account-logout { margin-top: 0; }
+  #account-screen .account-sidebar-mark { display: none; }
+  #account-screen .account-content { margin: 6px; padding: 7px; border-width: 3px; }
+  #account-screen .account-main-grid { grid-template-columns: 1fr; gap: 7px; }
+}
+

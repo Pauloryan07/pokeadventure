@@ -2,7 +2,7 @@ import { battleApi } from '../battleApi';
 import { EvolutionOverlay } from '../evolution/EvolutionOverlay';
 import { ensurePokemonMoves } from '../movesStore';
 import { preloadPokemonDisplaySprite } from '../spriteStandard';
-import { BattleStatus, PendingEvolution, StartBattleParams } from '../types';
+import { BattleStatus, InventoryItem, PendingEvolution, StartBattleParams } from '../types';
 import './arena.css';
 import { BattleHud } from './BattleHud';
 import { ArenaGameLoop } from './gameLoop';
@@ -15,6 +15,7 @@ export interface ArenaStartParams extends StartBattleParams {
 export interface ArenaFinishResult {
   status: BattleStatus | 'CANCELLED';
   evolvedPokedexNumbers?: number[];
+  capturedPokedexNumbers?: number[];
 }
 
 export interface ArenaOpenOptions {
@@ -48,6 +49,7 @@ export class BattleArena {
   private closingOrEvolving = false;
   private currentStatus: BattleStatus = 'ONGOING';
   private pendingEvolutions: PendingEvolution[] = [];
+  private capturedPokedexNumbers: number[] = [];
   private finishPersistPromise: Promise<void> | null = null;
 
   constructor(rootId = 'battle-root') {
@@ -75,6 +77,7 @@ export class BattleArena {
     this.onBattleEndCallback = options.onBattleEnd;
     this.currentStatus = 'ONGOING';
     this.pendingEvolutions = [];
+    this.capturedPokedexNumbers = [];
     this.finishPersistPromise = null;
     this.revealed = false;
     this.loopStarted = false;
@@ -126,18 +129,15 @@ export class BattleArena {
         onSwitchPokemon: (pokemonId) => this.loop?.switchPlayerPokemon(pokemonId),
         onFlee: () => this.loop?.attemptFlee(),
         onReturnToMap: () => void this.close(this.currentStatus),
-        onHealTeam: () => {
-          void (async () => {
-            try {
-              const res = await battleApi.healTeam();
-              this.hud?.showNotice(res.message || 'Equipe curada com sucesso!');
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : 'Erro ao curar equipe.';
-              this.hud?.showNotice(msg);
-            }
-          })();
+        onCaptureAttempt: async (itemId) => {
+          await this.finishPersistPromise;
+          const result = await battleApi.captureAfterVictory(battleData.battle.id, itemId);
+          if (result.success && result.pokemon) {
+            this.capturedPokedexNumbers.push(result.pokemon.species.pokedex_number);
+          }
+          return result;
         },
-      });
+      }, battleData.inventory);
 
       this.loop = new ArenaGameLoop(
         canvas,
@@ -320,6 +320,8 @@ export class BattleArena {
         status,
         evolvedPokedexNumbers:
           evolvedPokedexNumbers.length > 0 ? evolvedPokedexNumbers : undefined,
+        capturedPokedexNumbers:
+          this.capturedPokedexNumbers.length > 0 ? [...this.capturedPokedexNumbers] : undefined,
       });
     }
   }

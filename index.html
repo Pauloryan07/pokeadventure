@@ -23,70 +23,207 @@
               <div id="party-grid" class="party-grid" role="list" aria-label="Pokémon da equipe"></div>
             </section>
             <section id="auth-screen" class="auth-screen" aria-label="Acessar conta" hidden>
-              <form id="auth-form" class="auth-panel">
-                <div class="auth-showcase">
-                  <img class="auth-logo" src="/assets/branding/pokeadventure-logo-landscape.png" alt="PokeAdventure" />
-                </div>
-                <section class="auth-form-panel">
-                  <div class="auth-mode-tabs" role="group" aria-label="Acesso à conta">
-                    <button class="auth-tab is-active" type="button" data-auth-mode="login" aria-pressed="true">Entrar</button>
-                    <button class="auth-tab" type="button" data-auth-mode="register" aria-pressed="false">Cadastrar</button>
+              <form id="auth-form" class="pdx">
+                <div class="pdx-half pdx-left">
+                  <div class="pdx-top">
+                    <span class="pdx-lens" aria-hidden="true"><i></i></span>
+                    <span class="pdx-leds" aria-hidden="true"><b class="r"></b><b class="y"></b><b class="g"></b></span>
                   </div>
-                  <h1 id="auth-title">Entre na sua conta</h1>
-                  <label class="auth-label" for="auth-email">E-mail</label>
-                  <div class="auth-input-wrap"><span aria-hidden="true">✉</span><input id="auth-email" type="email" maxlength="254" placeholder="voce@email.com" autocomplete="email" required /></div>
-                  <label class="auth-label" for="auth-password">Senha</label>
-                  <div class="auth-input-wrap"><span aria-hidden="true">◆</span><input id="auth-password" type="password" minlength="8" maxlength="128" placeholder="Sua senha" autocomplete="current-password" required /></div>
-                  <p id="auth-password-hint" class="auth-password-hint" hidden>Use pelo menos 8 caracteres.</p>
-                  <button id="auth-submit" class="auth-submit" type="submit">ENTRAR</button>
-                  <p id="auth-status" class="auth-status" role="status" aria-live="polite"></p>
-                </section>
+                  <img class="pdx-logo" src="/assets/branding/pokeadventure-logo-landscape.png" alt="PokeAdventure" />
+                  <p class="pdx-tag">Registro de treinadores</p>
+                  <div class="pdx-bottom" aria-hidden="true">
+                    <span class="pdx-dpad"></span>
+                    <span class="pdx-dots"><b></b><b></b></span>
+                    <span class="pdx-speaker"><i></i><i></i><i></i></span>
+                  </div>
+                </div>
+                <div class="pdx-half pdx-right">
+                  <div class="pdx-screen">
+                    <p class="pdx-kicker">Pokédex · Acesso</p>
+                    <h1 id="auth-title">Entre na sua conta</h1>
+                    <label class="pdx-field" for="auth-email">
+                      <span>E-mail</span>
+                      <input id="auth-email" type="email" maxlength="254" placeholder="voce@email.com" autocomplete="email" required />
+                    </label>
+                    <label class="pdx-field" for="auth-password">
+                      <span>Senha</span>
+                      <input id="auth-password" type="password" minlength="8" maxlength="128" placeholder="Sua senha" autocomplete="current-password" required />
+                    </label>
+                    <p id="auth-password-hint" class="pdx-hint" hidden>Use pelo menos 8 caracteres.</p>
+                    <button id="auth-submit" class="pdx-submit" type="submit">ENTRAR</button>
+                    <p id="auth-status" class="pdx-status" role="status" aria-live="polite"></p>
+                  </div>
+                  <div class="pdx-keys" role="group" aria-label="Acesso à conta">
+                    <button class="pdx-key is-active" type="button" data-auth-mode="login" aria-pressed="true">Entrar</button>
+                    <button class="pdx-key" type="button" data-auth-mode="register" aria-pressed="false">Cadastrar</button>
+                  </div>
+                </div>
               </form>
             </section>
-            <div class="money-indicator" aria-label="Dinheiro do treinador">
-              <span class="money-coin" aria-hidden="true">₽</span>
-              <strong id="money-value">3.000</strong>
-            </div>
             <section id="game-hud" class="game-hud" aria-label="Atalhos do jogo" hidden>
               <button id="game-profile-button" class="game-player-card" type="button" title="Editar perfil" aria-label="Editar perfil do treinador">
                 <canvas id="hud-trainer-sprite" class="pixel-canvas" width="16" height="32"></canvas>
                 <img id="hud-trainer-avatar" class="trainer-avatar" alt="Foto de perfil" hidden />
-                <span><strong id="hud-trainer-name">Jogador</strong><small>Nível 1</small><i class="hud-xp"><b></b></i></span>
+                <span><strong id="hud-trainer-name">Jogador</strong><small id="hud-trainer-level">Nível 1</small><i class="hud-xp"><b></b></i></span>
               </button>
-              <nav class="game-quick-menu" aria-label="Atalhos">
-                <button type="button" data-hud-tab="team" title="Pokémon"><span aria-hidden="true">◉</span>Pokémon</button>
-                <button type="button" data-hud-tab="bag" title="Inventário"><span aria-hidden="true">▤</span>Inventário</button>
-                <button type="button" data-hud-tab="dex" title="Pokédex"><span aria-hidden="true">✦</span>Pokédex</button>
-                <button type="button" data-hud-tab="map" title="Mapa"><span aria-hidden="true">⌖</span>Mapa</button>
-                <button id="game-settings-button" type="button" title="Configurações"><span aria-hidden="true">⚙</span>Configurações</button>
-                <button type="button" data-fullscreen-toggle aria-label="Entrar em tela cheia" aria-pressed="false"><span class="fullscreen-icon">⛶</span><span class="fullscreen-label">Tela cheia</span></button>
-                <button id="game-menu-button" type="button" title="Menu"><span aria-hidden="true">☰</span>Menu</button>
-              </nav>
+              <section id="pokecell" class="pokecell" aria-label="PokéCell">
+                <button id="pokecell-launcher" class="pokecell-launcher" type="button" aria-expanded="false" aria-controls="pokecell-device">
+                  <span class="pokecell-phone-icon" aria-hidden="true"><i></i></span>
+                  <span class="pokecell-launcher-copy"><strong>PokéCell</strong><small>Seus apps de treinador</small></span>
+                  <kbd>Tab</kbd>
+                </button>
+                <div id="pokecell-device" class="pokecell-device" hidden>
+                  <section id="pokecell-lock-screen" class="pokecell-lock-screen" aria-label="Tela de bloqueio do PokéCell" data-period="morning">
+                    <div class="pokecell-lock-top"><span id="pokecell-lock-day">DIA 001</span><span class="pokecell-lock-signal">● ● ●</span></div>
+                    <div class="pokecell-lock-clock">
+                      <span id="pokecell-lock-icon" class="pokecell-lock-icon" aria-hidden="true">☀</span>
+                      <time id="pokecell-lock-time" datetime="06:00">06:00</time>
+                      <strong id="pokecell-lock-period">MANHÃ</strong>
+                      <small id="pokecell-lock-greeting">BOM DIA, TREINADOR</small>
+                    </div>
+                    <div class="pokecell-lock-bottom">
+                      <div class="pokecell-lock-shortcuts" aria-hidden="true"><span>ϟ</span><span>◎</span></div>
+                      <button id="pokecell-unlock" class="pokecell-unlock" type="button">
+                        <span>TOQUE PARA DESBLOQUEAR</span><b aria-hidden="true">⌃</b>
+                      </button>
+                    </div>
+                  </section>
+                  <header class="pokecell-statusbar">
+                    <div><span class="pokecell-signal" aria-hidden="true">● ● ●</span><strong>POKÉCELL</strong><small>RUSSAS MOBILE</small></div>
+                    <button id="game-menu-button" type="button" title="Abrir menu do jogo" aria-label="Abrir menu do jogo">☰</button>
+                    <button id="pokecell-close" type="button" aria-label="Fechar PokéCell">×</button>
+                  </header>
+                  <nav class="game-quick-menu" aria-label="Apps do PokéCell">
+                    <button type="button" data-hud-tab="profile" title="Pokefil"><span aria-hidden="true">♙</span>Pokefil</button>
+                    <button type="button" data-hud-tab="team" title="PokeApp"><span aria-hidden="true">◉</span>PokeApp</button>
+                    <button type="button" data-hud-tab="bag" title="PokeDrive"><span aria-hidden="true">▤</span>PokeDrive</button>
+                    <button type="button" data-hud-tab="dex" title="Pokédex"><span aria-hidden="true">✦</span>Pokédex</button>
+                    <button type="button" data-hud-tab="map" title="PokeMaps"><span aria-hidden="true">⌖</span>PokeMaps</button>
+                    <button id="game-settings-button" type="button" title="Configurações"><span aria-hidden="true">⚙</span>Configurações</button>
+                    <button type="button" data-fullscreen-toggle aria-label="Entrar em tela cheia" aria-pressed="false"><span class="fullscreen-icon">⛶</span><span class="fullscreen-label">PokeScreen</span></button>
+                    <button type="button" data-pokegram-open title="Pokegram"><span aria-hidden="true">✉</span>Pokegram</button>
+                    <button type="button" data-pookpe-open title="Pookpe"><span aria-hidden="true">◇</span>Pookpe</button>
+                    <button type="button" data-pokeimoveis-open title="PokeImóveis"><span aria-hidden="true">⌂</span>PokeImóveis</button>
+                    <button type="button" data-pokebank-open title="Pokebank"><span aria-hidden="true">₽</span>Pokebank</button>
+                  </nav>
+                  <section id="pokebank-screen" class="pokebank-screen" aria-label="Pokebank" hidden>
+                    <header class="pokebank-appbar">
+                      <button id="pokebank-back" type="button" aria-label="Voltar aos apps">‹</button>
+                      <div><strong>Pokebank</strong><small>CARTEIRA DO TREINADOR</small></div>
+                      <span class="pokebank-appbar-mark" aria-hidden="true">₽</span>
+                    </header>
+                    <div class="pokebank-balance">
+                      <span>SALDO DISPONÍVEL</span>
+                      <strong>₽ <b id="pokebank-balance-value">3.000</b></strong>
+                      <small>SUA CONTA POKÉBANK</small>
+                    </div>
+                    <form id="pokebank-search-form" class="pokebank-search-form">
+                      <label for="pokebank-player-query">ENVIAR PARA OUTRO TREINADOR</label>
+                      <div class="pokebank-search-row">
+                        <input id="pokebank-player-query" type="search" maxlength="32" placeholder="Nome ou ID do treinador" autocomplete="off" />
+                        <button type="submit">BUSCAR</button>
+                      </div>
+                    </form>
+                    <div id="pokebank-player-results" class="pokebank-player-results" role="listbox" aria-label="Treinadores encontrados"></div>
+                    <div id="pokebank-selected-recipient" class="pokebank-selected-recipient" hidden>
+                      <span>DESTINATÁRIO</span>
+                      <strong id="pokebank-selected-name"></strong>
+                    </div>
+                    <form id="pokebank-transfer-form" class="pokebank-transfer-form">
+                      <label for="pokebank-transfer-amount">VALOR DA TRANSFERÊNCIA</label>
+                      <div class="pokebank-amount-field"><span>₽</span><input id="pokebank-transfer-amount" type="number" min="1" max="2000000000" step="1" placeholder="0" /></div>
+                      <button id="pokebank-send" type="submit" disabled>ENVIAR DINHEIRO</button>
+                    </form>
+                    <p id="pokebank-status" class="pokebank-status" role="status" aria-live="polite"></p>
+                  </section>
+                  <section id="pokegram-screen" class="pokegram-screen" aria-label="Pokegram" hidden>
+                    <header class="pokegram-appbar">
+                      <button id="pokegram-back" type="button" aria-label="Voltar aos apps">‹</button>
+                      <div><strong>Pokegram</strong><small>REDE DE TREINADORES</small></div>
+                      <span aria-hidden="true">✉</span>
+                    </header>
+                    <nav class="pokegram-tabs" aria-label="Seções do Pokegram">
+                      <button type="button" data-pokegram-tab="global" aria-pressed="true">Global</button>
+                      <button type="button" data-pokegram-tab="groups" aria-pressed="false">Grupos</button>
+                      <button type="button" data-pokegram-tab="inbox" aria-pressed="false">Convites</button>
+                    </nav>
+                    <p id="pokegram-status" class="pokegram-status" role="status" aria-live="polite"></p>
+                    <div id="pokegram-content" class="pokegram-content"></div>
+                  </section>
+                  <footer class="pokecell-homebar"><span></span><small>TAB · FECHAR</small></footer>
+                </div>
+              </section>
+            </section>
+
+            <section id="pookpe-screen" class="pookpe-screen" aria-label="Pookpe — feira de treinadores" hidden>
+              <div class="pookpe-panel">
+                <div class="pookpe-layout">
+                  <section class="pookpe-main" aria-label="Feira de treinadores">
+                    <header class="pookpe-toolbar bag-top">
+                      <div class="pookpe-wallet bag-money"><span>DINHEIRO</span><strong id="pookpe-money-value">₽ 0</strong></div>
+                      <nav id="pookpe-tabs" class="pookpe-tabs bag-pockets" aria-label="Seções do Pookpe">
+                        <button type="button" data-pookpe-page="browse" aria-pressed="true"><span class="pookpe-tab-icon"></span><span>FEIRA</span><em>0</em></button>
+                        <button type="button" data-pookpe-page="sell" aria-pressed="false"><span class="pookpe-tab-icon"></span><span>VENDER</span><em>0</em></button>
+                        <button type="button" data-pookpe-page="mine" aria-pressed="false"><span class="pookpe-tab-icon"></span><span>MINHAS OFERTAS</span><em>0</em></button>
+                        <button type="button" data-pookpe-page="houses" aria-pressed="false"><span class="pookpe-tab-icon"></span><span>MINHAS CASAS</span><em>0</em></button>
+                      </nav>
+                    </header>
+                    <p id="pookpe-status" class="pookpe-status" role="status" aria-live="polite"></p>
+                    <div id="pookpe-content" class="pookpe-content bag-grid"></div>
+                  </section>
+                  <aside id="pookpe-detail" class="pookpe-detail bag-detail" aria-live="polite"></aside>
+                </div>
+                <button id="pookpe-back" class="pookpe-close" type="button" aria-label="Voltar ao PokéCell" title="Voltar ao PokéCell">×</button>
+              </div>
+            </section>
+
+            <section id="pokeimoveis-screen" class="pookpe-screen pokeimoveis-screen" aria-label="PokeImóveis" hidden>
+              <div class="pookpe-panel">
+                <div class="pookpe-layout">
+                  <section class="pookpe-main" aria-label="Gerenciar imóveis">
+                    <header class="pookpe-toolbar bag-top">
+                      <div class="pookpe-wallet bag-money"><span>DINHEIRO</span><strong id="pokeimoveis-money">₽ 0</strong></div>
+                      <nav class="pookpe-tabs bag-pockets" aria-label="Seções do PokeImóveis">
+                        <button type="button" data-pokeimoveis-tab="houses" aria-pressed="true"><span class="pookpe-tab-icon">⌂</span><span>MINHAS CASAS</span><em id="pokeimoveis-house-count">0</em></button>
+                        <button type="button" data-pokeimoveis-tab="customize" aria-pressed="false"><span class="pookpe-tab-icon">✎</span><span>PERSONALIZAR</span></button>
+                        <button type="button" data-pokeimoveis-tab="shop" aria-pressed="false"><span class="pookpe-tab-icon">▤</span><span>COMPRAR</span></button>
+                        <button type="button" data-pokeimoveis-tab="access" aria-pressed="false"><span class="pookpe-tab-icon">♙</span><span>ACESSO</span></button>
+                      </nav>
+                    </header>
+                    <p id="pokeimoveis-status" class="pookpe-status" role="status" aria-live="polite"></p>
+                    <div id="pokeimoveis-content" class="pookpe-content bag-grid"></div>
+                  </section>
+                  <aside id="pokeimoveis-detail" class="pookpe-detail bag-detail" aria-live="polite"></aside>
+                </div>
+                <button id="pokeimoveis-back" class="pookpe-close" type="button" aria-label="Voltar ao PokéCell" title="Voltar ao PokéCell">×</button>
+              </div>
             </section>
 
             <!-- ============ MENU PRINCIPAL ============ -->
             <section id="title-screen" class="title-screen is-hidden" aria-label="Menu principal PokeAdventure">
               <div class="menu-display">
-                <img class="title-logo" src="/assets/branding/pokeadventure-wordmark.png" alt="PokeAdventure" />
+                <img class="title-logo" src="/assets/branding/pokeadventure-logo-landscape.png" alt="PokeAdventure" />
               </div>
-              <nav class="menu-card" aria-label="Menu">
+              <nav class="menu-card title-menu" aria-label="Menu">
                 <button id="start-button" class="menu-btn primary" type="button"><span class="menu-symbol" aria-hidden="true">◉</span><span class="menu-text">COMEÇAR A JORNADA</span></button>
-                <button id="trainer-profile-button" class="menu-btn" type="button"><span class="menu-symbol" aria-hidden="true">♙</span><span>PERFIL DO TREINADOR</span></button>
                 <button id="menu-settings-button" class="menu-btn" type="button"><span class="menu-symbol" aria-hidden="true">⚙</span><span>CONFIGURAÇÕES</span></button>
+                <button id="menu-personalization-button" class="menu-btn" type="button"><span class="menu-symbol" aria-hidden="true">♙</span><span>PERSONALIZAÇÃO</span></button>
                 <button id="help-button" class="menu-btn alt" type="button" aria-expanded="false"><span class="menu-symbol" aria-hidden="true">▤</span><span>COMO JOGAR</span></button>
                 <section id="menu-help" class="menu-help" hidden>
                   <strong>CONTROLES</strong>
                   <span>SETAS / WASD · MOVER</span>
                   <span>SHIFT · ALTERNAR CORRIDA</span>
                   <span>ESPAÇO · INTERAGIR</span>
-                  <span>TAB · MOCHILA &nbsp;|&nbsp; ESC · MENU</span>
+                  <span>TAB · PERFIL &nbsp;|&nbsp; E · MOCHILA &nbsp;|&nbsp; T · TIME</span>
+                  <span>P · POKÉDEX &nbsp;|&nbsp; C · TM/HM &nbsp;|&nbsp; M · MAPA</span>
+                  <span>Q · CONFIGURAÇÕES &nbsp;|&nbsp; ESC · MENU</span>
                 </section>
               </nav>
               <div class="menu-profile-group">
                 <button id="trainer-chip" class="trainer-chip" type="button" aria-label="Editar treinador">
                   <canvas id="chip-sprite" class="pixel-canvas" width="16" height="32"></canvas>
                   <img id="chip-avatar" class="trainer-avatar" alt="Foto de perfil" hidden />
-                  <span><em>JOGADOR</em><strong id="chip-name">—</strong><small>Nível 1</small><i class="hud-xp"><b></b></i></span>
+                  <span><em>JOGADOR</em><strong id="chip-name">—</strong><small id="chip-level">Nível 1</small><i class="hud-xp"><b></b></i></span>
                 </button>
                 <button id="menu-settings-gear" class="menu-settings-gear" type="button" aria-label="Abrir configurações">⚙</button>
                 <button class="menu-fullscreen-toggle" type="button" data-fullscreen-toggle aria-label="Entrar em tela cheia" aria-pressed="false" title="Entrar em tela cheia"><span class="fullscreen-icon">⛶</span></button>
@@ -118,7 +255,7 @@
                       <div class="account-main-grid">
                         <article class="account-card account-avatar-card">
                           <div class="account-avatar-frame"><img id="account-avatar-large" src="/assets/profile-avatars/avatar-01.png" alt="Foto de perfil" /></div>
-                          <div class="account-avatar-copy"><span>FOTO DE PERFIL</span><strong id="account-trainer-name">TREINADOR</strong><small id="account-trainer-class">Aventureiro de Hoenn</small></div>
+                          <div class="account-avatar-copy"><span>FOTO DE PERFIL</span><strong id="account-trainer-name">TREINADOR</strong><small id="account-trainer-class">Aventureiro de Russas</small></div>
                           <div class="profile-avatar-grid" id="profile-avatar-grid" aria-label="Escolha sua foto de perfil"></div>
                           <div class="profile-photo-actions">
                             <input id="profile-image-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
@@ -166,7 +303,7 @@
                           <div class="account-character-caption">
                             <span>SEU TREINADOR</span>
                             <strong id="account-character-preview-name">TREINADOR</strong>
-                            <small id="account-character-preview-class">Treinador de Hoenn</small>
+                            <small id="account-character-preview-class">Treinador de Russas</small>
                           </div>
                         </article>
                         <div class="account-character-controls">
@@ -183,7 +320,7 @@
                           </article>
                           <article class="account-card account-character-options-card">
                             <div class="account-section-heading"><span>♟</span><strong>ESCOLHA SEU PERSONAGEM</strong></div>
-                            <div id="account-character-grid" class="character-grid" role="radiogroup" aria-label="Personagem"></div>
+                            <div id="account-character-grid" class="character-grid character-options" role="radiogroup" aria-label="Personagem"></div>
                             <button id="account-character-save" class="account-edit-button" type="button">SALVAR PERSONAGEM</button>
                           </article>
                         </div>
@@ -201,23 +338,59 @@
 
             <!-- ============ MOCHILA ============ -->
             <section id="inventory-screen" class="inv-screen" aria-label="Mochila do treinador" hidden>
-              <div class="inv-panel">
-                <header class="inv-header">
-                  <div><h2>Inventário</h2><span id="inventory-location">Hoenn</span></div>
+              <button id="inventory-pokecell-back" class="inventory-pokecell-back" type="button" hidden>‹ VOLTAR AO POKÉCELL</button>
+              <div class="inv-panel inventory-panel">
+                <header class="inv-header inventory-header">
+                  <div><h2 id="inventory-title">Mochila do treinador</h2><span id="inventory-location">Russas</span></div>
                 </header>
                 <div class="inv-body">
-                  <nav class="inv-tabs" role="tablist" aria-label="Seções da mochila">
-                    <button class="inv-tab active" data-inventory-tab="profile" type="button" role="tab" aria-selected="true"><span class="tab-icon">☺</span><span class="tab-text">PERFIL</span></button>
-                    <button class="inv-tab" data-inventory-tab="team" type="button" role="tab" aria-selected="false"><span class="tab-icon">◓</span><span class="tab-text">TIME</span></button>
-                    <button class="inv-tab" data-inventory-tab="bag" type="button" role="tab" aria-selected="false"><span class="tab-icon">▤</span><span class="tab-text">MOCHILA</span></button>
-                    <button class="inv-tab" data-inventory-tab="dex" type="button" role="tab" aria-selected="false"><span class="tab-icon">◉</span><span class="tab-text">POKÉDEX</span></button>
-                    <button class="inv-tab" data-inventory-tab="tmhm" type="button" role="tab" aria-selected="false"><span class="tab-icon">▣</span><span class="tab-text">TM/HM CASE</span></button>
-                    <button class="inv-tab" data-inventory-tab="map" type="button" role="tab" aria-selected="false"><span class="tab-icon">⌖</span><span class="tab-text">MAPA</span></button>
-                    <button class="inv-tab" data-inventory-tab="settings" type="button" role="tab" aria-selected="false"><span class="tab-icon">⚙</span><span class="tab-text">CONFIGURAÇÕES</span></button>
-                  </nav>
-                  <div id="inventory-content" class="inv-content" role="tabpanel" aria-live="polite"></div>
+                  <div id="inventory-content" class="inv-content inventory-content" role="tabpanel" aria-live="polite"></div>
                 </div>
-                <footer class="inv-footer"><span>← → ou Q / E para trocar de aba</span><button id="inventory-close" class="inv-close" type="button"><kbd>Esc</kbd> Voltar</button></footer>
+                <footer class="inv-footer inventory-footer"><span>Tab Perfil · E Mochila · T Time · P Pokédex · C TM/HM · M Mapa · Q Configurações</span><button id="inventory-close" class="inv-close" type="button"><kbd>Esc</kbd> Voltar</button></footer>
+              </div>
+            </section>
+
+            <section id="storage-screen" class="storage-screen" aria-label="Sistema de armazenamento Pokémon" hidden>
+              <div class="storage-shell">
+                <header class="storage-header">
+                  <div><span>POKÉMON STORAGE SYSTEM</span><h2>PC DO CENTRO POKÉMON</h2></div>
+                  <button id="storage-close" type="button" aria-label="Fechar PC">FECHAR ×</button>
+                </header>
+                <div class="storage-body">
+                  <aside id="storage-party-panel" class="storage-party-panel">
+                    <h3>SEU TIME <span id="storage-team-count">0 / 6</span></h3>
+                    <p class="storage-hint">Selecione ou arraste um Pokémon até a box para guardar.</p>
+                    <div id="storage-team-list" class="storage-team-list"></div>
+                  </aside>
+                  <main id="storage-box-panel" class="storage-box-panel">
+                    <div class="storage-box-toolbar">
+                      <button id="storage-box-prev" type="button" aria-label="Box anterior">‹</button>
+                      <h3 id="storage-box-title">BOX 1</h3>
+                      <button id="storage-box-next" type="button" aria-label="Próxima box">›</button>
+                    </div>
+                    <p class="storage-hint">Arraste um Pokémon até o time para retirá-lo.</p>
+                    <div id="storage-box-grid" class="storage-box-grid"></div>
+                  </main>
+                  <aside id="storage-detail" class="storage-detail" aria-live="polite">
+                    <span class="storage-detail-label">DADOS DO POKÉMON</span>
+                    <div class="storage-detail-empty">Selecione um Pokémon para ver os dados.</div>
+                  </aside>
+                </div>
+                <footer class="storage-footer">
+                  <p id="storage-status" role="status" aria-live="polite">O armazenamento mantém seus Pokémon salvos.</p>
+                  <button id="storage-action" type="button" disabled>SELECIONE UM POKÉMON</button>
+                </footer>
+              </div>
+            </section>
+
+            <section id="house-chest-screen" class="house-chest-screen" role="dialog" aria-modal="true" aria-label="Baú da casa" hidden>
+              <div class="house-chest-shell">
+                <header><div><span>ARMAZENAMENTO DA CASA</span><h2 id="house-chest-title">BAÚ</h2></div><button id="house-chest-close" type="button">FECHAR ×</button></header>
+                <div class="house-chest-columns">
+                  <section><h3>MOCHILA</h3><div id="house-chest-inventory" class="house-chest-list"></div></section>
+                  <section><h3>ITENS NO BAÚ <small id="house-chest-capacity">0 / 10 itens</small></h3><div id="house-chest-items" class="house-chest-list"></div></section>
+                </div>
+                <footer><p id="house-chest-status" role="status" aria-live="polite">Escolha os itens para guardar ou retirar.</p><span>ENTER · GUARDAR/RETIRAR　 ESC · FECHAR</span></footer>
               </div>
             </section>
 
@@ -243,8 +416,8 @@
                 <footer class="starter-footer">
                   <div id="starter-selection-summary" class="starter-summary">SELECIONE UM PARCEIRO ACIMA</div>
                   <div class="starter-actions">
-                    <button id="starter-cancel" class="menu-btn alt" type="button">VOLTAR</button>
-                    <button id="starter-confirm" class="menu-btn primary" type="button" disabled>ESCOLHER PARCEIRO</button>
+                    <button id="starter-cancel" class="menu-btn pixel-button secondary alt" type="button">VOLTAR</button>
+                    <button id="starter-confirm" class="menu-btn pixel-button primary" type="button" disabled>ESCOLHER PARCEIRO</button>
                   </div>
                 </footer>
               </div>
@@ -259,7 +432,7 @@
         <aside class="side-panel">
           <div class="panel-heading"><span class="panel-icon">⌖</span><span>GUIA DE CAMPO</span></div>
           <h2>Uma nova jornada</h2>
-          <p class="intro">Saia de Littleroot, atravesse Hoenn e descubra os Pokémon de cada rota.</p>
+          <p class="intro">Saia de Littleroot, atravesse Russas e descubra os Pokémon de cada rota.</p>
 
           <div class="side-trainer">
             <canvas id="side-trainer-sprite" class="pixel-canvas" width="16" height="32"></canvas>
@@ -268,7 +441,7 @@
 
           <div class="objective-card">
             <div class="objective-icon">↗</div>
-            <div><span class="card-label">OBJETIVO</span><strong>Explore as rotas de Hoenn</strong></div>
+            <div><span class="card-label">OBJETIVO</span><strong>Explore as rotas de Russas</strong></div>
           </div>
 
           <div class="divider"></div>
@@ -286,7 +459,7 @@
     </main>
     <div id="battle-root" class="battle-overlay-root" aria-live="polite"></div>
     <section id="opening-screen" class="frame-screen opening-screen" aria-label="Abertura do jogo">
-      <iframe id="opening-frame" title="Animação de abertura PokeAdventure" allow="autoplay" src="about:blank"></iframe>
+      <iframe id="opening-frame" title="Animação de abertura PokeAdventure" src="about:blank"></iframe>
     </section>
     <script type="module" src="/src/main.ts"></script>
   </body>

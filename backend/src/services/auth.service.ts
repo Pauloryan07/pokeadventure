@@ -1,6 +1,10 @@
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { AccountRow, accountRepository } from '../repositories/account.repository.js';
+import {
+  AccountRow,
+  accountRepository,
+  MAX_ACCOUNT_MONEY,
+} from '../repositories/account.repository.js';
 import { inventoryRepository } from '../repositories/inventory.repository.js';
 import { AppError } from '../utils/errors.js';
 
@@ -92,7 +96,6 @@ export class AuthService {
       newPassword?: string;
       trainer?: { name: string; character: string; gender: 'M' | 'F' };
       profileImage?: string | null;
-      money?: number;
       discoveredPokemon?: number[];
       worldState?: { location: string; x: number; y: number };
     }
@@ -120,13 +123,63 @@ export class AuthService {
       fields.gender = input.trainer.gender;
     }
     if (input.profileImage !== undefined) fields.profile_image = input.profileImage;
-    if (input.money !== undefined) fields.money = input.money;
     if (input.discoveredPokemon !== undefined) fields.discovered_pokemon = JSON.stringify([...new Set(input.discoveredPokemon)]);
     if (input.worldState !== undefined) fields.world_state = JSON.stringify(input.worldState);
     await accountRepository.updateProfile(trainerId, fields);
     const updated = await accountRepository.findByTrainerId(trainerId);
     if (!updated) throw new AppError('Não foi possível carregar sua conta.', 500);
     return toPublic(updated);
+  }
+
+  async searchPlayers(query: string, trainerId: number) {
+    const players = await accountRepository.searchPublicTrainers(query, trainerId);
+    return players.map((player) => ({
+      trainerId: Number(player.trainer_id),
+      trainerName: player.trainer_name,
+    }));
+  }
+
+  async transferMoney(senderId: number, recipientId: number, amount: number) {
+    if (recipientId === senderId) throw new AppError('Escolha outro treinador para enviar dinheiro.', 400);
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > MAX_ACCOUNT_MONEY) {
+      throw new AppError('O valor da transferência é inválido.', 400);
+    }
+
+    const [sender, recipient] = await Promise.all([
+      accountRepository.findByTrainerId(senderId),
+      accountRepository.findByTrainerId(recipientId),
+    ]);
+    if (!sender) throw new AppError('Sua conta não foi encontrada.', 404);
+    if (!recipient || !recipient.trainer_name?.trim()) {
+      throw new AppError('Esse treinador não foi encontrado.', 404);
+    }
+    if (Number(sender.money) < amount) throw new AppError('Saldo insuficiente para essa transferência.', 400);
+    if (Number(recipient.money) > MAX_ACCOUNT_MONEY - amount) {
+      throw new AppError('O destinatário atingiu o limite de dinheiro.', 409);
+    }
+
+    const transferred = await accountRepository.transferMoney(senderId, recipientId, amount);
+    if (!transferred) {
+      const [latestSender, latestRecipient] = await Promise.all([
+        accountRepository.findByTrainerId(senderId),
+        accountRepository.findByTrainerId(recipientId),
+      ]);
+      if (!latestSender || Number(latestSender.money) < amount) {
+        throw new AppError('Seu saldo mudou. Você não tem dinheiro suficiente para essa transferência.', 409);
+      }
+      if (!latestRecipient || Number(latestRecipient.money) > MAX_ACCOUNT_MONEY - amount) {
+        throw new AppError('O saldo do destinatário atingiu o limite.', 409);
+      }
+      throw new AppError('Não foi possível concluir a transferência. Tente novamente.', 409);
+    }
+
+    const updatedSender = await accountRepository.findByTrainerId(senderId);
+    if (!updatedSender) throw new AppError('Não foi possível atualizar seu saldo.', 500);
+    return {
+      account: toPublic(updatedSender),
+      recipient: { trainerId: Number(recipient.trainer_id), trainerName: recipient.trainer_name },
+      amount,
+    };
   }
 
   async logout(tokenHash: string) {

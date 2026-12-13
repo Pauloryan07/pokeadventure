@@ -8,8 +8,17 @@ resourceRouter.get('/species', (req, res, next) => resourceController.listSpecie
 resourceRouter.get('/moves', (req, res, next) => resourceController.listMoves(req, res, next));
 resourceRouter.use(requireAuth);
 resourceRouter.get('/team', (req, res, next) => resourceController.getTeam(req, res, next));
+resourceRouter.get('/boxes', (req, res, next) => resourceController.getPokemonStorage(req, res, next));
+resourceRouter.post('/boxes/center-access', (req, res, next) => resourceController.openPokemonStorageAtCenter(req, res, next));
+resourceRouter.post('/boxes/store', (req, res, next) => resourceController.storePokemon(req, res, next));
+resourceRouter.post('/boxes/retrieve', (req, res, next) => resourceController.retrievePokemon(req, res, next));
+resourceRouter.post('/team/active', (req, res, next) => resourceController.setActivePokemon(req, res, next));
+resourceRouter.post('/team/reorder', (req, res, next) => resourceController.reorderTeam(req, res, next));
 resourceRouter.post('/team/heal', (req, res, next) => resourceController.healTeam(req, res, next));
 resourceRouter.get('/inventory', (req, res, next) => resourceController.getInventory(req, res, next));
+resourceRouter.post('/inventory/:id/use', (req, res, next) => resourceController.useInventoryItem(req, res, next));
+resourceRouter.post('/inventory/:id/give', (req, res, next) => resourceController.giveInventoryItem(req, res, next));
+resourceRouter.delete('/inventory/:id', (req, res, next) => resourceController.trashInventoryItem(req, res, next));
 resourceRouter.get('/starter/status', (req, res, next) => resourceController.getStarterStatus(req, res, next));
 resourceRouter.post('/starter/choose', (req, res, next) => resourceController.chooseStarter(req, res, next));
 resourceRouter.get('/evolutions/pending', (req, res, next) => resourceController.getPendingEvolutions(req, res, next));

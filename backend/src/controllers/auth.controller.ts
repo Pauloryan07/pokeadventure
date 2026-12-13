@@ -31,7 +31,6 @@ const profileSchema = z.object({
     z.enum(PROFILE_AVATARS),
     z.string().max(900_000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/),
   ]).nullable().optional(),
-  money: z.number().int().min(0).max(2_000_000_000).optional(),
   discoveredPokemon: z.array(z.number().int().min(1).max(2000)).max(1500).optional(),
   worldState: z.object({
     location: z.string().regex(/^[a-zA-Z0-9_-]{1,40}$/),
@@ -75,6 +74,28 @@ export class AuthController {
       if (!token) throw new AppError('Entre na sua conta para continuar.', 401);
       const { account } = await authService.authenticate(token);
       res.json({ account });
+    } catch (err) { next(err); }
+  }
+
+  async searchPlayers(req: Request, res: Response, next: NextFunction) {
+    try {
+      const query = z.string().trim().min(2, 'Digite pelo menos 2 caracteres para buscar.').max(32).parse(req.query.q ?? '');
+      const players = await authService.searchPlayers(query, req.auth!.trainerId);
+      res.json({ players });
+    } catch (err) { next(err); }
+  }
+
+  async transferMoney(req: Request, res: Response, next: NextFunction) {
+    try {
+      const payload = z.object({
+        recipientTrainerId: z.number().int().positive(),
+        amount: z.number().int().positive().max(2_000_000_000),
+      }).parse(req.body ?? {});
+      res.json(await authService.transferMoney(
+        req.auth!.trainerId,
+        payload.recipientTrainerId,
+        payload.amount
+      ));
     } catch (err) { next(err); }
   }
 

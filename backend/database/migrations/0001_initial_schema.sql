@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS player_pokemons (
   speed integer NOT NULL,
   is_active smallint NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
   slot_position integer NOT NULL DEFAULT 1 CHECK (slot_position BETWEEN 1 AND 6),
+  is_in_box boolean NOT NULL DEFAULT false,
+  box_number integer NOT NULL DEFAULT 1 CHECK (box_number >= 1),
+  box_position integer NOT NULL DEFAULT 1 CHECK (box_position BETWEEN 1 AND 30),
   created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

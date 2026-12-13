@@ -1,4 +1,11 @@
-import { execute, queryOne } from '../config/database.js';
+import { execute, queryAll, queryOne } from '../config/database.js';
+
+export const MAX_ACCOUNT_MONEY = 2_000_000_000;
+
+export interface PublicTrainerRow {
+  trainer_id: number;
+  trainer_name: string;
+}
 
 export interface AccountRow {
   trainer_id: number;
@@ -40,6 +47,52 @@ export class AccountRepository {
        FROM game_accounts WHERE trainer_id = ?`,
       [trainerId]
     );
+  }
+
+  searchPublicTrainers(query: string, excludedTrainerId: number): Promise<PublicTrainerRow[]> {
+    const normalized = query.trim().toLowerCase();
+    const namePattern = `%${normalized}%`;
+    const idPattern = /^\d+$/.test(normalized) ? `%${normalized}` : '!';
+    return queryAll<PublicTrainerRow>(
+      `SELECT trainer_id, trainer_name
+       FROM game_accounts
+       WHERE trainer_id <> ?
+         AND trainer_name IS NOT NULL
+         AND TRIM(trainer_name) <> ''
+         AND (LOWER(trainer_name) LIKE ? OR CAST(trainer_id AS TEXT) LIKE ?)
+       ORDER BY LOWER(trainer_name), trainer_id
+       LIMIT 12`,
+      [excludedTrainerId, namePattern, idPattern]
+    );
+  }
+
+  async transferMoney(senderId: number, recipientId: number, amount: number): Promise<boolean> {
+    const result = await execute(
+      `UPDATE game_accounts
+       SET money = CASE
+         WHEN trainer_id = ? THEN money - ?
+         WHEN trainer_id = ? THEN money + ?
+         ELSE money
+       END,
+       updated_at = CURRENT_TIMESTAMP
+       WHERE trainer_id IN (?, ?)
+         AND EXISTS (
+           SELECT 1 FROM game_accounts sender
+           WHERE sender.trainer_id = ? AND sender.money >= ?
+         )
+         AND EXISTS (
+           SELECT 1 FROM game_accounts recipient
+           WHERE recipient.trainer_id = ? AND recipient.money <= ?
+         )`,
+      [
+        senderId, amount,
+        recipientId, amount,
+        senderId, recipientId,
+        senderId, amount,
+        recipientId, MAX_ACCOUNT_MONEY - amount,
+      ]
+    );
+    return result.changes === 2;
   }
 
   async createSession(trainerId: number, tokenHash: string, expiresAt: string): Promise<void> {
