@@ -43,7 +43,6 @@ import {
   spawnFootstepDust,
   spawnGroundDecal,
   spawnImpactBurst,
-  spawnMuzzleFlash,
   spawnStatusText,
   updateParticlesAndDecals,
 } from './particles';
@@ -75,6 +74,8 @@ import {
   SwitchTransition,
   TeamSide,
 } from './types';
+import { BattleVfxManager } from './vfxManager';
+import { resolveMoveVfx } from './vfxPresets';
 
 const DASH_COOLDOWN = 2.0; // Interno (sem barra ou indicador visual)
 const DASH_DURATION = 0.19;
@@ -152,6 +153,7 @@ export class ArenaGameLoop {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private renderer = new ArenaRenderer();
+  private vfx = new BattleVfxManager();
   private state: ArenaState;
   private callbacks: GameLoopCallbacks;
   private keysDown = new Set<string>();
@@ -309,6 +311,7 @@ export class ArenaGameLoop {
 
   public destroy(): void {
     this.destroyed = true;
+    this.vfx.clear();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -837,9 +840,19 @@ export class ArenaGameLoop {
     const opp = this.state.opponent;
     const angle = this.getAimAngle(aimAtOpponent);
     const palette = getTypePalette(move.type);
+    const moveVfx = resolveMoveVfx(move);
 
-    // Feedback imediato no mapa + chamada da animação de ataque do lutador
-    triggerAttackAnim(p, angle, move.category === 'physical' ? 1.05 : -0.7);
+    // Feedback imediato no mapa + avanço/recuo (lunge) proporcional à força do golpe
+    const animRecoil =
+      move.category === 'physical'
+        ? 0.95 + moveVfx.intensity * 0.45
+        : move.category === 'special'
+        ? -(0.55 + moveVfx.intensity * 0.35)
+        : 0.35;
+    triggerAttackAnim(p, angle, animRecoil);
+    if (move.category !== 'physical') {
+      this.vfx.spawnCastCharge(p, move, angle);
+    }
     this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.28 };
     this.callbacks.onNotice(`${p.pokemon.nickname} usou ${move.name}!`);
     spawnStatusText(this.state, p.x, p.y - 46, move.name.toUpperCase(), palette.accent, 0.8);
@@ -913,23 +926,19 @@ export class ArenaGameLoop {
       if (rangeSpec.lungeImpulse > 0) {
         activePlayer.knockVx += Math.cos(fireAngle) * rangeSpec.lungeImpulse;
         activePlayer.knockVy += Math.sin(fireAngle) * rangeSpec.lungeImpulse;
-        spawnDashBurst(this.state, activePlayer.x, activePlayer.y, palette.accent);
+        spawnDashBurst(this.state, activePlayer.x, activePlayer.y, moveVfx.palette.primary);
       }
 
-      // Flash visual da hitbox de curto alcance (arco frontal na direção do cursor)
-      this.state.areaEffects.push({
-        id: this.state.nextEntityId++,
-        owner: 'PLAYER',
-        kind: 'CONE',
-        x: activePlayer.x,
-        y: activePlayer.y,
-        angle: fireAngle,
-        radius: rangeSpec.range,
-        spread: rangeSpec.spread,
-        color: palette.accent,
-        life: 0.24,
-        maxLife: 0.24,
-      });
+      // VFX em pixel art (cortes, mordidas, ondas de choque, rastro de velocidade) alinhado 1:1 à hitbox
+      this.vfx.spawnMeleeAttack(
+        activePlayer,
+        move,
+        activePlayer.x,
+        activePlayer.y,
+        fireAngle,
+        rangeSpec.range,
+        rangeSpec.spread
+      );
 
       const distToOpp = Math.hypot(activeOpp.x - activePlayer.x, activeOpp.y - activePlayer.y);
       const inMeleeArc =
@@ -947,8 +956,11 @@ export class ArenaGameLoop {
           slowDuration,
           isCrit,
           heavy: isHeavy,
-          decal: isHeavy ? 'CRATER' : undefined,
+          decal: isHeavy || moveVfx.meleeStyle === 'SHOCKWAVE' ? moveVfx.decalKind : undefined,
           typeMultiplier: hit.typeMultiplier,
+          moveType: move.type,
+          movePower: move.power,
+          hitShake: moveVfx.hitShake,
         });
         if (healAttackerPct && healAttackerPct > 0 && activePlayer.hp > 0) {
           const healAmt = Math.max(1, Math.round(finalDamage * healAttackerPct));
@@ -957,15 +969,6 @@ export class ArenaGameLoop {
           this.state.playerTeamHp.set(activePlayer.pokemon.id, Math.round(activePlayer.hp));
           spawnStatusText(this.state, activePlayer.x, activePlayer.y - 40, `+${healAmt} HP`, '#4ade80', 0.82);
         }
-      } else {
-        // Fora de alcance: mostra o golpe no ar para reforçar a leitura de distância corpo a corpo
-        spawnImpactBurst(
-          this.state,
-          activePlayer.x + Math.cos(fireAngle) * (rangeSpec.range * 0.65),
-          activePlayer.y + Math.sin(fireAngle) * (rangeSpec.range * 0.65),
-          palette.accent,
-          6
-        );
       }
       return;
     }
@@ -991,8 +994,8 @@ export class ArenaGameLoop {
       damage: finalDamage,
       typeMultiplier: hit.typeMultiplier,
       isCrit,
-      color: palette.accent,
-      glowColor: palette.accent,
+      color: moveVfx.palette.primary,
+      glowColor: moveVfx.palette.bright,
       knockback,
       slowDuration,
       life: maxLife,
@@ -1000,11 +1003,18 @@ export class ArenaGameLoop {
       ultGain: 0,
       heavy: isHeavy,
       healAttackerPct,
+      moveId: move.id,
+      moveType: move.type,
+      movePower: move.power,
+      vfxStyle: moveVfx.projectileStyle,
+      vfxScale: moveVfx.scale,
+      age: 0,
+      trailAccum: 0,
     });
 
-    spawnMuzzleFlash(this.state, ox, oy, fireAngle, palette.accent, isHeavy ? 24 : 15);
+    this.vfx.spawnProjectileLaunch(ox, oy, fireAngle, move);
     if (isHeavy) {
-      this.state.screenShake = Math.max(this.state.screenShake, 0.34);
+      this.state.screenShake = Math.max(this.state.screenShake, Math.min(0.45, moveVfx.hitShake * 0.55));
     }
   }
 
@@ -1030,7 +1040,7 @@ export class ArenaGameLoop {
       attacker.trailHp = Math.max(attacker.trailHp, attacker.hp);
       this.state.playerTeamHp.set(attacker.pokemon.id, Math.round(attacker.hp));
       const gained = Math.round(attacker.hp - before);
-      spawnImpactBurst(this.state, attacker.x, attacker.y, '#4ade80', 16);
+      this.vfx.spawnStatusSelf(attacker, move, defender);
       spawnStatusText(
         this.state,
         attacker.x,
@@ -1045,19 +1055,7 @@ export class ArenaGameLoop {
 
     if (effect.kind === 'CRIT_UP') {
       this.state.playerBuffs.critBonus = Math.min(0.35, this.state.playerBuffs.critBonus + 0.14);
-      this.state.areaEffects.push({
-        id: this.state.nextEntityId++,
-        owner: 'PLAYER',
-        kind: 'RING',
-        x: attacker.x,
-        y: attacker.y,
-        angle: 0,
-        radius: 74,
-        spread: Math.PI * 2,
-        color: '#facc15',
-        life: 0.35,
-        maxLife: 0.35,
-      });
+      this.vfx.spawnStatusSelf(attacker, move, defender);
       spawnStatusText(this.state, attacker.x, attacker.y - 46, 'CRÍTICO ↑', '#facc15', 0.92);
       return;
     }
@@ -1070,45 +1068,22 @@ export class ArenaGameLoop {
       } else {
         this.state.playerBuffs.attackMult = Math.min(1.75, this.state.playerBuffs.attackMult + 0.18);
       }
-      this.state.areaEffects.push({
-        id: this.state.nextEntityId++,
-        owner: 'PLAYER',
-        kind: 'RING',
-        x: attacker.x,
-        y: attacker.y,
-        angle: 0,
-        radius: 72,
-        spread: Math.PI * 2,
-        color,
-        life: 0.35,
-        maxLife: 0.35,
-      });
+      this.vfx.spawnStatusSelf(attacker, move, defender);
       spawnStatusText(this.state, attacker.x, attacker.y - 46, `${move.name.toUpperCase()} ↑`, color, 0.9);
       return;
     }
 
-    // STAT_TARGET ou STATUS: dispara onda tática direcional na direção do cursor
+    // STAT_TARGET ou STATUS: ondas sonoras, esporos ou estática alinhados ao cone real
     const radius = waveRange > 0 ? waveRange : 210;
     const spread = waveSpread > 0 ? waveSpread : Math.PI * 0.56;
-    this.state.areaEffects.push({
-      id: this.state.nextEntityId++,
-      owner: 'PLAYER',
-      kind: 'CONE',
-      x: attacker.x,
-      y: attacker.y,
-      angle,
-      radius,
-      spread,
-      color,
-      life: 0.3,
-      maxLife: 0.3,
-    });
+    this.vfx.spawnStatusWave(attacker.x, attacker.y, angle, radius, spread, move);
 
     const hitInCone =
       isTargetInCone({ originX: attacker.x, originY: attacker.y, angle, radius, spread, target: defender }) ||
       Math.hypot(defender.x - attacker.x, defender.y - attacker.y) <= attacker.radius + defender.radius + 22;
 
     if (hitInCone) {
+      this.vfx.spawnStatusDebuffOnTarget(defender, move);
       if (effect.kind === 'STAT_TARGET') {
         if (effect.stat === 'defense' || effect.stat === 'sp_defense') {
           this.state.opponentDebuffs.defenseMult = Math.min(1.6, this.state.opponentDebuffs.defenseMult + 0.16);
@@ -1117,12 +1092,16 @@ export class ArenaGameLoop {
         } else {
           defender.slowTimer = Math.max(defender.slowTimer, 2.4);
         }
-        spawnImpactBurst(this.state, defender.x, defender.y, color, 12);
         spawnStatusText(this.state, defender.x, defender.y - 52, `${move.name.toUpperCase()} ↓`, color, 0.88);
       } else if (effect.kind === 'STATUS') {
         defender.slowTimer = Math.max(defender.slowTimer, 3.0);
         const statusTick = Math.max(2, Math.round(defender.maxHp * 0.08));
-        this.applyDamage(defender, statusTick, angle, 90, { slowDuration: 2.6 });
+        this.applyDamage(defender, statusTick, angle, 90, {
+          slowDuration: 2.6,
+          moveType: move.type,
+          movePower: 35,
+          hitShake: 0.24,
+        });
         const label =
           effect.status === 'BURN'
             ? 'QUEIMADO!'
@@ -1145,8 +1124,11 @@ export class ArenaGameLoop {
       slowDuration?: number;
       isCrit?: boolean;
       heavy?: boolean;
-      decal?: 'SCORCH' | 'CRATER';
+      decal?: 'SCORCH' | 'CRATER' | 'DUST_RING';
       typeMultiplier?: number;
+      moveType?: string;
+      movePower?: number;
+      hitShake?: number;
     }
   ): void {
     if (target.hp <= 0 || target.invulnTimer > 0 || target.anim.state === 'FAINT') return;
@@ -1169,6 +1151,8 @@ export class ArenaGameLoop {
     }
 
     triggerHurtAnim(target);
+    // Flash branco nítido proporcional à intensidade do impacto
+    target.hitFlashTimer = Math.max(target.hitFlashTimer, opts?.heavy || opts?.isCrit ? 0.14 : 0.1);
 
     if (target.side === 'PLAYER') {
       this.state.playerTeamHp.set(target.pokemon.id, Math.round(target.hp));
@@ -1178,20 +1162,31 @@ export class ArenaGameLoop {
       this.state.opponentTrainerReact = { state: 'FLINCH', timer: 0.28 };
     }
 
-    // Hitstop (~35–50ms) e screen shake proporcional ao dano/impacto
+    // Hitstop (~35–55ms) e hit-shake proporcional à força do golpe e ao dano
     if (opts?.heavy || opts?.isCrit || mult >= 2 || target.hp <= 0) {
       this.state.hitstopTimer = Math.max(this.state.hitstopTimer, target.hp <= 0 ? 0.055 : 0.038);
     }
-    const shakeStrength = clamp(adjustedDamage / 28, 0.22, 0.95);
+    const powerShake = opts?.hitShake ?? clamp(adjustedDamage / 28, 0.22, 0.85);
+    const shakeStrength = clamp(
+      Math.max(adjustedDamage / 28, powerShake) * (opts?.isCrit ? 1.25 : mult >= 2 ? 1.15 : 1),
+      0.2,
+      0.95
+    );
     this.state.screenShake = Math.max(this.state.screenShake, shakeStrength);
 
     if (opts?.decal) {
       spawnGroundDecal(this.state, target.x, target.y + 6, opts.heavy ? 34 : 24, opts.decal);
     }
 
-    const burstColor =
-      mult >= 2 ? '#4ade80' : target.side === 'PLAYER' ? '#fb7185' : '#fde047';
-    spawnImpactBurst(this.state, target.x, target.y, burstColor, opts?.heavy || mult >= 2 ? 18 : 11);
+    // Impacto FireRed + Emerald em pixel art (starburst branco + partículas do elemento)
+    this.vfx.spawnHitFeedback(
+      target.x,
+      target.y,
+      opts?.moveType,
+      opts?.movePower ?? (opts?.heavy ? 85 : 45),
+      Boolean(opts?.isCrit),
+      mult
+    );
     spawnDamagePopup(
       this.state,
       target.x,
@@ -1380,7 +1375,7 @@ export class ArenaGameLoop {
     const dt = rawDt > 0.25 ? 0.016 : Math.min(0.033, Math.max(0.001, rawDt));
 
     this.update(dt);
-    this.renderer.render(this.ctx, this.state);
+    this.renderer.render(this.ctx, this.state, this.vfx);
 
     this.hudEmitAccum += dt;
     if (this.hudEmitAccum >= 0.05) {
@@ -1422,6 +1417,7 @@ export class ArenaGameLoop {
         updateFighterAnimation(s.opponent, dt, () => {});
         if (s.countdownTimer > 0.6) {
           updateParticlesAndDecals(s, dt);
+          this.vfx.update(dt);
           return;
         }
       }
@@ -1431,6 +1427,7 @@ export class ArenaGameLoop {
         const fainted = s.pendingKnockoutSide === 'PLAYER' ? s.player : s.opponent;
         updateFighterAnimation(fainted, dt, () => {});
         updateParticlesAndDecals(s, dt);
+        this.vfx.update(dt);
         if (fainted.anim.faintTimer <= 0) {
           this.resolvePendingKnockout(s.pendingKnockoutSide);
         }
@@ -1451,6 +1448,7 @@ export class ArenaGameLoop {
 
       updateEnemyAi(s, dt, {
         spawnProjectile: (opts) => {
+          const moveVfx = resolveMoveVfx(opts.move);
           s.projectiles.push({
             id: s.nextEntityId++,
             owner: opts.owner,
@@ -1462,37 +1460,46 @@ export class ArenaGameLoop {
             radius: opts.radius,
             damage: opts.damage,
             typeMultiplier: opts.typeMultiplier,
-            color: opts.color,
-            glowColor: opts.glowColor,
+            color: moveVfx.palette.primary,
+            glowColor: moveVfx.palette.bright,
             knockback: opts.knockback,
             slowDuration: opts.slowDuration,
             life: opts.life,
             maxLife: opts.life,
             ultGain: 0,
             heavy: opts.heavy,
+            moveId: opts.move.id,
+            moveType: opts.move.type,
+            movePower: opts.move.power,
+            vfxStyle: moveVfx.projectileStyle,
+            vfxScale: moveVfx.scale,
+            age: 0,
+            trailAccum: 0,
           });
-          spawnMuzzleFlash(s, opts.x, opts.y, opts.angle, opts.color, opts.heavy ? 20 : 14);
+          this.vfx.spawnProjectileLaunch(opts.x, opts.y, opts.angle, opts.move);
         },
         executeConeAttack: (opts) => {
-          s.areaEffects.push({
-            id: s.nextEntityId++,
-            owner: 'OPPONENT',
-            kind: 'CONE',
-            x: opts.x,
-            y: opts.y,
-            angle: opts.angle,
-            radius: opts.radius,
-            spread: opts.spread,
-            color: opts.color,
-            life: 0.3,
-            maxLife: 0.3,
-          });
+          const moveVfx = resolveMoveVfx(opts.move);
+          if (opts.move.category === 'status') {
+            this.vfx.spawnStatusWave(opts.x, opts.y, opts.angle, opts.radius, opts.spread, opts.move);
+          } else {
+            this.vfx.spawnMeleeAttack(
+              s.opponent,
+              opts.move,
+              opts.x,
+              opts.y,
+              opts.angle,
+              opts.radius,
+              opts.spread
+            );
+          }
+
           spawnGroundDecal(
             s,
             opts.x,
             opts.y + 4,
             Math.min(44, opts.radius * 0.5),
-            opts.heavy ? 'CRATER' : 'SCORCH'
+            opts.heavy ? 'CRATER' : moveVfx.decalKind
           );
 
           const hit = isTargetInCone({
@@ -1505,44 +1512,33 @@ export class ArenaGameLoop {
           });
 
           if (hit) {
+            if (opts.move.category === 'status') {
+              this.vfx.spawnStatusDebuffOnTarget(s.player, opts.move);
+            }
             const hitAngle = Math.atan2(s.player.y - opts.y, s.player.x - opts.x);
             this.applyDamage(s.player, opts.damage, hitAngle, opts.knockback, {
               slowDuration: opts.slowDuration,
               heavy: opts.heavy,
               typeMultiplier: opts.typeMultiplier,
+              moveType: opts.move.type,
+              movePower: opts.move.power,
+              hitShake: moveVfx.hitShake,
             });
           }
-
-          const burstDist = Math.min(48, opts.radius * 0.5);
-          spawnImpactBurst(
-            s,
-            opts.x + Math.cos(opts.angle) * burstDist,
-            opts.y + Math.sin(opts.angle) * burstDist,
-            opts.color,
-            opts.heavy ? 16 : 11
-          );
         },
         onSelfMove: (opts) => {
-          s.areaEffects.push({
-            id: s.nextEntityId++,
-            owner: 'OPPONENT',
-            kind: 'RING',
-            x: opts.x,
-            y: opts.y,
-            angle: 0,
-            radius: 64,
-            spread: Math.PI * 2,
-            color: opts.color,
-            life: 0.35,
-            maxLife: 0.35,
-          });
+          this.vfx.spawnStatusSelf(s.opponent, opts.move, s.player);
           const fxColor = opts.healedAmount > 0 ? '#4ade80' : opts.color;
-          spawnImpactBurst(s, opts.x, opts.y, fxColor, 14);
           spawnStatusText(s, opts.x, opts.y - 44, opts.label, fxColor, 0.9);
         },
         onDashStart: (opts) => {
           spawnDashBurst(s, opts.x, opts.y, opts.color);
           spawnGroundDecal(s, opts.x, opts.y + 4, 18, 'DUST_RING');
+        },
+        onAttackWindup: (move, angle) => {
+          if (move.category !== 'physical') {
+            this.vfx.spawnCastCharge(s.opponent, move, angle);
+          }
         },
         onAttackStart: (angle, recoil) => {
           triggerAttackAnim(s.opponent, angle, recoil);
@@ -1566,9 +1562,11 @@ export class ArenaGameLoop {
 
       this.updateTelegraphs(dt);
       this.updateProjectiles(dt);
+      this.vfx.updateProjectileTrails(s.projectiles, dt);
     }
 
     updateParticlesAndDecals(s, dt);
+    this.vfx.update(dt);
   }
 
   private updateTrailHp(f: Fighter, dt: number): void {
@@ -1769,7 +1767,7 @@ export class ArenaGameLoop {
       proj.y += proj.vy * dt;
       proj.life -= dt;
 
-      // Saiu da quadra ou expirou
+      // Saiu da quadra ou atingiu o alcance máximo -> dissipação elemental limpa
       if (
         proj.life <= 0 ||
         proj.x < s.bounds.left - 10 ||
@@ -1777,6 +1775,7 @@ export class ArenaGameLoop {
         proj.y < s.bounds.top - 10 ||
         proj.y > s.bounds.bottom + 10
       ) {
+        this.vfx.spawnProjectileImpact(proj, 'EXPIRED');
         s.projectiles.splice(i, 1);
         continue;
       }
@@ -1784,7 +1783,7 @@ export class ArenaGameLoop {
       // Colisão com obstáculos (cobertura real!)
       const hitObs = hitTestProjectileObstacles(proj, s.obstacles);
       if (hitObs) {
-        spawnImpactBurst(s, proj.x, proj.y, proj.color, proj.heavy ? 14 : 8);
+        this.vfx.spawnProjectileImpact(proj, 'HIT_OBSTACLE');
         if (proj.heavy || proj.isUltimate) {
           spawnGroundDecal(s, proj.x, proj.y + 6, proj.isUltimate ? 38 : 22, 'SCORCH');
         }
@@ -1802,6 +1801,9 @@ export class ArenaGameLoop {
           heavy: proj.heavy || proj.isUltimate,
           decal: proj.isUltimate ? 'SCORCH' : proj.heavy ? 'CRATER' : undefined,
           typeMultiplier: proj.typeMultiplier,
+          moveType: proj.moveType,
+          movePower: proj.movePower,
+          hitShake: proj.movePower ? Math.min(0.92, 0.2 + Math.max(0, (proj.movePower - 25) / 90) * 0.62) : undefined,
         });
         if (proj.owner === 'PLAYER' && proj.healAttackerPct && proj.healAttackerPct > 0 && s.player.hp > 0) {
           const healAmt = Math.max(1, Math.round(proj.damage * proj.healAttackerPct));

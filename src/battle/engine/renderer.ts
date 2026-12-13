@@ -19,6 +19,7 @@ import {
   Telegraph,
   TrainerReactState,
 } from './types';
+import type { BattleVfxManager } from './vfxManager';
 
 const TARGET_POKEMON_HEIGHT = 44;
 const MAX_POKEMON_WIDTH = 58;
@@ -99,9 +100,10 @@ export class ArenaRenderer {
     }
   }
 
-  public render(ctx: CanvasRenderingContext2D, state: ArenaState): void {
+  public render(ctx: CanvasRenderingContext2D, state: ArenaState, vfx?: BattleVfxManager): void {
     const w = state.worldWidth;
     const h = state.worldHeight;
+    ctx.imageSmoothingEnabled = false;
 
     const hasShake = state.screenShake > 0;
     if (hasShake) {
@@ -145,6 +147,9 @@ export class ArenaRenderer {
     }
     if (state.areaEffects.length > 0) {
       this.drawAreaEffects(ctx, state.areaEffects);
+    }
+    if (vfx) {
+      vfx.renderGroundLayer(ctx);
     }
 
     // 4. Y-Sorting 2.5D sem alocações por frame
@@ -200,13 +205,22 @@ export class ArenaRenderer {
           this.drawFighter(ctx, slot.fighter!, false, state.mouseWorld, state.opponentSwitchAnim);
           break;
         case 'PROJECTILE':
-          this.drawProjectile(ctx, slot.projectile!);
+          if (vfx) {
+            vfx.renderProjectile(ctx, slot.projectile!);
+          } else {
+            this.drawProjectile(ctx, slot.projectile!);
+          }
           break;
       }
     }
 
     // 4b. Moldura orgânica de primeiro plano na borda inferior (único drawImage!)
     ctx.drawImage(terrainPair.fg, 0, 0);
+
+    // 4c. Camada superior de VFX de ataques em pixel art (cortes, mordidas, explosões, auras e partículas)
+    if (vfx) {
+      vfx.renderOverlayLayer(ctx);
+    }
 
     // 5. Partículas de combate, atmosfera viva e números de dano
     if (state.particles.length > 0) {

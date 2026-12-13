@@ -87,6 +87,7 @@ export type TrainerSwitchReason = 'TYPE_DISADVANTAGE' | 'LOW_HP';
 export interface AiCallbacks {
   spawnProjectile: (opts: {
     owner: 'OPPONENT';
+    move: MoveDefinition;
     x: number;
     y: number;
     angle: number;
@@ -102,6 +103,7 @@ export interface AiCallbacks {
     heavy: boolean;
   }) => void;
   executeConeAttack: (opts: {
+    move: MoveDefinition;
     x: number;
     y: number;
     angle: number;
@@ -115,6 +117,7 @@ export interface AiCallbacks {
     color: string;
   }) => void;
   onSelfMove: (opts: {
+    move: MoveDefinition;
     x: number;
     y: number;
     color: string;
@@ -127,6 +130,7 @@ export interface AiCallbacks {
     angle: number;
     color: string;
   }) => void;
+  onAttackWindup?: (move: MoveDefinition, angle: number) => void;
   onAttackStart: (angle: number, recoil: number) => void;
   requestSwitch: (targetPokemonId: number, reason: TrainerSwitchReason) => void;
   announceMove: (moveName: string) => void;
@@ -548,7 +552,8 @@ function enterAttackingState(
   enemy: Fighter,
   player: Fighter,
   move: MoveDefinition,
-  angleToPlayer: number
+  angleToPlayer: number,
+  cb: AiCallbacks
 ): void {
   const cfg = ai.config;
   const rangeSpec = getMoveRangeSpec(move);
@@ -594,6 +599,7 @@ function enterAttackingState(
   ai.lockedTargetY = player.y;
   ai.pendingMoveId = move.id;
   ai.attackExecuted = false;
+  cb.onAttackWindup?.(move, angleToPlayer);
 }
 
 function executePendingAttack(
@@ -646,6 +652,7 @@ function executePendingAttack(
     });
 
     cb.executeConeAttack({
+      move,
       x: enemy.x,
       y: enemy.y,
       angle,
@@ -678,6 +685,7 @@ function executePendingAttack(
 
     cb.spawnProjectile({
       owner: 'OPPONENT',
+      move,
       x: enemy.x + Math.cos(angle) * (enemy.radius + 10),
       y: enemy.y + Math.sin(angle) * (enemy.radius + 10),
       angle,
@@ -710,6 +718,7 @@ function executePendingAttack(
     }
 
     cb.onSelfMove({
+      move,
       x: enemy.x,
       y: enemy.y,
       color: palette.accent,
@@ -722,6 +731,7 @@ function executePendingAttack(
   // 4. Onda de Status direcional (WAVE)
   cb.onAttackStart(angle, 0.9);
   cb.executeConeAttack({
+    move,
     x: enemy.x,
     y: enemy.y,
     angle,
@@ -838,7 +848,7 @@ function updateChaseState(
       (rangeSpec.kind === 'SELF' && isMoveUsableNow(chosenMove, enemy));
 
     if (canStartAttack) {
-      enterAttackingState(ai, enemy, player, chosenMove, angleToPlayer);
+      enterAttackingState(ai, enemy, player, chosenMove, angleToPlayer, cb);
       return;
     }
   }

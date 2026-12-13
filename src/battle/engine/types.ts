@@ -5,6 +5,7 @@ import {
   PendingEvolution,
   PlayerPokemon,
 } from '../types';
+import type { ProjectileVfxStyle } from './vfxPresets';
 
 export type ArenaTheme = 'GRASS' | 'CAVE' | 'ROUTE';
 export type ObstacleKind = 'TREE' | 'LOG' | 'ROCK' | 'PILLAR';
@@ -232,6 +233,13 @@ export interface Projectile {
   heavy?: boolean;
   isUltimate?: boolean;
   healAttackerPct?: number;
+  moveId?: string;
+  moveType?: string;
+  movePower?: number;
+  vfxStyle?: ProjectileVfxStyle;
+  vfxScale?: number;
+  age?: number;
+  trailAccum?: number;
 }
 
 export interface AreaEffect {
