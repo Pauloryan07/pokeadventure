@@ -310,6 +310,20 @@ export class PokemonRepository {
     );
   }
 
+  async reorderForTrainer(trainerId: number, pokemonIds: number[]): Promise<void> {
+    if (pokemonIds.length === 0) return;
+    const positions = pokemonIds.map((_id, index) => `WHEN ? THEN ?`).join(' ');
+    const idPlaceholders = pokemonIds.map(() => '?').join(', ');
+    const orderedValues = pokemonIds.flatMap((pokemonId, index) => [pokemonId, index + 1]);
+    await execute(
+      `UPDATE player_pokemons
+       SET slot_position = CASE id ${positions} ELSE slot_position END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE trainer_id = ? AND id IN (${idPlaceholders})`,
+      [...orderedValues, trainerId, ...pokemonIds]
+    );
+  }
+
   async transferToTrainer(pokemonId: number, fromTrainerId: number, toTrainerId: number, slotPosition: number): Promise<boolean> {
     const result = await execute(
       `UPDATE player_pokemons

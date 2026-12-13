@@ -41,6 +41,20 @@ export type TurnActionInput =
   | { action: 'ITEM'; itemId: number }
   | { action: 'RUN' };
 
+const FAILED_CAPTURE_FLEE_CHANCE = 0.2;
+
+function captureBallChance(itemName: string, effectValue: number, multiplier: number): number {
+  const name = itemName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const cap = name.includes('master') || name.includes('mestre')
+    ? 1
+    : name.includes('ultra')
+      ? 0.8
+      : name.includes('great') || name.includes('grande')
+        ? 0.6
+        : 0.5;
+  return cap === 1 ? 1 : Math.max(0.05, Math.min(cap, (effectValue / 100) * multiplier));
+}
+
 function randomGender(): Gender {
   return Math.random() < 0.5 ? 'M' : 'F';
 }
@@ -610,9 +624,9 @@ export class BattleService {
 
         await inventoryRepository.decrementQuantity(item.id);
         const hpRatio = activeOpponent.current_hp / Math.max(1, activeOpponent.max_hp);
-        const catchChance = Math.min(0.95, (item.effect_value / 100) * (1.5 - hpRatio));
+        const catchChance = captureBallChance(item.name, item.effect_value, 1.5 - hpRatio);
 
-        if (Math.random() <= catchChance) {
+        if (Math.random() < catchChance) {
           const occupiedSlots = new Set(playerTeam.map((pokemon) => pokemon.slot_position));
           const slotPosition = [1, 2, 3, 4, 5, 6].find((slot) => !occupiedSlots.has(slot)) ?? playerTeam.length + 1;
           const transferred = await pokemonRepository.transferToTrainer(
@@ -635,10 +649,26 @@ export class BattleService {
           return this.getBattleState(battle.id, trainerId, events, undefined, pendingEvolutions);
         }
 
+        const fled = Math.random() < FAILED_CAPTURE_FLEE_CHANCE;
+        if (fled) {
+          await battleRepository.markCaptureFled(battle.id);
+          await battleRepository.updateState(battle.id, { status: 'ESCAPED' });
+          await recordEvent({
+            actor: 'SYSTEM',
+            actionType: 'SYSTEM',
+            message: `${activeOpponent.nickname} escapou da Poké Bola e fugiu. Não será possível tentar novamente.`,
+            escaped: true,
+            target: 'OPPONENT',
+            playerHpAfter: activePlayer.current_hp,
+            opponentHpAfter: activeOpponent.current_hp,
+          });
+          return this.getBattleState(battle.id, trainerId, events, undefined, pendingEvolutions);
+        }
+
         await recordEvent({
           actor: 'PLAYER',
           actionType: 'ITEM',
-          message: `Você lançou ${item.name}, mas ${activeOpponent.nickname} escapou!`,
+          message: `Você lançou ${item.name}, mas ${activeOpponent.nickname} escapou da bola. Ainda é possível tentar novamente.`,
           target: 'OPPONENT',
           playerHpAfter: activePlayer.current_hp,
           opponentHpAfter: activeOpponent.current_hp,
@@ -877,13 +907,16 @@ export class BattleService {
     battleId: number,
     itemId: number,
     trainerId: number
-  ): Promise<{ success: boolean; chancePercent: number; pokemon?: PlayerPokemon }> {
+  ): Promise<{ success: boolean; chancePercent: number; fled: boolean; pokemon?: PlayerPokemon }> {
     const battle = await battleRepository.findById(battleId);
     if (!battle || battle.player_trainer_id !== trainerId) {
       throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
     }
     if (battle.opponent_type !== 'WILD' || battle.status !== 'PLAYER_WON') {
       throw new AppError('Só é possível capturar um Pokémon selvagem derrotado.', 400);
+    }
+    if (await battleRepository.hasCaptureFled(battle.id)) {
+      throw new AppError('O Pokémon fugiu e não é mais possível tentar capturá-lo.', 409);
     }
 
     const [target, playerTeam, item] = await Promise.all([
@@ -904,9 +937,11 @@ export class BattleService {
     const consumed = await inventoryRepository.decrementQuantity(item.id);
     if (!consumed) throw new AppError('Não há mais unidades dessa Poké Bola.', 400);
 
-    // O alvo já foi derrotado: bolas melhores e Pokémon de nível baixo aumentam a chance.
-    const chance = Math.max(0.05, Math.min(0.95, (item.effect_value / 100) * (1.5 - target.level / 100)));
-    const success = Math.random() <= chance;
+    // Cada tipo de bola tem um teto próprio; a Master Ball garante a captura.
+    const chance = captureBallChance(item.name, item.effect_value, 1.5 - target.level / 100);
+    const success = Math.random() < chance;
+    const fled = !success && Math.random() < FAILED_CAPTURE_FLEE_CHANCE;
+    if (fled) await battleRepository.markCaptureFled(battle.id);
     let caughtPokemon: PlayerPokemon | undefined;
 
     if (success) {
@@ -932,10 +967,12 @@ export class BattleService {
       action_type: 'ITEM',
       message: success
         ? `${target.nickname} foi capturado após a batalha!`
-        : `${target.nickname} escapou da Poké Bola.`,
+        : fled
+          ? `${target.nickname} escapou da Poké Bola e fugiu. Não será possível tentar novamente.`
+          : `${target.nickname} escapou da Poké Bola. Ainda é possível tentar novamente.`,
     });
 
-    return { success, chancePercent: Math.round(chance * 100), pokemon: caughtPokemon };
+    return { success, chancePercent: Math.round(chance * 100), fled, pokemon: caughtPokemon };
   }
 
   private pickOpponentMove(moves: Move[]): Move {

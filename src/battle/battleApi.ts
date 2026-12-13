@@ -21,9 +21,12 @@ export type AccountProfile = {
   worldState: { location: string; x: number; y: number } | null;
 };
 
+export type BankRecipient = { trainerId: number; trainerName: string };
+
 export interface CaptureAttemptResult {
   success: boolean;
   chancePercent: number;
+  fled: boolean;
   pokemon?: PlayerPokemon;
 }
 
@@ -147,6 +150,13 @@ export const battleApi = {
     return request<PlayerPokemon[]>('/team/active', {
       method: 'POST',
       body: JSON.stringify({ pokemonId }),
+    });
+  },
+
+  reorderTeam(pokemonIds: number[]): Promise<PlayerPokemon[]> {
+    return request<PlayerPokemon[]>('/team/reorder', {
+      method: 'POST',
+      body: JSON.stringify({ pokemonIds }),
     });
   },
 
@@ -280,13 +290,25 @@ export const authApi = {
   me(): Promise<{ account: AccountProfile }> {
     return request('/auth/me');
   },
+  searchPlayers(query: string): Promise<{ players: BankRecipient[] }> {
+    return request<{ players: BankRecipient[] }>(`/auth/players?q=${encodeURIComponent(query)}`);
+  },
+  transferMoney(recipientTrainerId: number, amount: number): Promise<{
+    account: AccountProfile;
+    recipient: BankRecipient;
+    amount: number;
+  }> {
+    return request('/auth/transfers', {
+      method: 'POST',
+      body: JSON.stringify({ recipientTrainerId, amount }),
+    });
+  },
   updateProfile(payload: {
     currentPassword?: string;
     email?: string;
     newPassword?: string;
     trainer?: AccountProfile['trainer'];
     profileImage?: string | null;
-    money?: number;
     discoveredPokemon?: number[];
     worldState?: { location: string; x: number; y: number };
   }): Promise<{ account: AccountProfile }> {

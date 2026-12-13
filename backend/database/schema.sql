@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS battles (
   current_turn INTEGER NOT NULL DEFAULT 1,
   active_player_pokemon_id INTEGER NOT NULL,
   active_opponent_pokemon_id INTEGER NOT NULL,
+  capture_fled INTEGER NOT NULL DEFAULT 0 CHECK (capture_fled IN (0, 1)),
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (active_player_pokemon_id) REFERENCES player_pokemons(id) ON DELETE RESTRICT ON UPDATE CASCADE,

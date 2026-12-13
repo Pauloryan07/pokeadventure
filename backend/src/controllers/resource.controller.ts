@@ -23,6 +23,10 @@ const inventoryPokemonSchema = z.object({
   pokemonId: z.number().int().positive(),
 });
 
+const teamOrderSchema = z.object({
+  pokemonIds: z.array(z.number().int().positive()).min(1).max(6),
+});
+
 const inventoryDiscardSchema = z.object({
   quantity: z.number().int().positive(),
 });
@@ -68,6 +72,25 @@ export class ResourceController {
         throw new AppError('Esse Pokémon está desmaiado e não pode ficar em uso.', 400);
       }
       await pokemonRepository.setActiveForTrainer(trainerId, pokemon.id);
+      res.json(await pokemonRepository.findByTrainer(trainerId));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async reorderTeam(req: Request, res: Response, next: NextFunction) {
+    try {
+      const trainerId = req.auth!.trainerId;
+      const { pokemonIds } = teamOrderSchema.parse(req.body ?? {});
+      if (new Set(pokemonIds).size !== pokemonIds.length) {
+        throw new AppError('A ordem contém um Pokémon repetido.', 400);
+      }
+      const team = await pokemonRepository.findByTrainer(trainerId);
+      const requested = new Set(pokemonIds);
+      if (team.length !== pokemonIds.length || team.some((pokemon) => !requested.has(pokemon.id))) {
+        throw new AppError('A equipe mudou. Atualize a tela e tente reorganizar novamente.', 409);
+      }
+      await pokemonRepository.reorderForTrainer(trainerId, pokemonIds);
       res.json(await pokemonRepository.findByTrainer(trainerId));
     } catch (err) {
       next(err);

@@ -60,25 +60,66 @@
                 </div>
               </form>
             </section>
-            <div class="money-indicator" aria-label="Dinheiro do treinador">
-              <span class="money-coin" aria-hidden="true">₽</span>
-              <strong id="money-value">3.000</strong>
-            </div>
             <section id="game-hud" class="game-hud" aria-label="Atalhos do jogo" hidden>
               <button id="game-profile-button" class="game-player-card" type="button" title="Editar perfil" aria-label="Editar perfil do treinador">
                 <canvas id="hud-trainer-sprite" class="pixel-canvas" width="16" height="32"></canvas>
                 <img id="hud-trainer-avatar" class="trainer-avatar" alt="Foto de perfil" hidden />
                 <span><strong id="hud-trainer-name">Jogador</strong><small>Nível 1</small><i class="hud-xp"><b></b></i></span>
               </button>
-              <nav class="game-quick-menu" aria-label="Atalhos">
-                <button type="button" data-hud-tab="team" title="Pokémon"><span aria-hidden="true">◉</span>Pokémon</button>
-                <button type="button" data-hud-tab="bag" title="Inventário"><span aria-hidden="true">▤</span>Inventário</button>
-                <button type="button" data-hud-tab="dex" title="Pokédex"><span aria-hidden="true">✦</span>Pokédex</button>
-                <button type="button" data-hud-tab="map" title="Mapa"><span aria-hidden="true">⌖</span>Mapa</button>
-                <button id="game-settings-button" type="button" title="Configurações"><span aria-hidden="true">⚙</span>Configurações</button>
-                <button type="button" data-fullscreen-toggle aria-label="Entrar em tela cheia" aria-pressed="false"><span class="fullscreen-icon">⛶</span><span class="fullscreen-label">Tela cheia</span></button>
-                <button id="game-menu-button" type="button" title="Menu"><span aria-hidden="true">☰</span>Menu</button>
-              </nav>
+              <section id="pokecell" class="pokecell" aria-label="PokéCell">
+                <button id="pokecell-launcher" class="pokecell-launcher" type="button" aria-expanded="false" aria-controls="pokecell-device">
+                  <span class="pokecell-phone-icon" aria-hidden="true"><i></i></span>
+                  <span class="pokecell-launcher-copy"><strong>PokéCell</strong><small>Seus apps de treinador</small></span>
+                  <kbd>Tab</kbd>
+                </button>
+                <div id="pokecell-device" class="pokecell-device" hidden>
+                  <header class="pokecell-statusbar">
+                    <div><span class="pokecell-signal" aria-hidden="true">● ● ●</span><strong>POKÉCELL</strong><small>HOENN MOBILE</small></div>
+                    <button id="pokecell-close" type="button" aria-label="Fechar PokéCell">×</button>
+                  </header>
+                  <nav class="game-quick-menu" aria-label="Apps do PokéCell">
+                    <button type="button" data-hud-tab="team" title="PokeApp"><span aria-hidden="true">◉</span>PokeApp</button>
+                    <button type="button" data-hud-tab="bag" title="PokeDrive"><span aria-hidden="true">▤</span>PokeDrive</button>
+                    <button type="button" data-hud-tab="dex" title="Pokédex"><span aria-hidden="true">✦</span>Pokédex</button>
+                    <button type="button" data-hud-tab="map" title="PokeMaps"><span aria-hidden="true">⌖</span>PokeMaps</button>
+                    <button id="game-settings-button" type="button" title="Configurações"><span aria-hidden="true">⚙</span>Configurações</button>
+                    <button type="button" data-fullscreen-toggle aria-label="Entrar em tela cheia" aria-pressed="false"><span class="fullscreen-icon">⛶</span><span class="fullscreen-label">PokeScreen</span></button>
+                    <button id="game-menu-button" type="button" title="Menu"><span aria-hidden="true">☰</span>Menu</button>
+                    <button type="button" data-pokebank-open title="Pokebank"><span aria-hidden="true">₽</span>Pokebank</button>
+                  </nav>
+                  <section id="pokebank-screen" class="pokebank-screen" aria-label="Pokebank" hidden>
+                    <header class="pokebank-appbar">
+                      <button id="pokebank-back" type="button" aria-label="Voltar aos apps">‹</button>
+                      <div><strong>Pokebank</strong><small>CARTEIRA DO TREINADOR</small></div>
+                      <span class="pokebank-appbar-mark" aria-hidden="true">₽</span>
+                    </header>
+                    <div class="pokebank-balance">
+                      <span>SALDO DISPONÍVEL</span>
+                      <strong>₽ <b id="pokebank-balance-value">3.000</b></strong>
+                      <small>SUA CONTA POKÉBANK</small>
+                    </div>
+                    <form id="pokebank-search-form" class="pokebank-search-form">
+                      <label for="pokebank-player-query">ENVIAR PARA OUTRO TREINADOR</label>
+                      <div class="pokebank-search-row">
+                        <input id="pokebank-player-query" type="search" maxlength="32" placeholder="Nome ou ID do treinador" autocomplete="off" />
+                        <button type="submit">BUSCAR</button>
+                      </div>
+                    </form>
+                    <div id="pokebank-player-results" class="pokebank-player-results" role="listbox" aria-label="Treinadores encontrados"></div>
+                    <div id="pokebank-selected-recipient" class="pokebank-selected-recipient" hidden>
+                      <span>DESTINATÁRIO</span>
+                      <strong id="pokebank-selected-name"></strong>
+                    </div>
+                    <form id="pokebank-transfer-form" class="pokebank-transfer-form">
+                      <label for="pokebank-transfer-amount">VALOR DA TRANSFERÊNCIA</label>
+                      <div class="pokebank-amount-field"><span>₽</span><input id="pokebank-transfer-amount" type="number" min="1" max="2000000000" step="1" placeholder="0" /></div>
+                      <button id="pokebank-send" type="submit" disabled>ENVIAR DINHEIRO</button>
+                    </form>
+                    <p id="pokebank-status" class="pokebank-status" role="status" aria-live="polite"></p>
+                  </section>
+                  <footer class="pokecell-homebar"><span></span><small>TAB · FECHAR</small></footer>
+                </div>
+              </section>
             </section>
 
             <!-- ============ MENU PRINCIPAL ============ -->

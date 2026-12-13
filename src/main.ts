@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { BattleArena } from './battle/engine/BattleArena';
-import { authApi, battleApi, getAuthToken, type AccountProfile } from './battle/battleApi';
+import { authApi, battleApi, getAuthToken, type AccountProfile, type BankRecipient } from './battle/battleApi';
 import { getLearnsetForSpecies, getMoveById, getMoveCooldown, type MoveCategory as BattleMoveCategory } from './battle/movesData';
 import {
   assignMoveToSlot,
@@ -377,6 +377,10 @@ class RouteScene extends Phaser.Scene {
   private waitForMovementRelease = false;
   private gameStarted = false;
   private menuOpen = true;
+  private pokecellOpen = false;
+  private pokebankRecipients: BankRecipient[] = [];
+  private pokebankSelectedRecipient: BankRecipient | null = null;
+  private pokebankTransferBusy = false;
   private inBuildingInterior = false;
   private currentInteriorTitle = '';
   private interiorOrigin = { x: 0, y: 0 };
@@ -390,6 +394,9 @@ class RouteScene extends Phaser.Scene {
   private inventoryContent?: HTMLElement;
   private partyGrid?: HTMLElement;
   private partySwitchPending = false;
+  private teamReorderPending = false;
+  private teamReorderNotice = '';
+  private suppressTeamCardClick = false;
   private playerTeam: PlayerPokemon[] = [];
   private inventoryItems: InventoryItem[] = [];
   private hasChosenStarter = false;
@@ -516,19 +523,6 @@ class RouteScene extends Phaser.Scene {
       this.input.keyboard.on('keydown-SPACE', (event: KeyboardEvent) => {
         if (!document.querySelector('.bag-discard-overlay') && !this.isTextEntry(event.target)) this.interact();
       });
-      const inventoryShortcuts: Record<string, InventoryTab> = {
-        TAB: 'profile', E: 'bag', T: 'team', P: 'dex', C: 'tmhm', M: 'map', Q: 'settings',
-      };
-      for (const [key, tab] of Object.entries(inventoryShortcuts)) {
-        this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
-          if (document.querySelector('.bag-discard-overlay') || this.isTextEntry(event.target)) return;
-          if (event.repeat || this.changingMap || !this.gameStarted || this.menuOpen || this.battleOpen || this.battleOverlay.isOpen() || this.messageBox || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || document.getElementById('account-screen')?.hidden === false) return;
-          if (key === 'TAB') event.preventDefault();
-          this.inventoryTab = tab;
-          this.teamSubTab = 'summary';
-          this.openInventory();
-        });
-      }
       for (const key of ['LEFT', 'RIGHT', 'A', 'D']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
         if (!this.healConfirmBox || this.isTextEntry(event.target)) return;
         this.healConfirmChoice = key === 'LEFT' || key === 'A' ? 'YES' : 'NO';
@@ -688,6 +682,90 @@ class RouteScene extends Phaser.Scene {
     document.getElementById('menu-personalization-button')?.addEventListener('click', () => this.openAccountScreen('title'));
     document.getElementById('menu-settings-gear')?.addEventListener('click', openSettings);
     document.getElementById('game-settings-button')?.addEventListener('click', openSettings);
+    const pokecell = document.getElementById('pokecell');
+    const pokecellLauncher = document.getElementById('pokecell-launcher');
+    const pokecellClose = document.getElementById('pokecell-close');
+    const pokecellDevice = document.getElementById('pokecell-device');
+    const pokecellHome = pokecellDevice?.querySelector<HTMLElement>('.game-quick-menu');
+    const pokebankScreen = document.getElementById('pokebank-screen');
+    const pokebankResults = document.getElementById('pokebank-player-results');
+    const showPokebank = (open: boolean) => {
+      if (!pokecellHome || !pokebankScreen) return;
+      pokecellHome.hidden = open;
+      pokebankScreen.hidden = !open;
+      if (!open) return;
+      this.pokebankSelectedRecipient = null;
+      this.pokebankRecipients = [];
+      pokebankResults?.replaceChildren();
+      const selected = document.getElementById('pokebank-selected-recipient');
+      if (selected) selected.hidden = true;
+      const send = document.getElementById('pokebank-send') as HTMLButtonElement | null;
+      if (send) send.disabled = true;
+      const query = document.getElementById('pokebank-player-query') as HTMLInputElement | null;
+      const amount = document.getElementById('pokebank-transfer-amount') as HTMLInputElement | null;
+      if (query) query.value = '';
+      if (amount) amount.value = '';
+      this.setPokebankStatus(this.account ? '' : 'Entre na sua conta para buscar jogadores e transferir dinheiro.');
+      this.updatePokebankBalance();
+      this.setPokebankTransferControls();
+      if (this.account) void this.refreshPokebankAccount();
+      query?.focus();
+    };
+    const togglePokecell = (open: boolean) => {
+      if (!pokecell || !pokecellLauncher || !pokecellDevice) return;
+      this.pokecellOpen = open;
+      pokecellDevice.hidden = !open;
+      if (open) showPokebank(false);
+      pokecellLauncher.setAttribute('aria-expanded', String(open));
+      pokecell.classList.toggle('is-open', open);
+      if (open) pokecellClose?.focus();
+      else pokecellLauncher.focus();
+    };
+    pokecellLauncher?.addEventListener('click', () => togglePokecell(!this.pokecellOpen));
+    pokecellClose?.addEventListener('click', () => togglePokecell(false));
+    pokecell?.querySelector<HTMLButtonElement>('[data-pokebank-open]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      showPokebank(true);
+    });
+    document.getElementById('pokebank-back')?.addEventListener('click', () => showPokebank(false));
+    document.getElementById('pokebank-search-form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void this.searchPokebankPlayers();
+    });
+    pokebankResults?.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-trainer-id]');
+      const trainerId = Number(button?.dataset.trainerId);
+      const player = this.pokebankRecipients.find((candidate) => candidate.trainerId === trainerId);
+      if (!button || !player) return;
+      this.pokebankSelectedRecipient = player;
+      this.renderPokebankRecipients();
+      const selected = document.getElementById('pokebank-selected-recipient');
+      const name = document.getElementById('pokebank-selected-name');
+      if (selected) selected.hidden = false;
+      if (name) name.textContent = `${player.trainerName} · #${String(player.trainerId).slice(-5)}`;
+      this.setPokebankTransferControls();
+      this.setPokebankStatus('');
+    });
+    document.getElementById('pokebank-transfer-form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void this.sendPokebankTransfer();
+    });
+    pokecell?.querySelector('.game-quick-menu')?.addEventListener('click', (event) => {
+      if ((event.target as HTMLElement).closest('button')) togglePokecell(false);
+    });
+    const pokecellShortcut = (event: KeyboardEvent) => {
+      if (event.code !== 'Tab' || event.shiftKey || event.repeat || this.isTextEntry(event.target)) return;
+      if (!this.gameStarted || this.menuOpen || this.changingMap || this.inventoryOpen || this.battleOpen
+        || this.battleOverlay.isOpen() || this.messageBox || this.starterModalOpen || this.healConfirmBox
+        || this.pokecenterHealing || document.getElementById('account-screen')?.hidden === false) return;
+      event.preventDefault();
+      togglePokecell(!this.pokecellOpen);
+    };
+    document.addEventListener('keydown', pokecellShortcut);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      document.removeEventListener('keydown', pokecellShortcut);
+      togglePokecell(false);
+    });
     document.querySelectorAll<HTMLButtonElement>('[data-fullscreen-toggle]').forEach((button) => {
       button.addEventListener('click', () => void this.toggleFullscreen());
     });
@@ -1111,7 +1189,6 @@ class RouteScene extends Phaser.Scene {
           character: getCharacter(this.selectedCharacter).id,
           gender: this.selectedGender,
         },
-        money: this.money,
         discoveredPokemon: [...this.discoveredPokemon],
       });
       this.applyAccount(account);
@@ -1220,7 +1297,7 @@ class RouteScene extends Phaser.Scene {
       button.setAttribute('aria-label', label);
       button.title = label;
       const text = button.querySelector<HTMLElement>('.fullscreen-label');
-      if (text) text.textContent = active ? 'Sair da tela cheia' : 'Tela cheia';
+      if (text) text.textContent = 'PokeScreen';
     });
   }
 
@@ -1638,6 +1715,38 @@ class RouteScene extends Phaser.Scene {
     if (this.inventoryOpen && this.inventoryTab === 'team') this.renderInventoryTab();
   }
 
+  private async moveTeamPokemon(sourceId: number, targetId: number) {
+    if (this.teamReorderPending) return;
+    const sourceIndex = this.playerTeam.findIndex((pokemon) => pokemon.id === sourceId);
+    const targetIndex = this.playerTeam.findIndex((pokemon) => pokemon.id === targetId);
+    if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return;
+
+    const previousTeam = this.playerTeam;
+    const reordered = [...previousTeam];
+    [reordered[sourceIndex], reordered[targetIndex]] = [reordered[targetIndex], reordered[sourceIndex]];
+    this.playerTeam = reordered.map((pokemon, index) => ({ ...pokemon, slot_position: index + 1 }));
+    this.teamReorderPending = true;
+    this.teamReorderNotice = 'Salvando a nova ordem do time…';
+    this.renderPartyIndicator();
+
+    try {
+      this.playerTeam = (await battleApi.reorderTeam(this.playerTeam.map((pokemon) => pokemon.id)))
+        .sort((a, b) => a.slot_position - b.slot_position)
+        .slice(0, 6);
+      this.playerTeam.forEach((pokemon) => ensurePokemonMoves(pokemon));
+      this.teamReorderNotice = 'Ordem do time salva.';
+    } catch (error) {
+      this.playerTeam = previousTeam;
+      this.teamReorderNotice = error instanceof Error
+        ? `Não foi possível salvar a ordem: ${error.message}`
+        : 'Não foi possível salvar a nova ordem do time.';
+      console.error('[Team] Falha ao reorganizar Pokémon:', error);
+    } finally {
+      this.teamReorderPending = false;
+      this.renderPartyIndicator();
+    }
+  }
+
   private async setPartyPokemonActive(pokemonId: number) {
     if (this.partySwitchPending || this.battleOpen || this.changingMap || this.starterModalOpen) return;
     const pokemon = this.playerTeam.find((member) => member.id === pokemonId);
@@ -1785,6 +1894,142 @@ class RouteScene extends Phaser.Scene {
     if (label) label.textContent = new Intl.NumberFormat('pt-BR').format(this.money);
   }
 
+  private updatePokebankBalance() {
+    const balance = document.getElementById('pokebank-balance-value');
+    if (balance) balance.textContent = new Intl.NumberFormat('pt-BR').format(this.money);
+  }
+
+  private setPokebankStatus(message: string, kind: 'success' | 'error' | null = null) {
+    const status = document.getElementById('pokebank-status');
+    if (!status) return;
+    status.textContent = message;
+    status.classList.toggle('is-success', kind === 'success');
+    status.classList.toggle('is-error', kind === 'error');
+  }
+
+  private setPokebankTransferControls() {
+    const authenticated = Boolean(this.account);
+    const query = document.getElementById('pokebank-player-query') as HTMLInputElement | null;
+    const amount = document.getElementById('pokebank-transfer-amount') as HTMLInputElement | null;
+    const search = document.querySelector<HTMLButtonElement>('#pokebank-search-form button[type="submit"]');
+    const send = document.getElementById('pokebank-send') as HTMLButtonElement | null;
+    if (query) query.disabled = !authenticated;
+    if (amount) amount.disabled = !authenticated;
+    if (search) search.disabled = !authenticated;
+    if (send) send.disabled = !authenticated || !this.pokebankSelectedRecipient || this.pokebankTransferBusy;
+  }
+
+  private async refreshPokebankAccount() {
+    const trainerId = this.account?.trainerId;
+    if (!trainerId) return;
+    try {
+      const { account } = await authApi.me();
+      if (this.account?.trainerId !== trainerId || account.trainerId !== trainerId) return;
+      this.account = account;
+      this.money = account.money;
+      this.loadMoney();
+      this.updateAccountControls();
+      this.updatePokebankBalance();
+    } catch (error) {
+      this.setPokebankStatus(error instanceof Error ? error.message : 'Não foi possível atualizar seu saldo.', 'error');
+    }
+  }
+
+  private async searchPokebankPlayers() {
+    const queryInput = document.getElementById('pokebank-player-query') as HTMLInputElement | null;
+    const results = document.getElementById('pokebank-player-results');
+    const search = document.querySelector<HTMLButtonElement>('#pokebank-search-form button[type="submit"]');
+    if (!this.account || !queryInput || !results) {
+      this.setPokebankStatus('Entre na sua conta para buscar jogadores.', 'error');
+      return;
+    }
+    const query = queryInput.value.trim();
+    if (query.length < 2) {
+      this.setPokebankStatus('Digite pelo menos 2 caracteres do nome ou ID.', 'error');
+      queryInput.focus();
+      return;
+    }
+    if (search) search.disabled = true;
+    results.replaceChildren();
+    this.pokebankRecipients = [];
+    this.pokebankSelectedRecipient = null;
+    const selected = document.getElementById('pokebank-selected-recipient');
+    if (selected) selected.hidden = true;
+    this.setPokebankTransferControls();
+    this.setPokebankStatus('Buscando treinadores...');
+    try {
+      const { players } = await authApi.searchPlayers(query);
+      this.pokebankRecipients = players;
+      this.renderPokebankRecipients();
+      this.setPokebankStatus(players.length ? `${players.length} treinador(es) encontrado(s).` : 'Nenhum treinador encontrado.');
+    } catch (error) {
+      this.setPokebankStatus(error instanceof Error ? error.message : 'Não foi possível buscar jogadores.', 'error');
+    } finally {
+      this.setPokebankTransferControls();
+    }
+  }
+
+  private renderPokebankRecipients() {
+    const results = document.getElementById('pokebank-player-results');
+    if (!results) return;
+    results.replaceChildren();
+    this.pokebankRecipients.forEach((player) => {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.className = `pokebank-player-option${this.pokebankSelectedRecipient?.trainerId === player.trainerId ? ' is-selected' : ''}`;
+      option.dataset.trainerId = String(player.trainerId);
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', String(this.pokebankSelectedRecipient?.trainerId === player.trainerId));
+      const name = document.createElement('strong');
+      name.textContent = player.trainerName;
+      const id = document.createElement('small');
+      id.textContent = `#${String(player.trainerId).slice(-5)}`;
+      option.append(name, id);
+      results.append(option);
+    });
+  }
+
+  private async sendPokebankTransfer() {
+    const recipient = this.pokebankSelectedRecipient;
+    const amountInput = document.getElementById('pokebank-transfer-amount') as HTMLInputElement | null;
+    if (!this.account || !recipient || !amountInput) {
+      this.setPokebankStatus('Busque e selecione um treinador antes de enviar.', 'error');
+      return;
+    }
+    const amount = Number(amountInput.value);
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      this.setPokebankStatus('Digite um valor inteiro maior que zero.', 'error');
+      amountInput.focus();
+      return;
+    }
+    if (amount > this.money) {
+      this.setPokebankStatus('Saldo insuficiente para essa transferência.', 'error');
+      amountInput.focus();
+      return;
+    }
+    this.pokebankTransferBusy = true;
+    this.setPokebankTransferControls();
+    this.setPokebankStatus('Enviando transferência...');
+    try {
+      const result = await authApi.transferMoney(recipient.trainerId, amount);
+      this.account = result.account;
+      this.money = result.account.money;
+      this.loadMoney();
+      this.updateAccountControls();
+      this.updatePokebankBalance();
+      amountInput.value = '';
+      this.setPokebankStatus(
+        `Você enviou ₽ ${new Intl.NumberFormat('pt-BR').format(result.amount)} para ${result.recipient.trainerName}.`,
+        'success'
+      );
+    } catch (error) {
+      this.setPokebankStatus(error instanceof Error ? error.message : 'Não foi possível concluir a transferência.', 'error');
+    } finally {
+      this.pokebankTransferBusy = false;
+      this.setPokebankTransferControls();
+    }
+  }
+
   private rememberPokemon(pokedexNumber: number) {
     if (this.discoveredPokemon.has(pokedexNumber)) return;
     this.discoveredPokemon.add(pokedexNumber);
@@ -1802,7 +2047,6 @@ class RouteScene extends Phaser.Scene {
         y: this.gridY,
       };
       void authApi.updateProfile({
-        money: this.money,
         discoveredPokemon: [...this.discoveredPokemon],
         worldState,
       }).then(({ account }) => {
@@ -3407,6 +3651,8 @@ class RouteScene extends Phaser.Scene {
       }),
       paintCharacter: (canvas, id) => this.drawCharacter(canvas, id),
       onSelectTeam: (id) => { this.selectedTeamPokemonId = id; this.renderInventoryTab(); },
+      onReorderTeam: (sourceId, targetId) => this.moveTeamPokemon(sourceId, targetId),
+      teamReorderNotice: this.teamReorderNotice,
       onCloseInventory: () => this.closeInventory(),
       onUseBagItem: async (itemId, pokemonId) => {
         const result = await battleApi.useInventoryItem(itemId, pokemonId);
@@ -3509,6 +3755,46 @@ class RouteScene extends Phaser.Scene {
     if (this.teamSubTab === 'summary') {
       const teamGrid = document.createElement('div');
       teamGrid.className = 'inventory-team-grid';
+      const reorderHint = document.createElement('p');
+      reorderHint.className = 'team-reorder-hint';
+      reorderHint.textContent = this.teamReorderNotice || 'Arraste um Pokémon sobre outro para trocar a ordem do time.';
+      content.append(reorderHint);
+      let pointerDrag: { pokemonId: number; pointerId: number; startX: number; startY: number; active: boolean } | null = null;
+      const clearPointerDrag = () => {
+        teamGrid.querySelectorAll('.is-dragging, .is-drop-target').forEach((card) => {
+          card.classList.remove('is-dragging', 'is-drop-target');
+        });
+        pointerDrag = null;
+      };
+      const cardAtPointer = (event: PointerEvent) =>
+        document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('.inventory-team-card') ?? null;
+      teamGrid.addEventListener('pointermove', (event) => {
+        if (!pointerDrag || event.pointerId !== pointerDrag.pointerId) return;
+        if (!pointerDrag.active) {
+          const moved = Math.hypot(event.clientX - pointerDrag.startX, event.clientY - pointerDrag.startY);
+          if (moved < 8) return;
+          pointerDrag.active = true;
+          teamGrid.querySelector(`[data-team-pokemon-id="${pointerDrag.pokemonId}"]`)?.classList.add('is-dragging');
+        }
+        event.preventDefault();
+        teamGrid.querySelectorAll('.is-drop-target').forEach((card) => card.classList.remove('is-drop-target'));
+        const target = cardAtPointer(event);
+        if (target?.dataset.teamPokemonId !== String(pointerDrag.pokemonId)) target?.classList.add('is-drop-target');
+      });
+      teamGrid.addEventListener('pointerup', (event) => {
+        if (!pointerDrag || event.pointerId !== pointerDrag.pointerId) return;
+        const drag = pointerDrag;
+        const target = drag.active ? cardAtPointer(event) : null;
+        const targetId = Number(target?.dataset.teamPokemonId);
+        clearPointerDrag();
+        if (!drag.active) return;
+        this.suppressTeamCardClick = true;
+        window.setTimeout(() => { this.suppressTeamCardClick = false; }, 80);
+        if (Number.isInteger(targetId) && targetId > 0 && targetId !== drag.pokemonId) {
+          void this.moveTeamPokemon(drag.pokemonId, targetId);
+        }
+      });
+      teamGrid.addEventListener('pointercancel', clearPointerDrag);
 
       this.playerTeam.forEach((pokemon) => {
         const isSelected = pokemon.id === selected.id;
@@ -3516,18 +3802,28 @@ class RouteScene extends Phaser.Scene {
         row.className = `inventory-pokemon-row inventory-team-card${isSelected ? ' is-selected' : ''}`;
         row.setAttribute('role', 'button');
         row.tabIndex = 0;
+        row.dataset.teamPokemonId = String(pokemon.id);
         row.setAttribute('aria-pressed', String(isSelected));
+        row.setAttribute('aria-label', `${pokemon.nickname}, nível ${pokemon.level}. Arraste para mudar a posição no time.`);
         const selectCard = () => {
           this.playButtonClick();
           this.selectedTeamPokemonId = pokemon.id;
           this.renderInventoryTab();
         };
-        row.addEventListener('click', selectCard);
+        row.addEventListener('click', (event) => {
+          if (this.suppressTeamCardClick) { event.preventDefault(); return; }
+          selectCard();
+        });
         row.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             selectCard();
           }
+        });
+        row.addEventListener('pointerdown', (event) => {
+          if (this.teamReorderPending || (event.pointerType === 'mouse' && event.button !== 0)) return;
+          pointerDrag = { pokemonId: pokemon.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, active: false };
+          row.setPointerCapture(event.pointerId);
         });
 
         const sprite = document.createElement('img');
