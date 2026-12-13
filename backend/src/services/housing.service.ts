@@ -1,5 +1,6 @@
 import { AppError } from '../utils/errors.js';
 import { randomUUID } from 'node:crypto';
+import { pokemonRepository } from '../repositories/pokemon.repository.js';
 import {
   HOUSE_STYLES,
   HouseRow,
@@ -63,7 +64,7 @@ function toPublicListing(row: Awaited<ReturnType<typeof housingRepository.listOp
   };
 }
 
-const HOUSE_FURNITURE = [
+const HOUSE_FURNITURE: Array<{ key: string; name: string; price: number; description: string; future?: boolean }> = [
   { key: 'small-chest', name: 'Baú pequeno', price: 180, description: `Armazena até ${HOUSE_CHEST_CAPACITIES['small-chest']} itens.` },
   { key: 'large-chest', name: 'Baú reforçado', price: 320, description: `Armazena até ${HOUSE_CHEST_CAPACITIES['large-chest']} itens.` },
   { key: 'single-bed-green', name: 'Cama verde', price: 420, description: 'Cama de solteiro para descansar.' },
@@ -77,8 +78,8 @@ const HOUSE_FURNITURE = [
   { key: 'painting', name: 'Quadro de paisagem', price: 220, description: 'Um quadro decorativo para sua casa.' },
   { key: 'plant', name: 'Planta ornamental', price: 120, description: 'Um toque verde para sua casa.' },
   { key: 'poke-pc', name: 'PC Pokémon', price: 900, description: 'Acesse o armazenamento de Pokémon dentro de casa.' },
-  { key: 'breeding-machine', name: 'Máquina de breeding', price: 0, description: 'Disponível em uma atualização futura.', future: true },
-  { key: 'healing-machine', name: 'Máquina de cura', price: 0, description: 'Disponível em uma atualização futura.', future: true },
+  { key: 'breeding-machine', name: 'Máquina de breeding', price: 12000, description: 'Cruze dois Pokémon compatíveis, herde IVs e receba o filhote após 1 minuto de teste.' },
+  { key: 'healing-machine', name: 'Máquina de cura', price: 5000, description: 'Cure gratuitamente seu time dentro de casa. Uma por casa.' },
 ];
 
 export class HousingService {
@@ -107,6 +108,62 @@ export class HousingService {
   async furniture(trainerId: number, propertyId: string) {
     try { return { furniture: await housingRepository.getFurniture(propertyId, trainerId) }; }
     catch (error) { throw new AppError(error instanceof Error ? error.message : 'Não foi possível consultar os móveis.', 403); }
+  }
+
+  async healAtHome(trainerId: number, propertyId: string, furnitureId: string) {
+    readProperty(propertyId);
+    try {
+      await housingRepository.assertPlacedHealingMachine(propertyId, furnitureId, trainerId);
+      const result = await pokemonRepository.healTrainerTeam(trainerId, 0);
+      return { message: 'Sua equipe foi curada gratuitamente pela máquina de cura.', ...result };
+    } catch (error) {
+      throw new AppError(error instanceof Error ? error.message : 'Não foi possível curar a equipe nesta casa.', 409);
+    }
+  }
+
+  async breedingStatus(trainerId: number, propertyId: string, furnitureId: string) {
+    try {
+      const session = await housingRepository.getBreedingStatus(propertyId, furnitureId, trainerId);
+      if (!session) return { active: false, progress: 0, spriteIndex: 0, ready: false, remainingMs: 0, parentIds: null, offspringSpeciesId: null, startedAtMs: null, completesAtMs: null };
+      const startedAt = Number(session.started_at_ms);
+      const completesAt = Number(session.completes_at_ms);
+      const now = Date.now();
+      const progress = Math.max(0, Math.min(100, Math.floor(((now - startedAt) / 60_000) * 100)));
+      const spriteIndex = progress >= 100 ? 4 : progress >= 80 ? 3 : progress >= 50 ? 2 : 1;
+      return {
+        active: true,
+        progress,
+        spriteIndex,
+        ready: progress >= 100,
+        remainingMs: Math.max(0, completesAt - now),
+        parentIds: [session.parent1_id, session.parent2_id],
+        offspringSpeciesId: session.child_species_id,
+        startedAtMs: startedAt,
+        completesAtMs: completesAt,
+      };
+    } catch (error) {
+      throw new AppError(error instanceof Error ? error.message : 'Não foi possível consultar a máquina de breeding.', 403);
+    }
+  }
+
+  async startBreeding(trainerId: number, propertyId: string, furnitureId: string, parent1Id: number, parent2Id: number) {
+    readProperty(propertyId);
+    try {
+      await housingRepository.startBreeding(propertyId, furnitureId, trainerId, parent1Id, parent2Id);
+      return { message: 'O ovo começou a se formar. O teste leva 1 minuto.', ...await this.breedingStatus(trainerId, propertyId, furnitureId) };
+    } catch (error) {
+      throw new AppError(error instanceof Error ? error.message : 'Não foi possível iniciar o cruzamento.', 409);
+    }
+  }
+
+  async collectBreeding(trainerId: number, propertyId: string, furnitureId: string) {
+    readProperty(propertyId);
+    try {
+      const result = await housingRepository.collectBreeding(propertyId, furnitureId, trainerId);
+      return { ...result, message: `${result.pokemon.species.name} saiu do ovo${result.stored ? ' e foi enviado para o armazenamento' : ' e entrou no seu time'}.` };
+    } catch (error) {
+      throw new AppError(error instanceof Error ? error.message : 'Não foi possível retirar o ovo.', 409);
+    }
   }
 
   async chestContents(trainerId: number, propertyId: string, furnitureId: string) {

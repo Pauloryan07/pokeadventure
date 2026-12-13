@@ -2745,6 +2745,18 @@ body:has(#inventory-screen:not([hidden])) {
 #game .pokeimoveis-product-art.is-atlas { background-image: url('/assets/housing/furniture-atlas.png'); background-repeat: no-repeat; background-size: 768px 512px; background-position: var(--furniture-position); }
 #game .pokeimoveis-product-art.is-reference { background: #111; }
 #game .pokeimoveis-product-art.is-house-pc { background: #d7e0e5; }
+#game .pokeimoveis-product-art.is-healing-machine { background: #d7e0e5; }
+#game .house-healing-machine-sprite { display: block; width: 100%; height: 100%; background-image: var(--house-healing-machine-image); background-position: center; background-repeat: no-repeat; background-size: contain; image-rendering: pixelated; }
+#game .pokeimoveis-product-art.is-healing-machine .house-healing-machine-sprite { width: 65px; height: 82px; }
+#game .pokeimoveis-placement-cell .house-healing-machine-sprite { width: 100%; height: 100%; }
+#game .house-breeding-machine-sprite { display: block; width: 100%; height: 100%; background-image: var(--house-breeding-machine-image-0); background-position: center; background-repeat: no-repeat; background-size: contain; image-rendering: pixelated; }
+#game .house-breeding-machine-art .house-breeding-machine-sprite { width: 174px; height: 130px; }
+#game .house-breeding-machine-sprite[data-sprite-index="1"] { background-image: var(--house-breeding-machine-image-1); }
+#game .house-breeding-machine-sprite[data-sprite-index="2"] { background-image: var(--house-breeding-machine-image-2); }
+#game .house-breeding-machine-sprite[data-sprite-index="3"] { background-image: var(--house-breeding-machine-image-3); }
+#game .house-breeding-machine-sprite[data-sprite-index="4"] { background-image: var(--house-breeding-machine-image-4); }
+#game .pokeimoveis-product-art.is-breeding-machine .house-breeding-machine-sprite { width: 78px; height: 72px; }
+#game .pokeimoveis-placement-cell .house-breeding-machine-sprite { width: 100%; height: 100%; }
 #game .house-pc-icon { position: relative; display: block; width: 82px; height: 68px; }
 #game .house-pc-icon i { position: absolute; z-index: 2; left: 5px; top: 2px; width: 45px; height: 35px; box-sizing: border-box; border: 5px solid #18212b; border-radius: 4px; background: linear-gradient(#38bdf8 0 72%, #133352 72%); box-shadow: inset 0 0 0 3px #c6d5e3; }
 #game .house-pc-icon b { position: absolute; z-index: 2; left: 56px; top: 7px; width: 22px; height: 38px; box-sizing: border-box; border: 4px solid #18212b; border-radius: 2px; background: linear-gradient(#38bdf8 0 18%, #e2ebf2 18% 82%, #22c55e 82%); }
@@ -2814,6 +2826,31 @@ body:has(#inventory-screen:not([hidden])) {
 #game .house-chest-shell > footer { background: #211c1c; }
 #game .house-chest-shell > footer p { margin: 0; color: #ffe6af; font: 800 10px/1.4 Arial, sans-serif; }
 #game .house-chest-shell > footer span { color: #ddd2c0; font: 800 9px Arial, Helvetica, sans-serif; white-space: nowrap; }
+#game .house-breeding-screen { position: fixed; z-index: 140; inset: 0; display: grid; place-items: center; box-sizing: border-box; padding: 20px; background: rgb(0 0 0 / 76%); font-family: Arial, sans-serif; }
+#game .house-breeding-screen[hidden] { display: none !important; }
+#game .house-breeding-shell { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(760px, 100%); max-height: min(620px, 100%); overflow: hidden; border: 3px solid #781f26; border-radius: 9px; background: #dce2e6; color: #263644; box-shadow: 0 12px 45px #000b; }
+#game .house-breeding-shell > header, #game .house-breeding-shell > footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 16px; background: #bd252e; color: #fff; }
+#game .house-breeding-shell > header > div { display: grid; gap: 3px; }
+#game .house-breeding-shell > header span { color: #ffe1a0; font: 900 10px Arial, sans-serif; letter-spacing: .1em; }
+#game .house-breeding-shell > header h2 { margin: 0; color: #fff; font: 900 clamp(19px, 3vw, 28px)/1.05 Arial, sans-serif; letter-spacing: .04em; text-shadow: none; }
+#game .house-breeding-shell button { cursor: pointer; }
+#game .house-breeding-shell > header button { min-height: 34px; padding: 0 12px; border: 1px solid #ffe1a0; border-radius: 4px; background: #181616; color: #fff; font: 900 10px Arial, sans-serif; }
+#game .house-breeding-content { display: grid; grid-template-columns: minmax(220px, .9fr) minmax(0, 1.1fr); gap: 16px; padding: 18px; overflow: auto; }
+#game .house-breeding-progress-panel, #game .house-breeding-selectors { display: grid; align-content: start; gap: 12px; padding: 14px; border: 1px solid #a6b4be; border-radius: 6px; background: #f2f4f5; }
+#game .house-breeding-machine-art { display: grid; min-height: 150px; place-items: center; overflow: hidden; border: 2px solid #25343b; border-radius: 6px; background: #101516; }
+#game .house-breeding-progress-panel > strong { color: #455a6a; font: 900 12px Arial, sans-serif; letter-spacing: .08em; text-align: center; }
+#game .house-breeding-progress-track { height: 13px; overflow: hidden; border: 1px solid #7e9099; border-radius: 8px; background: #26343b; }
+#game .house-breeding-progress-track span { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #4ca95d, #a5d55d); transition: width .3s ease; }
+#game .house-breeding-progress-panel p, #game .house-breeding-selectors p { margin: 0; color: #516370; font: 700 12px/1.5 Arial, sans-serif; }
+#game .house-breeding-selectors label { display: grid; gap: 7px; color: #455a6a; font: 900 10px Arial, sans-serif; letter-spacing: .07em; }
+#game .house-breeding-selectors select { width: 100%; min-height: 40px; padding: 0 10px; border: 1px solid #a6b4be; border-radius: 4px; background: #fff; color: #263644; font: 700 13px Arial, sans-serif; }
+#game .house-breeding-selectors select:disabled { background: #e1e5e7; color: #687781; }
+#game .house-breeding-shell > footer { align-items: center; background: #211c1c; }
+#game .house-breeding-shell > footer p { margin: 0; color: #ffe6af; font: 800 11px/1.4 Arial, sans-serif; }
+#game .house-breeding-shell > footer p.is-error { color: #ffb7b7; }
+#game .house-breeding-shell > footer > div { display: flex; flex-wrap: wrap; gap: 8px; }
+#game .house-breeding-shell > footer button { min-height: 38px; padding: 0 13px; border: 1px solid #851b22; border-radius: 4px; background: #c3262d; color: #fff; font: 900 10px Arial, sans-serif; }
+#game .house-breeding-shell > footer button:disabled { cursor: wait; opacity: .6; }
 @media (max-width: 700px) {
   #game .pokeimoveis-screen .pookpe-tabs { flex-basis: 100%; }
   #game .pokeimoveis-screen .pookpe-tabs button { min-width: 0; flex: 1 1 42%; }
@@ -2824,6 +2861,11 @@ body:has(#inventory-screen:not([hidden])) {
   #game .house-chest-columns { grid-template-columns: 1fr; }
   #game .house-chest-columns > section { min-height: 160px; }
   #game .house-chest-shell > footer { align-items: flex-start; flex-direction: column; }
+  #game .house-breeding-screen { padding: 8px; }
+  #game .house-breeding-content { grid-template-columns: 1fr; gap: 9px; padding: 10px; }
+  #game .house-breeding-progress-panel, #game .house-breeding-selectors { gap: 8px; padding: 10px; }
+  #game .house-breeding-machine-art { min-height: 120px; }
+  #game .house-breeding-shell > footer { align-items: flex-start; flex-direction: column; }
 }
 
 /* Clear group browser and dedicated group view. */

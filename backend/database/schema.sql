@@ -130,6 +130,18 @@ CREATE TABLE IF NOT EXISTS player_pokemons (
   box_number INTEGER NOT NULL DEFAULT 1 CHECK (box_number >= 1),
   box_position INTEGER NOT NULL DEFAULT 1 CHECK (box_position BETWEEN 1 AND 30),
   held_item TEXT NULL,
+  iv_hp INTEGER NOT NULL DEFAULT 0 CHECK (iv_hp BETWEEN 0 AND 31),
+  iv_attack INTEGER NOT NULL DEFAULT 0 CHECK (iv_attack BETWEEN 0 AND 31),
+  iv_defense INTEGER NOT NULL DEFAULT 0 CHECK (iv_defense BETWEEN 0 AND 31),
+  iv_sp_attack INTEGER NOT NULL DEFAULT 0 CHECK (iv_sp_attack BETWEEN 0 AND 31),
+  iv_sp_defense INTEGER NOT NULL DEFAULT 0 CHECK (iv_sp_defense BETWEEN 0 AND 31),
+  iv_speed INTEGER NOT NULL DEFAULT 0 CHECK (iv_speed BETWEEN 0 AND 31),
+  ev_hp INTEGER NOT NULL DEFAULT 0 CHECK (ev_hp BETWEEN 0 AND 252),
+  ev_attack INTEGER NOT NULL DEFAULT 0 CHECK (ev_attack BETWEEN 0 AND 252),
+  ev_defense INTEGER NOT NULL DEFAULT 0 CHECK (ev_defense BETWEEN 0 AND 252),
+  ev_sp_attack INTEGER NOT NULL DEFAULT 0 CHECK (ev_sp_attack BETWEEN 0 AND 252),
+  ev_sp_defense INTEGER NOT NULL DEFAULT 0 CHECK (ev_sp_defense BETWEEN 0 AND 252),
+  ev_speed INTEGER NOT NULL DEFAULT 0 CHECK (ev_speed BETWEEN 0 AND 252),
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (species_id) REFERENCES pokemon_species(id) ON DELETE RESTRICT ON UPDATE CASCADE
@@ -299,6 +311,18 @@ CREATE TABLE IF NOT EXISTS pokemon_evolutions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_pokemon_evolutions_from ON pokemon_evolutions(from_pokedex_number);
+
+CREATE TABLE IF NOT EXISTS trainer_house_breedings (
+  machine_id TEXT PRIMARY KEY REFERENCES trainer_house_furniture(id) ON DELETE CASCADE,
+  property_id TEXT NOT NULL REFERENCES trainer_houses(property_id) ON DELETE CASCADE,
+  parent1_id INTEGER NOT NULL REFERENCES player_pokemons(id) ON DELETE CASCADE,
+  parent2_id INTEGER NOT NULL REFERENCES player_pokemons(id) ON DELETE CASCADE,
+  child_species_id INTEGER NOT NULL REFERENCES pokemon_species(id) ON DELETE RESTRICT,
+  child_ivs TEXT NOT NULL,
+  started_at_ms INTEGER NOT NULL,
+  completes_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_house_breedings_property ON trainer_house_breedings(property_id);
 
 -- 9. Cache de consulta de cadeia evolutiva da PokéAPI (evita chamadas repetidas para espécies sem evolução por nível)
 CREATE TABLE IF NOT EXISTS pokemon_evolution_cache (

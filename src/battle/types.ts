@@ -40,6 +40,18 @@ export interface PlayerPokemon {
   sp_attack?: number;
   sp_defense?: number;
   speed: number;
+  iv_hp?: number;
+  iv_attack?: number;
+  iv_defense?: number;
+  iv_sp_attack?: number;
+  iv_sp_defense?: number;
+  iv_speed?: number;
+  ev_hp?: number;
+  ev_attack?: number;
+  ev_defense?: number;
+  ev_sp_attack?: number;
+  ev_sp_defense?: number;
+  ev_speed?: number;
   is_active: boolean;
   slot_position: number;
   held_item?: string | null;

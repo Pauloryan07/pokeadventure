@@ -14,6 +14,13 @@ export interface CalculatedStats {
   speed: number;
 }
 
+export interface PokemonGenetics {
+  iv_hp?: number; iv_attack?: number; iv_defense?: number;
+  iv_sp_attack?: number; iv_sp_defense?: number; iv_speed?: number;
+  ev_hp?: number; ev_attack?: number; ev_defense?: number;
+  ev_sp_attack?: number; ev_sp_defense?: number; ev_speed?: number;
+}
+
 /**
  * Curva Medium Fast da Gen 3 (FireRed):
  * EXP total acumulada para o início do nível L é L³ (nível 1 = 0, nível 5 = 125).
@@ -63,25 +70,27 @@ export function calculateExpGained(params: {
 }
 
 /**
- * Fórmula Pokémon FireRed (Gen 3) para os 6 atributos a partir dos Base Stats e do Level:
- * - HP: floor((2 * baseHP * level) / 100) + level + 10
- * - ATK, DEF, SPA, SPD, VEL: floor((2 * baseStat * level) / 100) + 5
+ * Fórmula Pokémon FireRed (Gen 3) para os 6 atributos usando Base Stats, IVs e EVs.
+ * HP soma nível + 10; os outros cinco atributos somam 5, sem aplicar natureza.
  */
 export function calculatePokemonStats(
   species: Pick<
     PokemonSpecies,
     'base_hp' | 'base_attack' | 'base_defense' | 'base_sp_attack' | 'base_sp_defense' | 'base_speed'
   >,
-  level: number
+  level: number,
+  genetics: PokemonGenetics = {},
 ): CalculatedStats {
   const safeLevel = Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, Math.floor(level)));
+  const stat = (base: number, iv: number | undefined, ev: number | undefined, hp = false) =>
+    Math.floor(((2 * base + Math.max(0, Math.min(31, Math.floor(iv ?? 0))) + Math.floor(Math.max(0, Math.min(252, Math.floor(ev ?? 0))) / 4)) * safeLevel) / 100) + (hp ? safeLevel + 10 : 5);
 
-  const max_hp = Math.floor((2 * species.base_hp * safeLevel) / 100) + safeLevel + 10;
-  const attack = Math.floor((2 * species.base_attack * safeLevel) / 100) + 5;
-  const defense = Math.floor((2 * species.base_defense * safeLevel) / 100) + 5;
-  const sp_attack = Math.floor((2 * species.base_sp_attack * safeLevel) / 100) + 5;
-  const sp_defense = Math.floor((2 * species.base_sp_defense * safeLevel) / 100) + 5;
-  const speed = Math.floor((2 * species.base_speed * safeLevel) / 100) + 5;
+  const max_hp = stat(species.base_hp, genetics.iv_hp, genetics.ev_hp, true);
+  const attack = stat(species.base_attack, genetics.iv_attack, genetics.ev_attack);
+  const defense = stat(species.base_defense, genetics.iv_defense, genetics.ev_defense);
+  const sp_attack = stat(species.base_sp_attack, genetics.iv_sp_attack, genetics.ev_sp_attack);
+  const sp_defense = stat(species.base_sp_defense, genetics.iv_sp_defense, genetics.ev_sp_defense);
+  const speed = stat(species.base_speed, genetics.iv_speed, genetics.ev_speed);
 
   return { max_hp, attack, defense, sp_attack, sp_defense, speed };
 }
@@ -96,6 +105,7 @@ export function applyExperienceGain(params: {
   currentExp: number;
   currentHp: number;
   expGained: number;
+  genetics?: PokemonGenetics;
 }): {
   levelBefore: number;
   levelAfter: number;
@@ -120,8 +130,8 @@ export function applyExperienceGain(params: {
     levelAfter++;
   }
 
-  const oldStats = calculatePokemonStats(params.species, levelBefore);
-  const newStats = calculatePokemonStats(params.species, levelAfter);
+  const oldStats = calculatePokemonStats(params.species, levelBefore, params.genetics);
+  const newStats = calculatePokemonStats(params.species, levelAfter, params.genetics);
 
   const statGains: StatGains = {
     max_hp: Math.max(0, newStats.max_hp - oldStats.max_hp),

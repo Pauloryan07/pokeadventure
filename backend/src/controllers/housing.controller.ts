@@ -77,6 +77,22 @@ export class HousingController {
     try { const id = z.string().uuid().parse(req.params.id); const input = z.object({ propertyId: propertyIdSchema, x: z.number().int(), y: z.number().int() }).parse(req.body ?? {}); res.json(await housingService.placeFurniture(req.auth!.trainerId, input.propertyId, id, input.x, input.y)); }
     catch (error) { next(error); }
   }
+  async healAtHome(req: Request, res: Response, next: NextFunction) {
+    try { const id = z.string().uuid().parse(req.params.id); const input = z.object({ propertyId: propertyIdSchema }).parse(req.body ?? {}); res.json(await housingService.healAtHome(req.auth!.trainerId, input.propertyId, id)); }
+    catch (error) { next(error); }
+  }
+  async breedingStatus(req: Request, res: Response, next: NextFunction) {
+    try { const input = z.object({ propertyId: propertyIdSchema, furnitureId: z.string().uuid() }).parse(req.query); res.json(await housingService.breedingStatus(req.auth!.trainerId, input.propertyId, input.furnitureId)); }
+    catch (error) { next(error); }
+  }
+  async startBreeding(req: Request, res: Response, next: NextFunction) {
+    try { const id = z.string().uuid().parse(req.params.id); const input = z.object({ propertyId: propertyIdSchema, parent1Id: z.number().int().positive(), parent2Id: z.number().int().positive() }).parse(req.body ?? {}); res.status(201).json(await housingService.startBreeding(req.auth!.trainerId, input.propertyId, id, input.parent1Id, input.parent2Id)); }
+    catch (error) { next(error); }
+  }
+  async collectBreeding(req: Request, res: Response, next: NextFunction) {
+    try { const id = z.string().uuid().parse(req.params.id); const input = z.object({ propertyId: propertyIdSchema }).parse(req.body ?? {}); res.json(await housingService.collectBreeding(req.auth!.trainerId, input.propertyId, id)); }
+    catch (error) { next(error); }
+  }
   async visitors(req: Request, res: Response, next: NextFunction) {
     try { const propertyId = propertyIdSchema.parse(req.query.propertyId); res.json(await housingService.visitors(req.auth!.trainerId, propertyId)); }
     catch (error) { next(error); }

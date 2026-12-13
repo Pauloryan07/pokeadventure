@@ -21,6 +21,7 @@ import {
   type HouseListing,
   type HouseFurniture,
   type HouseFurnitureCatalogItem,
+  type HouseBreedingStatus,
   type HouseChestItem,
   type HouseVisitor,
   type PokemonStorageState,
@@ -471,6 +472,14 @@ class RouteScene extends Phaser.Scene {
   private houseChestItems: HouseChestItem[] = [];
   private houseChestInventory: InventoryItem[] = [];
   private houseChestCapacity = 10;
+  private houseBreedingOpen = false;
+  private houseBreedingFurnitureId: string | null = null;
+  private houseBreedingBusy = false;
+  private houseBreedingPolling = false;
+  private houseBreedingParents: PlayerPokemon[] = [];
+  private houseBreedingStatus: HouseBreedingStatus = { active: false, progress: 0, spriteIndex: 0, ready: false, remainingMs: 0, parentIds: null, offspringSpeciesId: null, startedAtMs: null, completesAtMs: null };
+  private houseBreedingPollTimer?: number;
+  private nextBreedingVisualUpdateAt = 0;
   private storageDrag: { id: number; source: 'team' | 'box'; pointerId: number; x: number; y: number; active: boolean } | null = null;
   private suppressStorageClick = false;
   private inventoryTab: InventoryTab = 'profile';
@@ -499,6 +508,7 @@ class RouteScene extends Phaser.Scene {
   private pokecenterHandles?: PokecenterInteriorHandles;
   private healConfirmBox?: Phaser.GameObjects.Container;
   private healConfirmChoice: 'YES' | 'NO' = 'YES';
+  private healConfirmHouseMachine: { propertyId: string; furnitureId: string } | null = null;
   private pokecenterHealing = false;
   private labBeacon?: Phaser.GameObjects.Container;
   private lastNoStarterNotice = 0;
@@ -558,6 +568,8 @@ class RouteScene extends Phaser.Scene {
     this.load.image('hoenn-overworld', '/assets/gracidea/tileset.png');
     this.load.image('nurse-joy-source', '/assets/characters/nurse-joy-sheet.png');
     this.load.image('house-furniture-atlas', '/assets/housing/furniture-atlas.png');
+    this.load.image('healing-machine-reference', '/assets/housing/healing-machine-reference.png');
+    this.load.image('breeding-machine-reference', '/assets/housing/breeding-machine-reference.png');
     for (const [id, location] of Object.entries(LOCATIONS)) {
       this.load.tilemapTiledJSON(`map-${id}`, `/assets/gracidea/hoenn/${location.file}.json`);
     }
@@ -580,6 +592,8 @@ class RouteScene extends Phaser.Scene {
 
   create() {
     this.registerHouseFurnitureFrames();
+    this.registerHouseHealingMachineTexture();
+    this.registerHouseBreedingMachineFrames();
     this.battleOverlay = new BattleArena('battle-root');
     this.cameras.main.setBackgroundColor('#3b8233');
     this.scale.on('resize', () => this.updateMapZoom());
@@ -614,7 +628,7 @@ class RouteScene extends Phaser.Scene {
         this.runStateLabel.setText(`CORRIDA ${this.runningToggle ? 'ON' : 'OFF'}`);
       });
       this.input.keyboard.on('keydown-SPACE', (event: KeyboardEvent) => {
-        if (event.repeat || document.querySelector('.bag-discard-overlay') || this.isTextEntry(event.target)) return;
+        if (event.repeat || document.querySelector('.bag-discard-overlay') || this.houseBreedingOpen || this.houseChestOpen || this.isTextEntry(event.target)) return;
         this.interact();
       });
       for (const key of ['LEFT', 'RIGHT', 'A', 'D']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
@@ -623,7 +637,7 @@ class RouteScene extends Phaser.Scene {
         this.updateHealConfirmVisual();
       });
       this.input.keyboard.on('keydown-ENTER', (event: KeyboardEvent) => {
-        if (event.repeat || this.isTextEntry(event.target) || this.houseChestOpen) return;
+        if (event.repeat || this.isTextEntry(event.target) || this.houseChestOpen || this.houseBreedingOpen) return;
         if (this.healConfirmBox) { this.resolveHealConfirmChoice(); return; }
         if (this.inBuildingInterior && this.currentPropertyId) this.interact();
       });
@@ -654,6 +668,7 @@ class RouteScene extends Phaser.Scene {
           return;
         }
         if (this.storageOpen) { this.closePokemonStorage(); return; }
+        if (this.houseBreedingOpen) { this.closeHouseBreeding(); return; }
         if (this.houseChestOpen) { this.closeHouseChest(); return; }
         if (this.healConfirmBox) { this.closeHealConfirmDialog(true); return; }
         if (this.starterModalOpen) { this.closeStarterModal(); return; }
@@ -755,6 +770,15 @@ class RouteScene extends Phaser.Scene {
       if (button.dataset.chestAction === 'deposit') void this.transferChestItem('deposit', Number(button.dataset.inventoryItemId), count);
       if (button.dataset.chestAction === 'withdraw') void this.transferChestItem('withdraw', Number(button.dataset.chestItemId), count);
     });
+    document.getElementById('house-breeding-close')?.addEventListener('click', () => this.closeHouseBreeding());
+    document.getElementById('house-breeding-start')?.addEventListener('click', () => void this.startHouseBreeding());
+    document.getElementById('house-breeding-collect')?.addEventListener('click', () => void this.collectHouseBreeding());
+    const houseBreedingScreen = document.getElementById('house-breeding-screen');
+    houseBreedingScreen?.addEventListener('click', (event) => {
+      if (event.target === houseBreedingScreen) this.closeHouseBreeding();
+    });
+    document.getElementById('house-breeding-father')?.addEventListener('change', () => this.renderHouseBreeding());
+    document.getElementById('house-breeding-mother')?.addEventListener('change', () => this.renderHouseBreeding());
     this.partyGrid = document.getElementById('party-grid') ?? undefined;
     this.partyGrid?.addEventListener('click', (event) => {
       const slot = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-party-pokemon-id]');
@@ -1194,9 +1218,14 @@ class RouteScene extends Phaser.Scene {
       if (status) status.textContent = '';
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Não foi possível validar sua sessão.';
-      if (message.includes('(401)')) authApi.clearSession();
       const status = document.getElementById('auth-status');
-      if (status) status.textContent = message.includes('(401)') ? 'Sua sessão expirou. Entre novamente.' : message;
+      if (message.includes('(401)')) {
+        authApi.clearSession();
+        if (status) status.textContent = 'Sua sessão expirou. Entre novamente.';
+      } else {
+        console.error('[Auth] Não foi possível verificar a sessão salva.', err);
+        if (status) status.textContent = '';
+      }
     } finally {
       this.accountReady = true;
       if (this.introFinished) this.showAccountLanding();
@@ -3027,6 +3056,160 @@ class RouteScene extends Phaser.Scene {
     }
   }
 
+  private async openHouseBreeding(machine: HouseFurniture) {
+    if (!this.currentPropertyId || this.houseBreedingBusy) return;
+    const screen = document.getElementById('house-breeding-screen');
+    if (!screen) return;
+    this.stopPlayer();
+    this.resetMovementKeys();
+    this.houseBreedingFurnitureId = machine.id;
+    this.houseBreedingOpen = true;
+    this.houseBreedingStatus = { active: false, progress: 0, spriteIndex: 0, ready: false, remainingMs: 0, parentIds: null, offspringSpeciesId: null, startedAtMs: null, completesAtMs: null };
+    screen.hidden = false;
+    const [storage] = await Promise.all([
+      battleApi.getPokemonStorage().catch(() => ({ team: [...this.playerTeam], stored: [] })),
+      this.refreshHouseBreedingStatus(),
+    ]);
+    if (!this.houseBreedingOpen || this.houseBreedingFurnitureId !== machine.id) return;
+    this.houseBreedingParents = [...storage.team, ...storage.stored];
+    this.renderHouseBreeding();
+    this.houseBreedingPollTimer = window.setInterval(() => void this.refreshHouseBreedingStatus(), 1000);
+    if (this.houseBreedingStatus.active) this.setHouseBreedingStatus(this.houseBreedingStatus.ready ? 'O filhote está pronto para sair do ovo.' : `Ovo chocando · ${Math.ceil(this.houseBreedingStatus.remainingMs / 1000)}s restantes.`);
+    else this.setHouseBreedingStatus('Escolha um macho e uma fêmea para cruzar.');
+  }
+
+  private closeHouseBreeding() {
+    const screen = document.getElementById('house-breeding-screen');
+    if (!this.houseBreedingOpen || !screen) return;
+    screen.hidden = true;
+    this.houseBreedingOpen = false;
+    this.houseBreedingFurnitureId = null;
+    this.houseBreedingBusy = false;
+    this.houseBreedingParents = [];
+    if (this.houseBreedingPollTimer !== undefined) window.clearInterval(this.houseBreedingPollTimer);
+    this.houseBreedingPollTimer = undefined;
+    this.resetMovementKeys();
+  }
+
+  private setHouseBreedingStatus(message: string, isError = false) {
+    const status = document.getElementById('house-breeding-status');
+    if (!status) return;
+    status.textContent = message;
+    status.classList.toggle('is-error', isError);
+  }
+
+  private async refreshHouseBreedingStatus() {
+    const propertyId = this.currentPropertyId;
+    const furnitureId = this.houseBreedingFurnitureId;
+    if (!propertyId || !furnitureId || this.houseBreedingPolling) return;
+    this.houseBreedingPolling = true;
+    try {
+      const status = await housesApi.breedingStatus(propertyId, furnitureId);
+      this.houseBreedingStatus = status;
+      this.currentHouseFurniture = this.currentHouseFurniture.map((item) => item.id === furnitureId
+        ? { ...item, breeding_started_at_ms: status.startedAtMs, breeding_completes_at_ms: status.completesAtMs }
+        : item);
+      this.updateBreedingMachineImage(furnitureId, status.spriteIndex);
+      if (this.houseBreedingOpen) {
+        this.renderHouseBreeding();
+        if (status.active && !this.houseBreedingBusy) this.setHouseBreedingStatus(status.ready ? 'O filhote está pronto para sair do ovo.' : `Ovo chocando · ${Math.ceil(status.remainingMs / 1000)}s restantes.`);
+      }
+    } catch (error) {
+      if (this.houseBreedingOpen) this.setHouseBreedingStatus(error instanceof Error ? error.message : 'Não foi possível consultar o ovo.', true);
+    } finally {
+      this.houseBreedingPolling = false;
+    }
+  }
+
+  private renderHouseBreeding() {
+    const father = document.getElementById('house-breeding-father') as HTMLSelectElement | null;
+    const mother = document.getElementById('house-breeding-mother') as HTMLSelectElement | null;
+    const start = document.getElementById('house-breeding-start') as HTMLButtonElement | null;
+    const collect = document.getElementById('house-breeding-collect') as HTMLButtonElement | null;
+    if (!father || !mother || !start || !collect) return;
+    const selectedFather = father.value;
+    const selectedMother = mother.value;
+    const optionHtml = (pokemon: PlayerPokemon) => {
+      const ivs = ['hp', 'attack', 'defense', 'sp_attack', 'sp_defense', 'speed'].map((key) => pokemon[`iv_${key}` as keyof PlayerPokemon] ?? 0).join('/');
+      const evs = ['hp', 'attack', 'defense', 'sp_attack', 'sp_defense', 'speed'].map((key) => pokemon[`ev_${key}` as keyof PlayerPokemon] ?? 0).join('/');
+      return `<option value="${pokemon.id}">${this.escapePokegramHtml(pokemon.nickname || pokemon.species.name)} · Nv. ${pokemon.level} · IV ${ivs} · EV ${evs}</option>`;
+    };
+    const males = this.houseBreedingParents.filter((pokemon) => pokemon.gender === 'M');
+    const females = this.houseBreedingParents.filter((pokemon) => pokemon.gender === 'F');
+    father.innerHTML = `<option value="">${males.length ? 'Escolha o pai' : 'Nenhum macho disponível'}</option>${males.map(optionHtml).join('')}`;
+    mother.innerHTML = `<option value="">${females.length ? 'Escolha a mãe' : 'Nenhuma fêmea disponível'}</option>${females.map(optionHtml).join('')}`;
+    if ([...father.options].some((option) => option.value === selectedFather)) father.value = selectedFather;
+    if ([...mother.options].some((option) => option.value === selectedMother)) mother.value = selectedMother;
+
+    const status = this.houseBreedingStatus;
+    if (status.active && status.parentIds) {
+      father.value = String(status.parentIds[0]);
+      mother.value = String(status.parentIds[1]);
+    }
+    const active = status.active;
+    const ready = active && status.ready;
+    father.disabled = active || this.houseBreedingBusy;
+    mother.disabled = active || this.houseBreedingBusy;
+    start.disabled = this.houseBreedingBusy || active || !father.value || !mother.value || father.value === mother.value;
+    collect.hidden = !ready;
+    collect.disabled = this.houseBreedingBusy;
+    const sprite = document.querySelector<HTMLElement>('#house-breeding-machine-art .house-breeding-machine-sprite');
+    if (sprite) sprite.dataset.spriteIndex = String(status.spriteIndex);
+    const progressLabel = document.getElementById('house-breeding-progress-label');
+    const progressBar = document.getElementById('house-breeding-progress-bar') as HTMLElement | null;
+    const progressCopy = document.getElementById('house-breeding-progress-copy');
+    if (progressLabel) progressLabel.textContent = !active ? 'SEM OVO' : ready ? 'OVO PRONTO · 100%' : `OVO EM FORMAÇÃO · ${status.progress}%`;
+    if (progressBar) progressBar.style.width = `${active ? status.progress : 0}%`;
+    if (progressCopy) progressCopy.textContent = !active
+      ? 'Selecione um macho e uma fêmea para começar.'
+      : ready ? 'O filhote já pode sair do ovo.' : `Ovo chocando · ${Math.ceil(status.remainingMs / 1000)}s restantes.`;
+  }
+
+  private async startHouseBreeding() {
+    const propertyId = this.currentPropertyId;
+    const furnitureId = this.houseBreedingFurnitureId;
+    const fatherId = Number((document.getElementById('house-breeding-father') as HTMLSelectElement | null)?.value);
+    const motherId = Number((document.getElementById('house-breeding-mother') as HTMLSelectElement | null)?.value);
+    if (!propertyId || !furnitureId || !fatherId || !motherId || fatherId === motherId || this.houseBreedingBusy) return;
+    this.houseBreedingBusy = true;
+    this.renderHouseBreeding();
+    this.setHouseBreedingStatus('Iniciando o cruzamento…');
+    try {
+      const result = await housesApi.startBreeding(propertyId, furnitureId, fatherId, motherId);
+      this.houseBreedingStatus = result;
+      this.setHouseBreedingStatus(result.message);
+      await this.refreshHouseBreedingStatus();
+    } catch (error) {
+      this.setHouseBreedingStatus(error instanceof Error ? error.message : 'Não foi possível iniciar o cruzamento.', true);
+    } finally {
+      this.houseBreedingBusy = false;
+      this.renderHouseBreeding();
+    }
+  }
+
+  private async collectHouseBreeding() {
+    const propertyId = this.currentPropertyId;
+    const furnitureId = this.houseBreedingFurnitureId;
+    if (!propertyId || !furnitureId || !this.houseBreedingStatus.ready || this.houseBreedingBusy) return;
+    this.houseBreedingBusy = true;
+    this.renderHouseBreeding();
+    this.setHouseBreedingStatus('Retirando o filhote…');
+    try {
+      const result = await housesApi.collectBreeding(propertyId, furnitureId);
+      await this.refreshPartyIndicator();
+      this.houseBreedingParents = [...this.houseBreedingParents.filter((pokemon) => pokemon.id !== result.pokemon.id), result.pokemon];
+      const genes = ['hp', 'attack', 'defense', 'sp_attack', 'sp_defense', 'speed'];
+      const ivs = genes.map((key) => result.pokemon[`iv_${key}` as keyof PlayerPokemon] ?? 0).join('/');
+      this.setHouseBreedingStatus(`${result.message} · IV ${ivs} · EV 0/0/0/0/0/0`);
+      await this.refreshHouseBreedingStatus();
+    } catch (error) {
+      this.setHouseBreedingStatus(error instanceof Error ? error.message : 'Não foi possível retirar o filhote.', true);
+    } finally {
+      this.houseBreedingBusy = false;
+      this.renderHouseBreeding();
+    }
+  }
+
   private closeHouseChest() {
     const screen = document.getElementById('house-chest-screen');
     if (!this.houseChestOpen || !screen) return;
@@ -3227,9 +3410,8 @@ class RouteScene extends Phaser.Scene {
 
   private renderHouseFurnitureIcon(itemKey: string) {
     if (itemKey === 'poke-pc') return '<span class="house-pc-icon" aria-hidden="true"><i></i><b></b><em></em></span>';
-    const external = itemKey === 'breeding-machine' ? '/assets/housing/breeding-machine-reference.png'
-      : itemKey === 'healing-machine' ? '/assets/housing/healing-machine-reference.png' : null;
-    if (external) return `<img src="${external}" alt="" />`;
+    if (itemKey === 'healing-machine') return '<span class="house-healing-machine-sprite" aria-hidden="true"></span>';
+    if (itemKey === 'breeding-machine') return '<span class="house-breeding-machine-sprite" data-sprite-index="0" aria-hidden="true"></span>';
     const positions: Record<string, string> = {
       'small-chest': '-21px -44px', 'large-chest': '-165px -28px',
       'single-bed-green': '-27px -127px', 'single-bed-blue': '-181px -127px',
@@ -3242,10 +3424,8 @@ class RouteScene extends Phaser.Scene {
 
   private renderHouseFurniturePreview(item: HouseFurnitureCatalogItem) {
     if (item.key === 'poke-pc') return '<div class="pokeimoveis-product-art is-house-pc"><span class="house-pc-icon" aria-hidden="true"><i></i><b></b><em></em></span></div>';
-    const external = item.key === 'breeding-machine' ? '/assets/housing/breeding-machine-reference.png'
-      : item.key === 'healing-machine' ? '/assets/housing/healing-machine-reference.png'
-        : null;
-    if (external) return `<div class="pokeimoveis-product-art is-reference"><img src="${external}" alt="" loading="lazy" /></div>`;
+    if (item.key === 'healing-machine') return '<div class="pokeimoveis-product-art is-healing-machine"><span class="house-healing-machine-sprite" aria-hidden="true"></span></div>';
+    if (item.key === 'breeding-machine') return '<div class="pokeimoveis-product-art is-breeding-machine"><span class="house-breeding-machine-sprite" data-sprite-index="0" aria-hidden="true"></span></div>';
     const positions: Record<string, string> = {
       'small-chest': '-25px -35px', 'large-chest': '-168px -35px',
       'single-bed-green': '-30px -128px', 'single-bed-blue': '-183px -128px',
@@ -3795,8 +3975,9 @@ class RouteScene extends Phaser.Scene {
     this.player = this.add.container(x, y + TILE / 2, [outerShadow, innerShadow, figure]).setDepth(5);
   }
 
-  update() {
-    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pokecellOpen || this.inventoryOpen || this.storageOpen || this.houseChestOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
+  update(time: number) {
+    this.updateBreedingMachineVisuals(time);
+    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pokecellOpen || this.inventoryOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
     if (this.waitForMovementRelease) {
       if (this.isMovementKeyDown()) return;
       this.waitForMovementRelease = false;
@@ -4352,7 +4533,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private interact() {
-    if (this.changingMap || !this.gameStarted || this.menuOpen || this.starterModalOpen || this.storageOpen || this.houseChestOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.battleOpen || this.battleOverlay.isOpen()) return;
+    if (this.changingMap || !this.gameStarted || this.menuOpen || this.starterModalOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.battleOpen || this.battleOverlay.isOpen()) return;
     if (this.healConfirmBox) {
       this.resolveHealConfirmChoice();
       return;
@@ -4519,9 +4700,21 @@ class RouteScene extends Phaser.Scene {
           && item.grid_x !== null && item.grid_y !== null
           && frontX >= item.grid_x && frontX < item.grid_x + houseFurnitureWidth(item.item_key)
           && frontY === item.grid_y);
-        if (facingHouseChest) void this.openHouseChest(facingHouseChest);
+        const facingHealingMachine = this.currentHouseFurniture.find((item) => item.item_key === 'healing-machine'
+          && item.grid_x === frontX && item.grid_y === frontY);
+        const facingBreedingMachine = this.currentHouseFurniture.find((item) => item.item_key === 'breeding-machine'
+          && item.grid_x === frontX && item.grid_y === frontY);
+        if (facingHealingMachine && this.currentPropertyId) {
+          if (!this.hasStarter()) {
+            this.showMessage('MÁQUINA DE CURA', 'Você ainda não tem Pokémon no time para recuperar.');
+          } else {
+            this.showHealConfirmDialog({ propertyId: this.currentPropertyId, furnitureId: facingHealingMachine.id });
+          }
+        }
+        else if (facingHouseChest) void this.openHouseChest(facingHouseChest);
+        else if (facingBreedingMachine) void this.openHouseBreeding(facingBreedingMachine);
         else if (facingHousePc) void this.openPokemonStorage();
-        else this.showMessage('CASA PARTICULAR', 'Fique diante de um baú ou do PC e aperte Enter ou Espaço para usar. Desça pelo tapete ao sul para sair.');
+        else this.showMessage('CASA PARTICULAR', 'Fique diante da máquina de breeding, da máquina de cura, de um baú ou do PC e aperte Enter ou Espaço para usar. Desça pelo tapete ao sul para sair.');
       }
       else if (this.gridY >= 6 && this.gridX === Math.floor(INTERIOR.width / 2)) this.exitBuilding();
       else if (this.currentInteriorTitle === 'POKÉ LOJA' && this.gridY <= 7) {
@@ -4871,6 +5064,87 @@ class RouteScene extends Phaser.Scene {
     }
   }
 
+  private registerHouseHealingMachineTexture() {
+    const textureKey = 'house-healing-machine';
+    if (this.textures.exists(textureKey)) return;
+    const reference = this.textures.get('healing-machine-reference')?.getSourceImage() as HTMLImageElement | undefined;
+    if (!reference) return;
+
+    const source = { x: 53, y: 257, width: 324, height: 414 };
+    const texture = this.textures.createCanvas(textureKey, source.width, source.height);
+    if (!texture) return;
+    const context = texture.getContext();
+    context.imageSmoothingEnabled = false;
+    context.drawImage(reference, source.x, source.y, source.width, source.height, 0, 0, source.width, source.height);
+
+    // O sprite de referência usa preto sólido atrás da máquina; remova só o preto
+    // puro para manter o contorno escuro do pixel art ao desenhar no quarto.
+    const pixels = context.getImageData(0, 0, source.width, source.height);
+    for (let index = 0; index < pixels.data.length; index += 4) {
+      if (pixels.data[index] <= 3 && pixels.data[index + 1] <= 3 && pixels.data[index + 2] <= 3) pixels.data[index + 3] = 0;
+    }
+    context.putImageData(pixels, 0, 0);
+    texture.refresh();
+    document.documentElement.style.setProperty('--house-healing-machine-image', `url("${texture.getCanvas().toDataURL('image/png')}")`);
+  }
+
+  private registerHouseBreedingMachineFrames() {
+    const reference = this.textures.get('breeding-machine-reference')?.getSourceImage() as HTMLImageElement | undefined;
+    if (!reference) return;
+    const frames = [
+      { x: 29, y: 242, width: 292, height: 390 },
+      { x: 326, y: 242, width: 292, height: 390 },
+      { x: 623, y: 242, width: 292, height: 390 },
+      { x: 919, y: 242, width: 293, height: 390 },
+      { x: 1215, y: 242, width: 294, height: 390 },
+    ];
+    frames.forEach((source, index) => {
+      const textureKey = `house-breeding-machine-${index}`;
+      if (!this.textures.exists(textureKey)) {
+        const texture = this.textures.createCanvas(textureKey, source.width, source.height);
+        if (!texture) return;
+        const context = texture.getContext();
+        context.imageSmoothingEnabled = false;
+        context.drawImage(reference, source.x, source.y, source.width, source.height, 0, 0, source.width, source.height);
+        const pixels = context.getImageData(0, 0, source.width, source.height);
+        for (let pixel = 0; pixel < pixels.data.length; pixel += 4) {
+          // The reference sheet's backdrop is dark purple-black (#050306), not
+          // absolute black. Remove that narrow color range while keeping the
+          // machine's pixel outline, which starts above these values.
+          if (pixels.data[pixel] <= 10 && pixels.data[pixel + 1] <= 8 && pixels.data[pixel + 2] <= 10) pixels.data[pixel + 3] = 0;
+        }
+        context.putImageData(pixels, 0, 0);
+        texture.refresh();
+      }
+      const canvas = this.textures.get(textureKey)?.getSourceImage() as HTMLCanvasElement | undefined;
+      if (canvas) document.documentElement.style.setProperty(`--house-breeding-machine-image-${index}`, `url("${canvas.toDataURL('image/png')}")`);
+    });
+  }
+
+  private breedingMachineSpriteIndex(item: HouseFurniture, now = Date.now()) {
+    if (item.breeding_started_at_ms === null || item.breeding_started_at_ms === undefined
+      || item.breeding_completes_at_ms === null || item.breeding_completes_at_ms === undefined) return 0;
+    const started = Number(item.breeding_started_at_ms);
+    const completes = Number(item.breeding_completes_at_ms);
+    const progress = Math.max(0, Math.min(100, ((now - started) / Math.max(1, completes - started)) * 100));
+    return progress >= 100 ? 4 : progress >= 80 ? 3 : progress >= 50 ? 2 : 1;
+  }
+
+  private updateBreedingMachineImage(furnitureId: string, spriteIndex: number) {
+    const image = this.frontierInterior?.getByName(furnitureId);
+    if (image instanceof Phaser.GameObjects.Image) image.setTexture(`house-breeding-machine-${spriteIndex}`);
+  }
+
+  private updateBreedingMachineVisuals(time: number) {
+    if (time < this.nextBreedingVisualUpdateAt) return;
+    this.nextBreedingVisualUpdateAt = time + 700;
+    for (const item of this.currentHouseFurniture) {
+      if (item.item_key === 'breeding-machine' && item.grid_x !== null && item.grid_y !== null) {
+        this.updateBreedingMachineImage(item.id, this.breedingMachineSpriteIndex(item));
+      }
+    }
+  }
+
   private houseFurnitureFrame(itemKey: string) {
     const frames: Record<string, string> = {
       'small-chest': 'small-chest', 'large-chest': 'large-chest',
@@ -4941,6 +5215,15 @@ class RouteScene extends Phaser.Scene {
         const pcWidth = TILE * 2 - 12 * (TILE / 48);
         drawPokemonPc(pc, fx + (TILE * 2 - pcWidth) / 2, fy + TILE - TILE * 1.65, TILE);
         furnitureDepth.push({ x: fx, bottom: fy + TILE, object: pc });
+      } else if (item.item_key === 'healing-machine' && this.textures.exists('house-healing-machine')) {
+        const machine = this.add.image(fx + TILE / 2, fy + TILE, 'house-healing-machine')
+          .setDisplaySize(TILE * 0.9, TILE * 1.25).setOrigin(0.5, 1).setName(item.id);
+        furnitureDepth.push({ x: fx, bottom: fy + TILE, object: machine });
+      } else if (item.item_key === 'breeding-machine' && this.textures.exists(`house-breeding-machine-${this.breedingMachineSpriteIndex(item)}`)) {
+        const spriteIndex = this.breedingMachineSpriteIndex(item);
+        const machine = this.add.image(fx + TILE / 2, fy + TILE, `house-breeding-machine-${spriteIndex}`)
+          .setDisplaySize(TILE * 1.125, TILE * 1.5).setOrigin(0.5, 1).setName(item.id);
+        furnitureDepth.push({ x: fx, bottom: fy + TILE, object: machine });
       } else {
         const frame = this.houseFurnitureFrame(item.item_key);
         if (!frame || !this.textures.get('house-furniture-atlas').has(frame)) continue;
@@ -5008,10 +5291,15 @@ class RouteScene extends Phaser.Scene {
     this.updateLocationLabel();
   }
 
-  private showHealConfirmDialog() {
+  private showHealConfirmDialog(houseMachine: { propertyId: string; furnitureId: string } | null = null) {
     if (this.healConfirmBox || this.pokecenterHealing) return;
     this.stopPlayer();
     this.healConfirmChoice = 'YES';
+    this.healConfirmHouseMachine = houseMachine;
+    const title = houseMachine ? 'MÁQUINA DE CURA · SUA CASA' : 'ENFERMEIRA JOY · CENTRO POKÉMON';
+    const description = houseMachine
+      ? 'A máquina vai recuperar toda a sua equipe gratuitamente. Deseja continuar?'
+      : `A cura completa custa ₽ ${new Intl.NumberFormat('pt-BR').format(POKECENTER_HEAL_COST)}. Deseja recuperar todos os Pokémon do seu time?`;
 
     const { width: viewWidth, height: viewHeight } = this.getHudViewport();
     const panelWidth = Math.min(900, viewWidth - 40);
@@ -5025,7 +5313,7 @@ class RouteScene extends Phaser.Scene {
         .setStrokeStyle(2, 0xf26f68)
     );
     box.add(
-      this.add.text(panelLeft + 34, panelBottom - 102, 'ENFERMEIRA JOY · CENTRO POKÉMON', {
+      this.add.text(panelLeft + 34, panelBottom - 102, title, {
         fontFamily: 'monospace',
         fontSize: '14px',
         fontStyle: 'bold',
@@ -5036,7 +5324,7 @@ class RouteScene extends Phaser.Scene {
       this.add.text(
         panelLeft + 34,
         panelBottom - 80,
-        `A cura completa custa ₽ ${new Intl.NumberFormat('pt-BR').format(POKECENTER_HEAL_COST)}. Deseja recuperar todos os Pokémon do seu time?`,
+        description,
         {
           fontFamily: 'sans-serif',
           fontSize: '17px',
@@ -5122,32 +5410,37 @@ class RouteScene extends Phaser.Scene {
   }
 
   private closeHealConfirmDialog(showFarewell = false) {
+    const houseMachine = this.healConfirmHouseMachine;
+    this.healConfirmHouseMachine = null;
     this.healConfirmBox?.destroy(true);
     this.healConfirmBox = undefined;
     if (showFarewell) {
       this.showMessage(
-        'ENFERMEIRA JOY · CENTRO POKÉMON',
-        'Tudo bem! Volte sempre que seus Pokémon precisarem descansar.'
+        houseMachine ? 'MÁQUINA DE CURA · SUA CASA' : 'ENFERMEIRA JOY · CENTRO POKÉMON',
+        houseMachine ? 'Tudo bem. A máquina fica disponível quando sua equipe precisar.' : 'Tudo bem! Volte sempre que seus Pokémon precisarem descansar.'
       );
     }
   }
 
   private resolveHealConfirmChoice() {
     const choice = this.healConfirmChoice;
+    const houseMachine = this.healConfirmHouseMachine;
     this.closeHealConfirmDialog(false);
     if (choice === 'NO') {
       this.showMessage(
-        'ENFERMEIRA JOY · CENTRO POKÉMON',
-        'Tudo bem! Volte sempre que seus Pokémon precisarem descansar.'
+        houseMachine ? 'MÁQUINA DE CURA · SUA CASA' : 'ENFERMEIRA JOY · CENTRO POKÉMON',
+        houseMachine ? 'Tudo bem. A máquina fica disponível quando sua equipe precisar.' : 'Tudo bem! Volte sempre que seus Pokémon precisarem descansar.'
       );
       return;
     }
-    void this.executePokecenterHeal();
+    void this.executePokecenterHeal(houseMachine);
   }
 
-  private async executePokecenterHeal() {
+  private async executePokecenterHeal(houseMachine: { propertyId: string; furnitureId: string } | null = null) {
     if (this.pokecenterHealing) return;
-    if (this.money < POKECENTER_HEAL_COST) {
+    const isHomeMachine = Boolean(houseMachine);
+    const healerName = isHomeMachine ? 'MÁQUINA DE CURA · SUA CASA' : 'ENFERMEIRA JOY · CENTRO POKÉMON';
+    if (!isHomeMachine && this.money < POKECENTER_HEAL_COST) {
       this.showMessage(
         'ENFERMEIRA JOY · SALDO INSUFICIENTE',
         `A cura custa ₽ ${new Intl.NumberFormat('pt-BR').format(POKECENTER_HEAL_COST)}. Você precisa de mais dinheiro para recuperar seu time.`
@@ -5156,6 +5449,19 @@ class RouteScene extends Phaser.Scene {
     }
     this.pokecenterHealing = true;
     const healingMusicFinished = this.startHealingMusic();
+    const machineSprite = houseMachine
+      ? this.frontierInterior?.getByName(houseMachine.furnitureId) as Phaser.GameObjects.Image | null
+      : null;
+    const machineScale = machineSprite ? { x: machineSprite.scaleX, y: machineSprite.scaleY } : null;
+    machineSprite?.setTint(0xbaf7ff);
+    const machineTween = machineSprite ? this.tweens.add({
+      targets: machineSprite,
+      alpha: { from: 1, to: 0.68 },
+      duration: 420,
+      ease: 'Sine.InOut',
+      yoyo: true,
+      repeat: -1,
+    }) : undefined;
 
     // Aviso discreto durante a animação da máquina de cura
     const { width: viewWidth, height: viewHeight } = this.getHudViewport();
@@ -5169,7 +5475,7 @@ class RouteScene extends Phaser.Scene {
         .setStrokeStyle(2, 0x4ade80)
     );
     healingBanner.add(
-      this.add.text(panelLeft + 34, panelBottom - 76, 'ENFERMEIRA JOY · CURANDO TIME...', {
+      this.add.text(panelLeft + 34, panelBottom - 76, isHomeMachine ? 'MÁQUINA DE CURA · RECUPERANDO TIME...' : 'ENFERMEIRA JOY · CURANDO TIME...', {
         fontFamily: 'monospace',
         fontSize: '14px',
         fontStyle: 'bold',
@@ -5177,7 +5483,9 @@ class RouteScene extends Phaser.Scene {
       })
     );
     healingBanner.add(
-      this.add.text(panelLeft + 34, panelBottom - 54, 'Certo! Vou cuidar dos seus Pokémon por um instante...', {
+      this.add.text(panelLeft + 34, panelBottom - 54, isHomeMachine
+        ? 'Sua equipe está sendo recuperada sem nenhum custo.'
+        : 'Certo! Vou cuidar dos seus Pokémon por um instante...', {
         fontFamily: 'sans-serif',
         fontSize: '18px',
         color: '#f5f2e1',
@@ -5186,7 +5494,9 @@ class RouteScene extends Phaser.Scene {
 
     try {
       const [healRes] = await Promise.all([
-        battleApi.healTeam(),
+        houseMachine
+          ? housesApi.healAtHome(houseMachine.propertyId, houseMachine.furnitureId)
+          : battleApi.healTeam(),
         this.pokecenterHandles
           ? this.pokecenterHandles.playHealAnimation(this.playerTeam.map((pokemon) => pokemon.species.pokedex_number)).catch(() => undefined)
           : Promise.resolve(),
@@ -5204,8 +5514,10 @@ class RouteScene extends Phaser.Scene {
       healingBanner.destroy(true);
       this.pokecenterHealing = false;
       this.showMessage(
-        'ENFERMEIRA JOY · CENTRO POKÉMON',
-        `Obrigado por esperar! O time foi curado por ₽ ${new Intl.NumberFormat('pt-BR').format(POKECENTER_HEAL_COST)} e está pronto para a batalha. Esperamos vê-lo novamente!`
+        healerName,
+        isHomeMachine
+          ? 'Sua equipe foi curada gratuitamente pela máquina e está pronta para a batalha.'
+          : `Obrigado por esperar! O time foi curado por ₽ ${new Intl.NumberFormat('pt-BR').format(POKECENTER_HEAL_COST)} e está pronto para a batalha. Esperamos vê-lo novamente!`
       );
     } catch (err) {
       healingBanner.destroy(true);
@@ -5214,8 +5526,11 @@ class RouteScene extends Phaser.Scene {
         err instanceof Error
           ? err.message
           : 'Não foi possível conectar ao servidor para salvar a cura do time.';
-      this.showMessage('CENTRO POKÉMON · ERRO', msg);
+      this.showMessage(isHomeMachine ? 'MÁQUINA DE CURA · ERRO' : 'CENTRO POKÉMON · ERRO', msg);
     } finally {
+      machineTween?.stop();
+      machineSprite?.clearTint().setAlpha(1);
+      if (machineSprite && machineScale) machineSprite.setScale(machineScale.x, machineScale.y);
       this.stopHealingMusic();
       this.startBackgroundMusic();
     }

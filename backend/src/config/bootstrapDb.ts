@@ -202,6 +202,10 @@ export async function runMigrations(): Promise<void> {
   if (!pokeCols.has('held_item')) {
     await execute(`ALTER TABLE player_pokemons ADD COLUMN held_item TEXT NULL`);
   }
+  for (const stat of ['hp', 'attack', 'defense', 'sp_attack', 'sp_defense', 'speed']) {
+    if (!pokeCols.has(`iv_${stat}`)) await execute(`ALTER TABLE player_pokemons ADD COLUMN iv_${stat} INTEGER NOT NULL DEFAULT 0`);
+    if (!pokeCols.has(`ev_${stat}`)) await execute(`ALTER TABLE player_pokemons ADD COLUMN ev_${stat} INTEGER NOT NULL DEFAULT 0`);
+  }
   if (!pokeCols.has('is_in_box')) {
     await execute(`ALTER TABLE player_pokemons ADD COLUMN is_in_box INTEGER NOT NULL DEFAULT 0 CHECK (is_in_box IN (0, 1))`);
   }
@@ -212,6 +216,19 @@ export async function runMigrations(): Promise<void> {
     await execute(`ALTER TABLE player_pokemons ADD COLUMN box_position INTEGER NOT NULL DEFAULT 1 CHECK (box_position BETWEEN 1 AND 30)`);
   }
   await execute(`CREATE INDEX IF NOT EXISTS idx_player_pokemons_box ON player_pokemons(trainer_id, is_in_box, box_number, box_position)`);
+  await execScript(`
+    CREATE TABLE IF NOT EXISTS trainer_house_breedings (
+      machine_id TEXT PRIMARY KEY REFERENCES trainer_house_furniture(id) ON DELETE CASCADE,
+      property_id TEXT NOT NULL REFERENCES trainer_houses(property_id) ON DELETE CASCADE,
+      parent1_id INTEGER NOT NULL REFERENCES player_pokemons(id) ON DELETE CASCADE,
+      parent2_id INTEGER NOT NULL REFERENCES player_pokemons(id) ON DELETE CASCADE,
+      child_species_id INTEGER NOT NULL REFERENCES pokemon_species(id) ON DELETE RESTRICT,
+      child_ivs TEXT NOT NULL,
+      started_at_ms INTEGER NOT NULL,
+      completes_at_ms INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_house_breedings_property ON trainer_house_breedings(property_id);
+  `);
 
   // Backfill de base_exp proporcional aos Base Stats para espécies já salvas antes da migração
   if (addedBaseExp) {
@@ -228,7 +245,7 @@ export async function runMigrations(): Promise<void> {
     const allPokemons = await pokemonRepository.findAll();
     for (const p of allPokemons) {
       const normalizedLevel = addedExpCol && p.trainer_id === 1 ? STARTER_LEVEL : p.level;
-      const stats = calculatePokemonStats(p.species, normalizedLevel);
+      const stats = calculatePokemonStats(p.species, normalizedLevel, p);
       const normalizedExp =
         addedExpCol && p.trainer_id === 1
           ? expForLevel(STARTER_LEVEL)

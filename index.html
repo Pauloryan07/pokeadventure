@@ -393,6 +393,25 @@
                 <footer><p id="house-chest-status" role="status" aria-live="polite">Escolha os itens para guardar ou retirar.</p><span>ENTER · GUARDAR/RETIRAR　 ESC · FECHAR</span></footer>
               </div>
             </section>
+            <section id="house-breeding-screen" class="house-breeding-screen" role="dialog" aria-modal="true" aria-label="Máquina de breeding" hidden>
+              <div class="house-breeding-shell">
+                <header><div><span>LABORATÓRIO DA CASA</span><h2>MÁQUINA DE BREEDING</h2></div><button id="house-breeding-close" type="button">FECHAR ×</button></header>
+                <div class="house-breeding-content">
+                  <section class="house-breeding-progress-panel">
+                    <div id="house-breeding-machine-art" class="house-breeding-machine-art" aria-hidden="true"><span class="house-breeding-machine-sprite" data-sprite-index="0"></span></div>
+                    <strong id="house-breeding-progress-label">SEM OVO</strong>
+                    <div class="house-breeding-progress-track"><span id="house-breeding-progress-bar"></span></div>
+                    <p id="house-breeding-progress-copy">Selecione um macho e uma fêmea para começar.</p>
+                  </section>
+                  <section class="house-breeding-selectors">
+                    <label>PAI · MACHO<select id="house-breeding-father"></select></label>
+                    <label>MÃE · FÊMEA<select id="house-breeding-mother"></select></label>
+                    <p>O filhote será da espécie da mãe, nascerá no nível 5, herdará 3 IVs dos pais e terá EVs zerados.</p>
+                  </section>
+                </div>
+                <footer><p id="house-breeding-status" role="status" aria-live="polite">Escolha os dois Pokémon que participarão.</p><div><button id="house-breeding-start" type="button">COMEÇAR CRUZAMENTO</button><button id="house-breeding-collect" type="button" hidden>RETIRAR FILHOTE</button></div></footer>
+              </div>
+            </section>
 
             <!-- ============ ESCOLHA DO POKÉMON INICIAL ============ -->
             <section id="starter-screen" class="starter-screen" aria-label="Escolha de Pokémon inicial" hidden>

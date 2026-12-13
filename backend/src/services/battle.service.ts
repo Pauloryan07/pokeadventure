@@ -369,6 +369,7 @@ export class BattleService {
         currentExp: activePlayer!.exp,
         currentHp: activePlayer!.current_hp,
         expGained,
+        genetics: activePlayer!,
       });
       await pokemonRepository.updateProgression(activePlayer!.id, {
         level: prog.levelAfter,
@@ -850,6 +851,7 @@ export class BattleService {
           currentExp: target.exp,
           currentHp: target.current_hp,
           expGained: totalExpGained,
+          genetics: target,
         });
 
         await pokemonRepository.updateProgression(target.id, {

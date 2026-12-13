@@ -76,7 +76,8 @@ export type House = {
   interiorStyle: HouseInteriorStyle;
   listingPrice: number | null;
 };
-export type HouseFurniture = { id: string; property_id: string; item_key: string; grid_x: number | null; grid_y: number | null };
+export type HouseFurniture = { id: string; property_id: string; item_key: string; grid_x: number | null; grid_y: number | null; breeding_started_at_ms?: number | string | null; breeding_completes_at_ms?: number | string | null };
+export type HouseBreedingStatus = { active: boolean; progress: number; spriteIndex: number; ready: boolean; remainingMs: number; parentIds: number[] | null; offspringSpeciesId: number | null; startedAtMs: number | null; completesAtMs: number | null };
 export type HouseFurnitureCatalogItem = { key: string; name: string; price: number; description: string; future?: boolean };
 export type HouseChestItem = { id: number; furniture_id: string; name: string; category: 'POTION' | 'POKEBALL' | 'STATUS'; effect_value: number; quantity: number; description: string | null };
 export type HouseChestContents = { items: HouseChestItem[]; inventory: InventoryItem[]; capacity: number };
@@ -515,6 +516,18 @@ export const housesApi = {
   },
   buyFurniture(propertyId: string, itemKey: string): Promise<{ message: string; moneySpent: number }> { return request('/houses/furniture/buy', { method: 'POST', body: JSON.stringify({ propertyId, itemKey }) }); },
   placeFurniture(propertyId: string, id: string, x: number, y: number): Promise<{ message: string }> { return request(`/houses/furniture/${id}/place`, { method: 'PATCH', body: JSON.stringify({ propertyId, x, y }) }); },
+  healAtHome(propertyId: string, furnitureId: string): Promise<{ message: string; team: PlayerPokemon[]; money: number }> {
+    return request(`/houses/furniture/${furnitureId}/heal`, { method: 'POST', body: JSON.stringify({ propertyId }) });
+  },
+  breedingStatus(propertyId: string, furnitureId: string): Promise<HouseBreedingStatus> {
+    return request(`/houses/furniture/${furnitureId}/breeding?${new URLSearchParams({ propertyId, furnitureId })}`);
+  },
+  startBreeding(propertyId: string, furnitureId: string, parent1Id: number, parent2Id: number): Promise<HouseBreedingStatus & { message: string }> {
+    return request(`/houses/furniture/${furnitureId}/breeding/start`, { method: 'POST', body: JSON.stringify({ propertyId, parent1Id, parent2Id }) });
+  },
+  collectBreeding(propertyId: string, furnitureId: string): Promise<{ pokemon: PlayerPokemon; stored: boolean; message: string }> {
+    return request(`/houses/furniture/${furnitureId}/breeding/collect`, { method: 'POST', body: JSON.stringify({ propertyId }) });
+  },
   visitors(propertyId: string): Promise<{ visitors: HouseVisitor[] }> { return request(`/houses/visitors?${new URLSearchParams({ propertyId })}`); },
   addVisitor(propertyId: string, guestTrainerId: number): Promise<{ message: string }> { return request('/houses/visitors', { method: 'POST', body: JSON.stringify({ propertyId, guestTrainerId }) }); },
   removeVisitor(propertyId: string, guestTrainerId: number): Promise<{ message: string }> { return request(`/houses/visitors/${guestTrainerId}?${new URLSearchParams({ propertyId })}`, { method: 'DELETE' }); },
