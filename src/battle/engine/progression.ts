@@ -30,26 +30,30 @@ export function estimateBaseExp(species: PokemonSpecies): number {
 }
 
 /**
- * Fórmula Gen 3 (Pokémon FireRed) para os 6 atributos a partir de Base Stats + Level:
- * - HP: floor((2 * baseHP * level) / 100) + level + 10
- * - ATK, DEF, SPA, SPD, VEL: floor((2 * baseStat * level) / 100) + 5
+ * Fórmula Gen 3 de atributos: Base Stats + IVs + EVs, sem aplicar natureza.
  */
-export function calculatePokemonStats(species: PokemonSpecies, level: number): FullPokemonStats {
+export function calculatePokemonStats(
+  species: PokemonSpecies,
+  level: number,
+  genetics: Partial<Pick<PlayerPokemon, 'iv_hp' | 'iv_attack' | 'iv_defense' | 'iv_sp_attack' | 'iv_sp_defense' | 'iv_speed' | 'ev_hp' | 'ev_attack' | 'ev_defense' | 'ev_sp_attack' | 'ev_sp_defense' | 'ev_speed'>> = {},
+): FullPokemonStats {
   const safeLevel = Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, Math.floor(level)));
+  const stat = (base: number, iv: number | undefined, ev: number | undefined, hp = false) =>
+    Math.floor(((2 * base + Math.max(0, Math.min(31, Math.floor(iv ?? 0))) + Math.floor(Math.max(0, Math.min(252, Math.floor(ev ?? 0))) / 4)) * safeLevel) / 100) + (hp ? safeLevel + 10 : 5);
   return {
-    max_hp: Math.floor((2 * species.base_hp * safeLevel) / 100) + safeLevel + 10,
-    attack: Math.floor((2 * species.base_attack * safeLevel) / 100) + 5,
-    defense: Math.floor((2 * species.base_defense * safeLevel) / 100) + 5,
-    sp_attack: Math.floor((2 * species.base_sp_attack * safeLevel) / 100) + 5,
-    sp_defense: Math.floor((2 * species.base_sp_defense * safeLevel) / 100) + 5,
-    speed: Math.floor((2 * species.base_speed * safeLevel) / 100) + 5,
+    max_hp: stat(species.base_hp, genetics.iv_hp, genetics.ev_hp, true),
+    attack: stat(species.base_attack, genetics.iv_attack, genetics.ev_attack),
+    defense: stat(species.base_defense, genetics.iv_defense, genetics.ev_defense),
+    sp_attack: stat(species.base_sp_attack, genetics.iv_sp_attack, genetics.ev_sp_attack),
+    sp_defense: stat(species.base_sp_defense, genetics.iv_sp_defense, genetics.ev_sp_defense),
+    speed: stat(species.base_speed, genetics.iv_speed, genetics.ev_speed),
   };
 }
 
 /** Normaliza um PlayerPokemon garantindo que exp, sp_attack e sp_defense existam e sigam a Gen 3 */
 export function normalizePokemonStats(pokemon: PlayerPokemon): PlayerPokemon {
   const level = Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, Math.floor(pokemon.level)));
-  const stats = calculatePokemonStats(pokemon.species, level);
+  const stats = calculatePokemonStats(pokemon.species, level, pokemon);
   const minExp = expForLevel(level);
   const exp = Math.max(minExp, Math.floor(pokemon.exp ?? minExp));
 
@@ -123,8 +127,8 @@ export function applyLocalExpGain(
     levelAfter++;
   }
 
-  const oldStats = calculatePokemonStats(norm.species, levelBefore);
-  const newStats = calculatePokemonStats(norm.species, levelAfter);
+  const oldStats = calculatePokemonStats(norm.species, levelBefore, norm);
+  const newStats = calculatePokemonStats(norm.species, levelAfter, norm);
   const statGains: StatGains = {
     max_hp: Math.max(0, newStats.max_hp - oldStats.max_hp),
     attack: Math.max(0, newStats.attack - oldStats.attack),

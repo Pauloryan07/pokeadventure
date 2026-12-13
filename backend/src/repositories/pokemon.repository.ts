@@ -1,5 +1,5 @@
-import { execute, queryAll, queryOne, withTransaction } from '../config/database.js';
-import { Gender, PlayerPokemon } from '../models/types.js';
+import { execute, queryAll, queryOne, withTransaction, type DatabaseTransaction } from '../config/database.js';
+import { Gender, PlayerPokemon, PokemonSpecies } from '../models/types.js';
 import { calculatePokemonStats, estimateBaseExp, expForLevel } from '../utils/stats.js';
 import { AppError } from '../utils/errors.js';
 
@@ -18,6 +18,10 @@ interface JoinedPokemonRow {
   sp_attack: number | null;
   sp_defense: number | null;
   speed: number;
+  iv_hp: number | null; iv_attack: number | null; iv_defense: number | null;
+  iv_sp_attack: number | null; iv_sp_defense: number | null; iv_speed: number | null;
+  ev_hp: number | null; ev_attack: number | null; ev_defense: number | null;
+  ev_sp_attack: number | null; ev_sp_defense: number | null; ev_speed: number | null;
   is_active: number;
   slot_position: number;
   is_in_box: number | boolean;
@@ -45,6 +49,8 @@ const BASE_SELECT = `
   SELECT
     p.id, p.trainer_id, p.species_id, p.nickname, p.level, p.exp, p.gender,
     p.current_hp, p.max_hp, p.attack, p.defense, p.sp_attack, p.sp_defense, p.speed,
+    p.iv_hp, p.iv_attack, p.iv_defense, p.iv_sp_attack, p.iv_sp_defense, p.iv_speed,
+    p.ev_hp, p.ev_attack, p.ev_defense, p.ev_sp_attack, p.ev_sp_defense, p.ev_speed,
     p.is_active, p.slot_position, p.held_item, p.is_in_box, p.box_number, p.box_position,
     s.id AS s_id, s.pokedex_number AS s_pokedex_number, s.name AS s_name,
     s.type_primary AS s_type_primary, s.type_secondary AS s_type_secondary,
@@ -87,7 +93,13 @@ function mapRow(row: JoinedPokemonRow): PlayerPokemon {
   };
 
   const level = Number(row.level);
-  const derivedStats = calculatePokemonStats(species, level);
+  const genetics = {
+    iv_hp: Number(row.iv_hp ?? 0), iv_attack: Number(row.iv_attack ?? 0), iv_defense: Number(row.iv_defense ?? 0),
+    iv_sp_attack: Number(row.iv_sp_attack ?? 0), iv_sp_defense: Number(row.iv_sp_defense ?? 0), iv_speed: Number(row.iv_speed ?? 0),
+    ev_hp: Number(row.ev_hp ?? 0), ev_attack: Number(row.ev_attack ?? 0), ev_defense: Number(row.ev_defense ?? 0),
+    ev_sp_attack: Number(row.ev_sp_attack ?? 0), ev_sp_defense: Number(row.ev_sp_defense ?? 0), ev_speed: Number(row.ev_speed ?? 0),
+  };
+  const derivedStats = calculatePokemonStats(species, level, genetics);
   const minExp = expForLevel(level);
   const rawExp = row.exp !== null && row.exp !== undefined ? Number(row.exp) : minExp;
 
@@ -112,6 +124,7 @@ function mapRow(row: JoinedPokemonRow): PlayerPokemon {
         ? Number(row.sp_defense)
         : derivedStats.sp_defense,
     speed: Number(row.speed),
+    ...genetics,
     is_active: Boolean(row.is_active),
     slot_position: Number(row.slot_position),
     is_in_box: Boolean(row.is_in_box),
@@ -136,8 +149,57 @@ export interface CreatePokemonInput {
   sp_attack: number;
   sp_defense: number;
   speed: number;
+  iv_hp?: number; iv_attack?: number; iv_defense?: number;
+  iv_sp_attack?: number; iv_sp_defense?: number; iv_speed?: number;
+  ev_hp?: number; ev_attack?: number; ev_defense?: number;
+  ev_sp_attack?: number; ev_sp_defense?: number; ev_speed?: number;
   is_active: boolean;
   slot_position: number;
+  is_in_box?: boolean;
+  box_number?: number;
+  box_position?: number;
+}
+
+const GENETIC_KEYS = ['hp', 'attack', 'defense', 'sp_attack', 'sp_defense', 'speed'] as const;
+type PokemonGeneticValues = {
+  iv_hp: number; iv_attack: number; iv_defense: number; iv_sp_attack: number; iv_sp_defense: number; iv_speed: number;
+  ev_hp: number; ev_attack: number; ev_defense: number; ev_sp_attack: number; ev_sp_defense: number; ev_speed: number;
+};
+
+function normalizeGenetics(input: CreatePokemonInput, randomizeMissing = false) {
+  return Object.fromEntries(GENETIC_KEYS.flatMap((key) => [
+    [`iv_${key}`, Math.max(0, Math.min(31, Math.floor((input[`iv_${key}` as keyof CreatePokemonInput] as number | undefined) ?? (randomizeMissing ? Math.floor(Math.random() * 32) : 0))))],
+    [`ev_${key}`, Math.max(0, Math.min(252, Math.floor(input[`ev_${key}` as keyof CreatePokemonInput] as number ?? 0)))],
+  ])) as PokemonGeneticValues;
+}
+
+async function insertPokemon(tx: DatabaseTransaction, input: CreatePokemonInput, genetics: PokemonGeneticValues = normalizeGenetics(input)): Promise<PlayerPokemon> {
+  const species = await tx.queryOne<Pick<PokemonSpecies, 'name' | 'base_hp' | 'base_attack' | 'base_defense' | 'base_sp_attack' | 'base_sp_defense' | 'base_speed'>>(
+    'SELECT name, base_hp, base_attack, base_defense, base_sp_attack, base_sp_defense, base_speed FROM pokemon_species WHERE id = ?',
+    [input.species_id],
+  );
+  if (!species) throw new Error('Espécie de Pokémon não encontrada.');
+  const calculated = calculatePokemonStats(species, input.level, genetics);
+  const currentHp = input.current_hp >= input.max_hp
+    ? calculated.max_hp
+    : Math.max(0, Math.min(calculated.max_hp, input.current_hp));
+  const result = await tx.execute(
+    `INSERT INTO player_pokemons (
+      trainer_id, species_id, nickname, level, exp, gender,
+      current_hp, max_hp, attack, defense, sp_attack, sp_defense, speed,
+      iv_hp, iv_attack, iv_defense, iv_sp_attack, iv_sp_defense, iv_speed,
+      ev_hp, ev_attack, ev_defense, ev_sp_attack, ev_sp_defense, ev_speed,
+      is_active, slot_position, is_in_box, box_number, box_position
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
+    [input.trainer_id, input.species_id, input.nickname.trim() || species.name, input.level, input.exp, input.gender,
+      currentHp, calculated.max_hp, calculated.attack, calculated.defense, calculated.sp_attack, calculated.sp_defense, calculated.speed,
+      genetics.iv_hp, genetics.iv_attack, genetics.iv_defense, genetics.iv_sp_attack, genetics.iv_sp_defense, genetics.iv_speed,
+      genetics.ev_hp, genetics.ev_attack, genetics.ev_defense, genetics.ev_sp_attack, genetics.ev_sp_defense, genetics.ev_speed,
+      input.is_active ? 1 : 0, input.slot_position, input.is_in_box ? 1 : 0, input.box_number ?? 1, input.box_position ?? 1]
+  );
+  const row = await tx.queryOne<JoinedPokemonRow>(`${BASE_SELECT} WHERE p.id = ?`, [result.insertId]);
+  if (!row) throw new Error('Falha ao buscar Pokémon criado.');
+  return mapRow(row);
 }
 
 export interface UpdateProgressionInput {
@@ -166,35 +228,11 @@ export interface EvolvePokemonInput {
 
 export class PokemonRepository {
   async create(input: CreatePokemonInput): Promise<PlayerPokemon> {
-    const result = await execute(
-      `INSERT INTO player_pokemons (
-        trainer_id, species_id, nickname, level, exp, gender,
-        current_hp, max_hp, attack, defense, sp_attack, sp_defense, speed, is_active, slot_position
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        input.trainer_id,
-        input.species_id,
-        input.nickname,
-        input.level,
-        input.exp,
-        input.gender,
-        input.current_hp,
-        input.max_hp,
-        input.attack,
-        input.defense,
-        input.sp_attack,
-        input.sp_defense,
-        input.speed,
-        input.is_active ? 1 : 0,
-        input.slot_position,
-      ]
-    );
+    return withTransaction((tx) => insertPokemon(tx, input, normalizeGenetics(input, true)));
+  }
 
-    const created = await this.findById(result.insertId);
-    if (!created) {
-      throw new Error('Falha ao buscar Pokémon criado.');
-    }
-    return created;
+  async createInTransaction(tx: DatabaseTransaction, input: CreatePokemonInput): Promise<PlayerPokemon> {
+    return insertPokemon(tx, input);
   }
 
   async findById(id: number): Promise<PlayerPokemon | null> {
@@ -406,15 +444,17 @@ export class PokemonRepository {
     return result.changes > 0;
   }
 
-  async healTrainerTeam(trainerId: number): Promise<{ team: PlayerPokemon[]; money: number }> {
+  async healTrainerTeam(trainerId: number, cost = 100): Promise<{ team: PlayerPokemon[]; money: number }> {
     return withTransaction(async (tx) => {
-      const payment = await tx.execute(
-        `UPDATE game_accounts SET money = money - 100, updated_at = CURRENT_TIMESTAMP
-         WHERE trainer_id = ? AND money >= 100`,
-        [trainerId]
-      );
-      if (payment.changes !== 1) {
-        throw new AppError('Você precisa de ₽ 100 para curar seu time no Centro Pokémon.', 400);
+      if (cost > 0) {
+        const payment = await tx.execute(
+          `UPDATE game_accounts SET money = money - ?, updated_at = CURRENT_TIMESTAMP
+           WHERE trainer_id = ? AND money >= ?`,
+          [cost, trainerId, cost]
+        );
+        if (payment.changes !== 1) {
+          throw new AppError(`Você precisa de ₽ ${cost} para curar seu time no Centro Pokémon.`, 400);
+        }
       }
 
       await tx.execute(

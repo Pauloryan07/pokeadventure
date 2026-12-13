@@ -1,5 +1,6 @@
 import { execute, queryAll, queryOne, withTransaction, type DatabaseTransaction } from '../config/database.js';
 import type { InventoryItem, ItemCategory } from '../models/types.js';
+import { pokemonRepository } from './pokemon.repository.js';
 
 export const MAX_HOUSE_PRICE = 2_000_000_000;
 export const HOUSE_STYLES = ['classic', 'modern', 'garden'] as const;
@@ -26,9 +27,10 @@ export type HouseListingRow = HouseRow & {
   created_at: string;
 };
 
-export type HouseFurnitureRow = { id: string; property_id: string; item_key: string; grid_x: number | null; grid_y: number | null };
+export type HouseFurnitureRow = { id: string; property_id: string; item_key: string; grid_x: number | null; grid_y: number | null; breeding_started_at_ms: number | string | null; breeding_completes_at_ms: number | string | null };
 export type HouseVisitorRow = { guest_trainer_id: number; trainer_name: string };
 export type HouseChestItemRow = { id: number; furniture_id: string; name: string; category: ItemCategory; effect_value: number; quantity: number; description: string | null };
+export type HouseBreedingSessionRow = { machine_id: string; property_id: string; parent1_id: number; parent2_id: number; child_species_id: number; child_ivs: string; started_at_ms: number | string; completes_at_ms: number | string };
 
 export class HousingRepository {
   async findStatus(propertyId: string): Promise<HouseRow | null> {
@@ -95,7 +97,146 @@ export class HousingRepository {
   async getFurniture(propertyId: string, trainerId: number): Promise<HouseFurnitureRow[]> {
     const house = await queryOne<{ property_id: string }>('SELECT h.property_id FROM trainer_houses h WHERE h.property_id = ? AND (h.owner_trainer_id = ? OR EXISTS (SELECT 1 FROM trainer_house_visitors v WHERE v.property_id = h.property_id AND v.guest_trainer_id = ?))', [propertyId, trainerId, trainerId]);
     if (!house) throw new Error('Casa não encontrada ou sem permissão.');
-    return queryAll<HouseFurnitureRow>('SELECT id, property_id, item_key, grid_x, grid_y FROM trainer_house_furniture WHERE property_id = ? ORDER BY created_at, id', [propertyId]);
+    return queryAll<HouseFurnitureRow>(
+      `SELECT f.id, f.property_id, f.item_key, f.grid_x, f.grid_y,
+              b.started_at_ms AS breeding_started_at_ms, b.completes_at_ms AS breeding_completes_at_ms
+       FROM trainer_house_furniture f LEFT JOIN trainer_house_breedings b ON b.machine_id = f.id
+       WHERE f.property_id = ? ORDER BY f.created_at, f.id`, [propertyId]
+    );
+  }
+
+  async getBreedingStatus(propertyId: string, furnitureId: string, trainerId: number) {
+    const machine = await queryOne<{ id: string }>(
+      `SELECT f.id FROM trainer_house_furniture f JOIN trainer_houses h ON h.property_id = f.property_id
+       WHERE f.id = ? AND f.property_id = ? AND f.item_key = 'breeding-machine'
+         AND f.grid_x IS NOT NULL AND f.grid_y IS NOT NULL AND h.owner_trainer_id = ?`,
+      [furnitureId, propertyId, trainerId],
+    );
+    if (!machine) throw new Error('Máquina de breeding não encontrada, não colocada ou sem permissão.');
+    return queryOne<HouseBreedingSessionRow>(
+      'SELECT machine_id, property_id, parent1_id, parent2_id, child_species_id, child_ivs, started_at_ms, completes_at_ms FROM trainer_house_breedings WHERE machine_id = ?',
+      [furnitureId],
+    );
+  }
+
+  async startBreeding(propertyId: string, furnitureId: string, trainerId: number, parent1Id: number, parent2Id: number) {
+    await withTransaction(async (tx) => {
+      const machine = await tx.queryOne<{ id: string }>(
+        `SELECT f.id FROM trainer_house_furniture f JOIN trainer_houses h ON h.property_id = f.property_id
+         WHERE f.id = ? AND f.property_id = ? AND f.item_key = 'breeding-machine'
+           AND f.grid_x IS NOT NULL AND f.grid_y IS NOT NULL AND h.owner_trainer_id = ?`,
+        [furnitureId, propertyId, trainerId],
+      );
+      if (!machine) throw new Error('Máquina de breeding não encontrada, não colocada ou sem permissão.');
+      if (parent1Id === parent2Id) throw new Error('Escolha dois Pokémon diferentes.');
+      const existing = await tx.queryOne<{ machine_id: string }>('SELECT machine_id FROM trainer_house_breedings WHERE machine_id = ?', [furnitureId]);
+      if (existing) throw new Error('A máquina já está sendo usada. Retire o ovo antes de começar outro cruzamento.');
+      await tx.execute('UPDATE player_pokemons SET updated_at = updated_at WHERE trainer_id = ? AND id IN (?, ?)', [trainerId, parent1Id, parent2Id]);
+      const parents = await tx.queryAll<{ id: number; trainer_id: number; gender: string; species_id: number; iv_hp: number; iv_attack: number; iv_defense: number; iv_sp_attack: number; iv_sp_defense: number; iv_speed: number }>(
+        `SELECT id, trainer_id, gender, species_id, iv_hp, iv_attack, iv_defense, iv_sp_attack, iv_sp_defense, iv_speed
+         FROM player_pokemons WHERE trainer_id = ? AND id IN (?, ?)`,
+        [trainerId, parent1Id, parent2Id],
+      );
+      if (parents.length !== 2) throw new Error('Os dois Pokémon precisam pertencer a você.');
+      const mother = parents.find((parent) => parent.gender === 'F');
+      const father = parents.find((parent) => parent.gender === 'M');
+      if (!mother || !father) throw new Error('O cruzamento precisa de um Pokémon macho e um fêmea. Pokémon sem gênero não podem cruzar.');
+      const lockedParent = await tx.queryOne<{ machine_id: string }>(
+        `SELECT machine_id FROM trainer_house_breedings WHERE parent1_id IN (?, ?) OR parent2_id IN (?, ?) LIMIT 1`,
+        [parent1Id, parent2Id, parent1Id, parent2Id],
+      );
+      if (lockedParent) throw new Error('Um dos Pokémon já está participando de outro cruzamento.');
+
+      const keys = ['hp', 'attack', 'defense', 'sp_attack', 'sp_defense', 'speed'] as const;
+      const shuffled = [...keys];
+      for (let index = shuffled.length - 1; index > 0; index--) {
+        const swapIndex = Math.floor(Math.random() * (index + 1));
+        [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+      }
+      const inherit = shuffled.slice(0, 3);
+      const childIvs = Object.fromEntries(keys.map((key) => {
+        const inherited = inherit.includes(key);
+        const parent = Math.random() < 0.5 ? father : mother;
+        return [`iv_${key}`, inherited ? parent[`iv_${key}` as keyof typeof parent] as number : Math.floor(Math.random() * 32)];
+      }));
+      const now = Date.now();
+      await tx.execute(
+        `INSERT INTO trainer_house_breedings (machine_id, property_id, parent1_id, parent2_id, child_species_id, child_ivs, started_at_ms, completes_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [furnitureId, propertyId, father.id, mother.id, mother.species_id, JSON.stringify(childIvs), now, now + 60_000],
+      );
+    });
+    return this.getBreedingStatus(propertyId, furnitureId, trainerId);
+  }
+
+  async collectBreeding(propertyId: string, furnitureId: string, trainerId: number) {
+    return withTransaction(async (tx) => {
+      const machine = await tx.queryOne<{ id: string }>(
+        `SELECT f.id FROM trainer_house_furniture f JOIN trainer_houses h ON h.property_id = f.property_id
+         WHERE f.id = ? AND f.property_id = ? AND f.item_key = 'breeding-machine'
+           AND f.grid_x IS NOT NULL AND f.grid_y IS NOT NULL AND h.owner_trainer_id = ?`,
+        [furnitureId, propertyId, trainerId],
+      );
+      if (!machine) throw new Error('Máquina de breeding não encontrada, não colocada ou sem permissão.');
+      const session = await tx.queryOne<HouseBreedingSessionRow>(
+        'SELECT machine_id, property_id, parent1_id, parent2_id, child_species_id, child_ivs, started_at_ms, completes_at_ms FROM trainer_house_breedings WHERE machine_id = ?',
+        [furnitureId],
+      );
+      if (!session) throw new Error('Ainda não há um ovo para retirar.');
+      if (Date.now() < Number(session.completes_at_ms)) throw new Error('O ovo ainda está chocando. Aguarde chegar a 100%.');
+
+      const team = await tx.queryAll<{ id: number; slot_position: number }>(
+        'SELECT id, slot_position FROM player_pokemons WHERE trainer_id = ? AND is_in_box = FALSE ORDER BY slot_position, id', [trainerId]
+      );
+      const isInBox = team.length >= 6;
+      const occupiedTeamSlots = new Set(team.map((member) => Number(member.slot_position)));
+      let teamSlot = 1;
+      while (occupiedTeamSlots.has(teamSlot) && teamSlot <= 6) teamSlot++;
+      let boxNumber = 1, boxPosition = 1;
+      if (isInBox) {
+        const stored = await tx.queryAll<{ box_number: number; box_position: number }>(
+          'SELECT box_number, box_position FROM player_pokemons WHERE trainer_id = ? AND is_in_box = TRUE ORDER BY box_number, box_position', [trainerId]
+        );
+        const occupied = new Set(stored.map((item) => `${item.box_number}:${item.box_position}`));
+        boxNumber = 1;
+        while (occupied.has(`${boxNumber}:${boxPosition}`)) {
+          boxPosition++;
+          if (boxPosition > 30) { boxNumber++; boxPosition = 1; }
+        }
+      }
+      const ivs = JSON.parse(session.child_ivs) as Record<string, number>;
+      const babyLevel = 5;
+      const baseExp = babyLevel ** 3;
+      const child = await pokemonRepository.createInTransaction(tx, {
+        trainer_id: trainerId,
+        species_id: session.child_species_id,
+        nickname: '',
+        level: babyLevel,
+        exp: baseExp,
+        gender: Math.random() < 0.5 ? 'M' : 'F',
+        current_hp: 1, max_hp: 1, attack: 1, defense: 1, sp_attack: 1, sp_defense: 1, speed: 1,
+        ...ivs,
+        ev_hp: 0, ev_attack: 0, ev_defense: 0, ev_sp_attack: 0, ev_sp_defense: 0, ev_speed: 0,
+        is_active: false,
+        slot_position: isInBox ? 1 : Math.max(1, Math.min(6, teamSlot)),
+        is_in_box: isInBox,
+        box_number: boxNumber,
+        box_position: boxPosition,
+      });
+      await tx.execute('DELETE FROM trainer_house_breedings WHERE machine_id = ?', [furnitureId]);
+      return { pokemon: child, stored: isInBox };
+    });
+  }
+
+  async assertPlacedHealingMachine(propertyId: string, furnitureId: string, trainerId: number): Promise<void> {
+    const machine = await queryOne<{ id: string }>(
+      `SELECT f.id FROM trainer_house_furniture f
+       JOIN trainer_houses h ON h.property_id = f.property_id
+       WHERE f.id = ? AND f.property_id = ? AND h.owner_trainer_id = ?
+         AND f.item_key = 'healing-machine' AND f.grid_x IS NOT NULL AND f.grid_y IS NOT NULL`,
+      [furnitureId, propertyId, trainerId],
+    );
+    if (!machine) throw new Error('Máquina de cura não encontrada ou ainda não colocada nesta casa.');
   }
 
   private async assertChestOwner(tx: DatabaseTransaction, propertyId: string, furnitureId: string, trainerId: number): Promise<{ id: string; item_key: HouseChestKey }> {
@@ -206,9 +347,9 @@ export class HousingRepository {
     await withTransaction(async (tx) => {
       const house = await tx.queryOne<{ property_id: string }>('SELECT property_id FROM trainer_houses WHERE property_id = ? AND owner_trainer_id = ?', [input.propertyId, input.trainerId]);
       if (!house) throw new Error('Só o dono pode comprar móveis para esta casa.');
-      if (input.itemKey === 'poke-pc') {
+      if (input.itemKey === 'poke-pc' || input.itemKey === 'healing-machine' || input.itemKey === 'breeding-machine') {
         const existing = await tx.queryOne<{ id: string }>('SELECT id FROM trainer_house_furniture WHERE property_id = ? AND item_key = ?', [input.propertyId, input.itemKey]);
-        if (existing) throw new Error('Esta casa já tem um PC Pokémon.');
+        if (existing) throw new Error(input.itemKey === 'poke-pc' ? 'Esta casa já tem um PC Pokémon.' : input.itemKey === 'healing-machine' ? 'Esta casa já tem uma máquina de cura.' : 'Esta casa já tem uma máquina de breeding.');
       }
       const debited = await tx.execute('UPDATE game_accounts SET money = money - ?, updated_at = CURRENT_TIMESTAMP WHERE trainer_id = ? AND money >= ?', [input.price, input.trainerId, input.price]);
       if (debited.changes !== 1) throw new Error('Saldo insuficiente para esta compra.');

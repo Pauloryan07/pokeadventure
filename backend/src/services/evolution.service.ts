@@ -258,7 +258,7 @@ export class EvolutionService {
     );
 
     const statsBefore = extractStatsSnapshot(pokemon);
-    const statsAfter = calculatePokemonStats(targetSpecies, pokemon.level);
+    const statsAfter = calculatePokemonStats(targetSpecies, pokemon.level, pokemon);
     const statGains = computeStatDiff(statsBefore, statsAfter);
 
     return {
@@ -325,7 +325,7 @@ export class EvolutionService {
     );
 
     const statsBefore = extractStatsSnapshot(pokemon);
-    const statsAfter = calculatePokemonStats(targetSpecies, pokemon.level);
+    const statsAfter = calculatePokemonStats(targetSpecies, pokemon.level, pokemon);
     const statGains = computeStatDiff(statsBefore, statsAfter);
     const preservedHp = computePreservedHp(
       pokemon.current_hp,
