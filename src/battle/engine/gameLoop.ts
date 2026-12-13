@@ -17,7 +17,14 @@ import {
   PendingEvolution,
   PlayerPokemon,
 } from '../types';
-import { updateEnemyAi } from './ai';
+import {
+  chooseBestOpponentReplacement,
+  createEnemyAiState,
+  enterEnemySwitchingState,
+  finishEnemySwitchingState,
+  TrainerSwitchReason,
+  updateEnemyAi,
+} from './ai';
 import {
   createDefaultFighterAnim,
   triggerAttackAnim,
@@ -65,11 +72,18 @@ import {
   ArenaState,
   BattleMoveBarSlot,
   Fighter,
+  SwitchTransition,
   TeamSide,
 } from './types';
 
-const DASH_COOLDOWN = 2.0;
+const DASH_COOLDOWN = 2.0; // Interno (sem barra ou indicador visual)
 const DASH_DURATION = 0.19;
+
+// Parâmetros configuráveis de troca de Pokémon, efeito de Pokébola e invulnerabilidade (i-frames)
+const PLAYER_SWITCH_COOLDOWN = 6.0;
+const SWITCH_RECALL_DURATION = 0.24;
+const SWITCH_DEPLOY_DURATION = 0.30;
+const SWITCH_INVULN_DURATION = 1.0; // 0.8s a 1.2s configurável
 
 const HIGH_CRIT_MOVE_IDS = new Set([
   'slash',
@@ -225,6 +239,8 @@ export class ArenaGameLoop {
       opponent: oppFighter,
       playerTrainerReact: { state: 'IDLE', timer: 0 },
       opponentTrainerReact: { state: 'IDLE', timer: 0 },
+      playerSwitchAnim: null,
+      opponentSwitchAnim: null,
       pendingKnockoutSide: null,
       playerTeamHp,
       opponentTeamHp,
@@ -247,20 +263,13 @@ export class ArenaGameLoop {
         specialRange: 500,
       },
       hoveredMoveSlot: null,
-      cooldowns: { dash: 0, lmb: 0, rmb: 0, q: 0 },
+      cooldowns: { dash: 0, switch: 0, lmb: 0, rmb: 0, q: 0 },
       moveCooldowns: [0, 0, 0, 0],
       moveMaxCooldowns: [2.5, 2.5, 2.5, 2.5],
       playerBuffs: { attackMult: 1, defenseMult: 1, speedMult: 1, critBonus: 0 },
       opponentDebuffs: { defenseMult: 1, attackMult: 1 },
       ultimateCharge: 25,
-      enemyAi: {
-        basicCd: 1.0,
-        heavyCd: 0,
-        strafeDir: 1,
-        strafeTimer: 1.5,
-        activeMoveId: null,
-        moveCooldowns: {},
-      },
+      enemyAi: createEnemyAiState(),
       opponentMoveBanner: null,
       opponentMoveBannerTimer: 0,
       defeatedOpponents: [],
@@ -365,8 +374,23 @@ export class ArenaGameLoop {
   }
 
   public switchPlayerPokemon(pokemonId: number): void {
-    if (this.state.status !== 'ONGOING' || this.state.pendingKnockoutSide) return;
+    if (
+      this.state.status !== 'ONGOING' ||
+      this.state.countdownTimer > 0.6 ||
+      this.state.pendingKnockoutSide ||
+      this.state.playerSwitchAnim
+    ) {
+      return;
+    }
     if (this.state.player.pokemon.id === pokemonId) return;
+
+    // Regra de cooldown de troca manual do jogador (desmaio ignora este cooldown em resolvePendingKnockout)
+    if (this.state.cooldowns.switch > 0.01) {
+      this.callbacks.onNotice(
+        `Troca em recarga (${this.state.cooldowns.switch.toFixed(1)}s).`
+      );
+      return;
+    }
 
     const target = this.state.playerTeam.find((p) => p.id === pokemonId);
     if (!target) return;
@@ -377,21 +401,214 @@ export class ArenaGameLoop {
       return;
     }
 
-    // Salva HP do atual
+    // Salva HP do Pokémon ativo e aplica cooldown obrigatório após troca manual
     this.state.playerTeamHp.set(this.state.player.pokemon.id, Math.round(this.state.player.hp));
+    this.state.cooldowns.switch = PLAYER_SWITCH_COOLDOWN;
+    this.startSwitchTransition('PLAYER', target, false);
+  }
 
-    const { x, y } = this.state.player;
-    const nextFighter = createFighter('PLAYER', { ...target, current_hp: savedHp }, x, y);
-    ensurePokemonMoves(nextFighter.pokemon);
-    nextFighter.invulnTimer = 0.65;
-    this.state.player = nextFighter;
-    this.state.moveCooldowns = [0, 0, 0, 0];
-    this.state.playerBuffs = { attackMult: 1, defenseMult: 1, speedMult: 1, critBonus: 0 };
-    this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.32 };
-    this.refreshAimPreview();
-    spawnImpactBurst(this.state, x, y, '#34d399', 16);
-    spawnStatusText(this.state, x, y - 34, `VAI ${target.nickname.toUpperCase()}!`, '#34d399', 0.95);
+  private startOpponentTacticalSwitch(targetPokemonId: number, reason: TrainerSwitchReason): void {
+    if (
+      this.state.status !== 'ONGOING' ||
+      this.state.opponentType !== 'TRAINER' ||
+      this.state.pendingKnockoutSide ||
+      this.state.opponentSwitchAnim
+    ) {
+      finishEnemySwitchingState(this.state.enemyAi);
+      return;
+    }
+
+    const target = this.state.opponentTeam.find((m) => m.id === targetPokemonId);
+    const savedHp = target ? (this.state.opponentTeamHp.get(target.id) ?? target.current_hp) : 0;
+    if (!target || savedHp <= 0 || target.id === this.state.opponent.pokemon.id) {
+      finishEnemySwitchingState(this.state.enemyAi);
+      return;
+    }
+
+    this.state.opponentTeamHp.set(
+      this.state.opponent.pokemon.id,
+      Math.round(this.state.opponent.hp)
+    );
+
+    const oldName = this.state.opponent.pokemon.nickname.toUpperCase();
+    const reasonTag = reason === 'TYPE_DISADVANTAGE' ? 'TROCA TÁTICA' : 'RECUO';
+    this.state.opponentMoveBanner = `${this.state.trainerName.toUpperCase()} (${reasonTag}): VOLTE ${oldName}!`;
+    this.state.opponentMoveBannerTimer = 2.0;
+
+    this.startSwitchTransition('OPPONENT', target, false);
+  }
+
+  private startSwitchTransition(
+    side: TeamSide,
+    target: PlayerPokemon,
+    fromKnockout: boolean,
+    spawnOverride?: { x: number; y: number }
+  ): void {
+    const active = side === 'PLAYER' ? this.state.player : this.state.opponent;
+    const x = spawnOverride ? spawnOverride.x : active.x;
+    const y = spawnOverride ? spawnOverride.y : active.y;
+    const accentColor = getTypeColor(target.species.type_primary);
+
+    if (side === 'PLAYER') {
+      this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.42 };
+    } else {
+      this.state.opponentTrainerReact = { state: 'COMMAND', timer: 0.42 };
+      this.state.telegraphs = this.state.telegraphs.filter((t) => t.owner !== 'OPPONENT');
+    }
+
+    const transition: SwitchTransition = {
+      side,
+      phase: fromKnockout ? 'DEPLOY' : 'RECALL',
+      elapsed: 0,
+      recallDuration: fromKnockout ? 0 : SWITCH_RECALL_DURATION,
+      deployDuration: SWITCH_DEPLOY_DURATION,
+      x,
+      y,
+      targetPokemonId: target.id,
+      fromKnockout,
+      swapped: false,
+      accentColor,
+    };
+
+    if (fromKnockout) {
+      // Após desmaio: pula o recolhimento e já abre a Pokébola para o substituto
+      this.applySwitchedFighter(transition, target);
+      transition.swapped = true;
+      if (side === 'OPPONENT') {
+        enterEnemySwitchingState(this.state.enemyAi, this.state.opponent, false);
+      }
+    } else {
+      // Recolhimento rápido com flash vermelho e proteção imediata durante o feixe
+      active.vx = 0;
+      active.vy = 0;
+      active.knockVx = 0;
+      active.knockVy = 0;
+      active.dashTimer = 0;
+      active.invulnTimer = Math.max(
+        active.invulnTimer,
+        SWITCH_RECALL_DURATION + SWITCH_DEPLOY_DURATION + SWITCH_INVULN_DURATION
+      );
+      spawnImpactBurst(this.state, x, y, '#ef4444', 10);
+    }
+
+    if (side === 'PLAYER') {
+      this.state.playerSwitchAnim = transition;
+    } else {
+      this.state.opponentSwitchAnim = transition;
+    }
+
     this.emitHud();
+  }
+
+  private applySwitchedFighter(sw: SwitchTransition, target: PlayerPokemon): void {
+    const isPlayer = sw.side === 'PLAYER';
+    const hpMap = isPlayer ? this.state.playerTeamHp : this.state.opponentTeamHp;
+    const savedHp = Math.max(1, hpMap.get(target.id) ?? target.current_hp);
+    const nextFighter = createFighter(sw.side, { ...target, current_hp: savedHp }, sw.x, sw.y);
+
+    // Invulnerabilidade (i-frames) durante a abertura da Pokébola + tempo configurável após entrar
+    nextFighter.invulnTimer = sw.deployDuration + SWITCH_INVULN_DURATION;
+
+    // Orienta o novo Pokémon imediatamente na direção do adversário
+    const other = isPlayer ? this.state.opponent : this.state.player;
+    const faceAngle = Math.atan2(other.y - nextFighter.y, other.x - nextFighter.x);
+    nextFighter.facingAngle = faceAngle;
+    nextFighter.visualAngle = faceAngle;
+    nextFighter.flipX = Math.cos(faceAngle) < 0;
+
+    if (isPlayer) {
+      ensurePokemonMoves(nextFighter.pokemon);
+      this.state.player = nextFighter;
+      this.state.moveCooldowns = [0, 0, 0, 0];
+      this.state.playerBuffs = { attackMult: 1, defenseMult: 1, speedMult: 1, critBonus: 0 };
+      this.refreshAimPreview();
+      spawnStatusText(
+        this.state,
+        sw.x,
+        sw.y - 40,
+        `VAI ${target.nickname.toUpperCase()}!`,
+        '#34d399',
+        0.95
+      );
+    } else {
+      this.state.opponent = nextFighter;
+      this.state.opponentMoveBanner = `${this.state.trainerName.toUpperCase()} ENVIOU ${target.nickname.toUpperCase()}!`;
+      this.state.opponentMoveBannerTimer = 2.4;
+      spawnStatusText(
+        this.state,
+        sw.x,
+        sw.y - 40,
+        `VAI ${target.nickname.toUpperCase()}!`,
+        '#fb7185',
+        0.95
+      );
+    }
+
+    // Flash branco/vermelho + partículas de abertura da Pokébola
+    this.state.areaEffects.push({
+      id: this.state.nextEntityId++,
+      owner: sw.side,
+      kind: 'FLASH',
+      x: sw.x,
+      y: sw.y,
+      angle: 0,
+      radius: 36,
+      spread: Math.PI * 2,
+      color: '#ef4444',
+      life: 0.18,
+      maxLife: 0.18,
+    });
+    spawnImpactBurst(this.state, sw.x, sw.y, '#ffffff', 12);
+    spawnImpactBurst(this.state, sw.x, sw.y, '#ef4444', 10);
+  }
+
+  private updateSwitchTransitions(dt: number): void {
+    if (this.state.playerSwitchAnim) {
+      this.stepSwitchTransition(this.state.playerSwitchAnim, dt);
+    }
+    if (this.state.opponentSwitchAnim) {
+      this.stepSwitchTransition(this.state.opponentSwitchAnim, dt);
+    }
+  }
+
+  private stepSwitchTransition(sw: SwitchTransition, dt: number): void {
+    const isPlayer = sw.side === 'PLAYER';
+    const active = isPlayer ? this.state.player : this.state.opponent;
+    active.vx = 0;
+    active.vy = 0;
+    active.knockVx = 0;
+    active.knockVy = 0;
+    active.dashTimer = 0;
+    sw.x = active.x;
+    sw.y = active.y;
+    sw.elapsed += dt;
+
+    if (sw.phase === 'RECALL' && sw.elapsed >= sw.recallDuration) {
+      const team = isPlayer ? this.state.playerTeam : this.state.opponentTeam;
+      const target = team.find((m) => m.id === sw.targetPokemonId);
+      if (target && !sw.swapped) {
+        this.applySwitchedFighter(sw, target);
+        sw.swapped = true;
+      }
+      sw.phase = 'DEPLOY';
+      sw.elapsed = 0;
+      this.emitHud();
+      return;
+    }
+
+    if (sw.phase === 'DEPLOY' && sw.elapsed >= sw.deployDuration) {
+      const deployed = isPlayer ? this.state.player : this.state.opponent;
+      // Garante o tempo completo configurável de invulnerabilidade (i-frames) pós-entrada
+      deployed.invulnTimer = Math.max(deployed.invulnTimer, SWITCH_INVULN_DURATION);
+
+      if (isPlayer) {
+        this.state.playerSwitchAnim = null;
+      } else {
+        this.state.opponentSwitchAnim = null;
+        finishEnemySwitchingState(this.state.enemyAi);
+      }
+      this.emitHud();
+    }
   }
 
   public attemptFlee(): void {
@@ -464,7 +681,12 @@ export class ArenaGameLoop {
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
-    if (this.state.status !== 'ONGOING' || this.state.countdownTimer > 0.6 || this.state.pendingKnockoutSide) {
+    if (
+      this.state.status !== 'ONGOING' ||
+      this.state.countdownTimer > 0.6 ||
+      this.state.pendingKnockoutSide ||
+      this.state.playerSwitchAnim
+    ) {
       return;
     }
     e.preventDefault();
@@ -503,7 +725,7 @@ export class ArenaGameLoop {
       return;
     }
 
-    if (this.state.countdownTimer > 0.6 || this.state.pendingKnockoutSide) return;
+    if (this.state.countdownTimer > 0.6 || this.state.pendingKnockoutSide || this.state.playerSwitchAnim) return;
 
     // Slot 2 = Tecla Q, Slot 3 = Tecla E, Espaço = Dash
     if (key === ' ') {
@@ -538,6 +760,7 @@ export class ArenaGameLoop {
       this.state.status !== 'ONGOING' ||
       this.state.countdownTimer > 0.6 ||
       this.state.pendingKnockoutSide ||
+      this.state.playerSwitchAnim ||
       this.state.cooldowns.dash > 0 ||
       p.dashTimer > 0 ||
       p.anim.state === 'FAINT'
@@ -578,6 +801,7 @@ export class ArenaGameLoop {
       this.state.status !== 'ONGOING' ||
       this.state.countdownTimer > 0.6 ||
       this.state.pendingKnockoutSide ||
+      this.state.playerSwitchAnim ||
       p.anim.state === 'FAINT'
     ) {
       return;
@@ -631,6 +855,8 @@ export class ArenaGameLoop {
       this.destroyed ||
       this.state.status !== 'ONGOING' ||
       this.state.pendingKnockoutSide ||
+      this.state.playerSwitchAnim ||
+      this.state.player.pokemon.id !== p.pokemon.id ||
       this.state.player.hp <= 0 ||
       this.state.opponent.hp <= 0
     ) {
@@ -1090,28 +1316,16 @@ export class ArenaGameLoop {
     if (side === 'OPPONENT') {
       this.grantKnockoutExp(knocked);
 
-      const nextOpp = this.state.opponentTeam.find(
-        (m) => m.id !== knocked.pokemon.id && (this.state.opponentTeamHp.get(m.id) ?? m.current_hp) > 0
-      );
-
-      if (nextOpp && this.state.opponentType === 'TRAINER') {
-        const hp = this.state.opponentTeamHp.get(nextOpp.id) ?? nextOpp.current_hp;
-        const fresh = createFighter(
-          'OPPONENT',
-          { ...nextOpp, current_hp: hp },
-          this.state.bounds.right - 110,
-          this.state.bounds.top + this.state.bounds.height * 0.48
-        );
-        fresh.invulnTimer = 0.85;
-        this.state.opponent = fresh;
-        this.state.enemyAi.activeMoveId = null;
-        this.state.enemyAi.moveCooldowns = {};
-        this.state.opponentTrainerReact = { state: 'COMMAND', timer: 0.35 };
-        this.state.opponentMoveBanner = `${this.state.trainerName.toUpperCase()} ENVIOU ${nextOpp.nickname.toUpperCase()}`;
-        this.state.opponentMoveBannerTimer = 2.4;
-        spawnImpactBurst(this.state, fresh.x, fresh.y, '#fb7185', 20);
-        this.emitHud();
-        return;
+      // Exceção de Desmaio: troca imediata do treinador inimigo ignorando o cooldown de troca
+      if (this.state.opponentType === 'TRAINER') {
+        const nextOpp = chooseBestOpponentReplacement(this.state, knocked.pokemon.id);
+        if (nextOpp) {
+          this.startSwitchTransition('OPPONENT', nextOpp, true, {
+            x: this.state.bounds.right - 110,
+            y: this.state.bounds.top + this.state.bounds.height * 0.48,
+          });
+          return;
+        }
       }
 
       this.finish('PLAYER_WON');
@@ -1120,24 +1334,13 @@ export class ArenaGameLoop {
         (m) => m.id !== knocked.pokemon.id && (this.state.playerTeamHp.get(m.id) ?? m.current_hp) > 0
       );
 
+      // Exceção de Desmaio: troca imediata do jogador ignorando o cooldown de troca
       if (nextPlayer) {
-        const hp = this.state.playerTeamHp.get(nextPlayer.id) ?? nextPlayer.current_hp;
-        const fresh = createFighter(
-          'PLAYER',
-          { ...nextPlayer, current_hp: hp },
-          this.state.bounds.left + 110,
-          this.state.bounds.top + this.state.bounds.height * 0.52
-        );
-        fresh.invulnTimer = 0.9;
-        ensurePokemonMoves(fresh.pokemon);
-        this.state.player = fresh;
-        this.state.moveCooldowns = [0, 0, 0, 0];
-        this.state.playerBuffs = { attackMult: 1, defenseMult: 1, speedMult: 1, critBonus: 0 };
-        this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.35 };
-        this.refreshAimPreview();
-        spawnImpactBurst(this.state, fresh.x, fresh.y, '#34d399', 20);
-        spawnStatusText(this.state, fresh.x, fresh.y - 42, `VAI ${nextPlayer.nickname.toUpperCase()}!`, '#34d399', 1.0);
-        this.emitHud();
+        this.state.cooldowns.switch = 0;
+        this.startSwitchTransition('PLAYER', nextPlayer, true, {
+          x: this.state.bounds.left + 110,
+          y: this.state.bounds.top + this.state.bounds.height * 0.52,
+        });
         return;
       }
 
@@ -1236,10 +1439,14 @@ export class ArenaGameLoop {
 
       s.elapsed += dt;
       s.cooldowns.dash = Math.max(0, s.cooldowns.dash - dt);
+      if (!s.playerSwitchAnim) {
+        s.cooldowns.switch = Math.max(0, s.cooldowns.switch - dt);
+      }
       for (let i = 0; i < 4; i++) {
         s.moveCooldowns[i] = Math.max(0, s.moveCooldowns[i] - dt);
       }
 
+      this.updateSwitchTransitions(dt);
       this.updatePlayerMovement(dt);
 
       updateEnemyAi(s, dt, {
@@ -1258,14 +1465,91 @@ export class ArenaGameLoop {
             color: opts.color,
             glowColor: opts.glowColor,
             knockback: opts.knockback,
-            slowDuration: 0,
+            slowDuration: opts.slowDuration,
             life: opts.life,
             maxLife: opts.life,
             ultGain: 0,
+            heavy: opts.heavy,
           });
-          triggerAttackAnim(s.opponent, opts.angle, 0.9);
-          spawnMuzzleFlash(s, opts.x, opts.y, opts.angle, opts.color, 14);
+          spawnMuzzleFlash(s, opts.x, opts.y, opts.angle, opts.color, opts.heavy ? 20 : 14);
+        },
+        executeConeAttack: (opts) => {
+          s.areaEffects.push({
+            id: s.nextEntityId++,
+            owner: 'OPPONENT',
+            kind: 'CONE',
+            x: opts.x,
+            y: opts.y,
+            angle: opts.angle,
+            radius: opts.radius,
+            spread: opts.spread,
+            color: opts.color,
+            life: 0.3,
+            maxLife: 0.3,
+          });
+          spawnGroundDecal(
+            s,
+            opts.x,
+            opts.y + 4,
+            Math.min(44, opts.radius * 0.5),
+            opts.heavy ? 'CRATER' : 'SCORCH'
+          );
+
+          const hit = isTargetInCone({
+            originX: opts.x,
+            originY: opts.y,
+            angle: opts.angle,
+            radius: opts.radius,
+            spread: opts.spread,
+            target: s.player,
+          });
+
+          if (hit) {
+            const hitAngle = Math.atan2(s.player.y - opts.y, s.player.x - opts.x);
+            this.applyDamage(s.player, opts.damage, hitAngle, opts.knockback, {
+              slowDuration: opts.slowDuration,
+              heavy: opts.heavy,
+              typeMultiplier: opts.typeMultiplier,
+            });
+          }
+
+          const burstDist = Math.min(48, opts.radius * 0.5);
+          spawnImpactBurst(
+            s,
+            opts.x + Math.cos(opts.angle) * burstDist,
+            opts.y + Math.sin(opts.angle) * burstDist,
+            opts.color,
+            opts.heavy ? 16 : 11
+          );
+        },
+        onSelfMove: (opts) => {
+          s.areaEffects.push({
+            id: s.nextEntityId++,
+            owner: 'OPPONENT',
+            kind: 'RING',
+            x: opts.x,
+            y: opts.y,
+            angle: 0,
+            radius: 64,
+            spread: Math.PI * 2,
+            color: opts.color,
+            life: 0.35,
+            maxLife: 0.35,
+          });
+          const fxColor = opts.healedAmount > 0 ? '#4ade80' : opts.color;
+          spawnImpactBurst(s, opts.x, opts.y, fxColor, 14);
+          spawnStatusText(s, opts.x, opts.y - 44, opts.label, fxColor, 0.9);
+        },
+        onDashStart: (opts) => {
+          spawnDashBurst(s, opts.x, opts.y, opts.color);
+          spawnGroundDecal(s, opts.x, opts.y + 4, 18, 'DUST_RING');
+        },
+        onAttackStart: (angle, recoil) => {
+          triggerAttackAnim(s.opponent, angle, recoil);
           s.opponentTrainerReact = { state: 'COMMAND', timer: 0.28 };
+        },
+        requestSwitch: (targetPokemonId, reason) => {
+          this.startOpponentTacticalSwitch(targetPokemonId, reason);
         },
         announceMove: (moveName) => {
           s.opponentMoveBanner = moveName;
@@ -1298,6 +1582,12 @@ export class ArenaGameLoop {
 
   private updatePlayerMovement(dt: number): void {
     const p = this.state.player;
+    if (this.state.playerSwitchAnim) {
+      p.vx = 0;
+      p.vy = 0;
+      p.dashTimer = 0;
+      return;
+    }
     const aimAngle = this.getAimAngle();
     let targetVx = 0;
     let targetVy = 0;
@@ -1383,8 +1673,18 @@ export class ArenaGameLoop {
   private updateOpponentVisualFacing(dt: number): void {
     const opp = this.state.opponent;
     if (opp.anim.state === 'FAINT') return;
+    if (opp.dashTimer > 0) {
+      opp.visualAngle = Math.atan2(opp.dashDirY, opp.dashDirX);
+      return;
+    }
     if (opp.anim.attackTimer > 0) {
       opp.visualAngle = opp.anim.attackAngle;
+      return;
+    }
+    if (this.state.enemyAi.state === 'ATTACKING' && this.state.enemyAi.attackWindupTimer > 0) {
+      opp.visualAngle = normalizeAngle(
+        opp.visualAngle + normalizeAngle(opp.facingAngle - opp.visualAngle) * Math.min(1, dt * 20)
+      );
       return;
     }
     const speed = Math.hypot(opp.vx, opp.vy);
@@ -1592,6 +1892,9 @@ export class ArenaGameLoop {
         maxHp: m.max_hp,
         active: m.id === s.opponent.pokemon.id,
       })),
+      playerSwitchCooldown: s.cooldowns.switch,
+      playerSwitchMaxCooldown: PLAYER_SWITCH_COOLDOWN,
+      playerSwitching: Boolean(s.playerSwitchAnim),
       opponentMoveBanner: s.opponentMoveBanner,
       dash: {
         cooldown: s.cooldowns.dash,

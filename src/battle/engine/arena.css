@@ -262,6 +262,7 @@
 .th-party-strip {
   pointer-events: auto;
   display: flex;
+  align-items: center;
   gap: 5px;
   padding-left: 4px;
 }
@@ -296,6 +297,24 @@
   opacity: 0.38;
   filter: grayscale(1);
   cursor: not-allowed;
+}
+
+.th-party-chip.is-switch-cooling {
+  opacity: 0.56;
+  border-color: #475569;
+  cursor: not-allowed;
+}
+
+.th-switch-cd-pill {
+  padding: 4px 8px;
+  background: rgba(16, 27, 25, 0.92);
+  border: 1px solid #f59e0b;
+  color: #fde047;
+  font-size: 9px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
 .th-chip-key {

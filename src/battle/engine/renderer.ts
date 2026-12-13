@@ -15,6 +15,7 @@ import {
   GroundDecal,
   Obstacle,
   Projectile,
+  SwitchTransition,
   Telegraph,
   TrainerReactState,
 } from './types';
@@ -25,6 +26,7 @@ const MAX_POKEMON_WIDTH = 58;
 // Constantes reutilizáveis para evitar alocações de arrays a cada frame
 const DECAL_DASH = [6, 5];
 const SLOW_DASH = [5, 4];
+const TELEGRAPH_DASH = [7, 5];
 const EMPTY_DASH: number[] = [];
 
 type RenderSlotKind = 'TRAINER_PLAYER' | 'TRAINER_OPPONENT' | 'OBSTACLE' | 'FIGHTER_PLAYER' | 'FIGHTER_OPPONENT' | 'PROJECTILE';
@@ -118,12 +120,28 @@ export class ArenaRenderer {
       this.drawGroundDecals(ctx, state.decals);
     }
 
-    // 3. Indicador visual de mira (alcance Físico perto + Especial longe), telegraphs e efeitos de chão
-    if (state.status === 'ONGOING' && state.player.hp > 0 && state.player.anim.state !== 'FAINT') {
+    // 3. Indicador visual de mira (alcance Físico perto + Especial longe), telegraphs de ataque e efeitos de chão
+    if (
+      state.status === 'ONGOING' &&
+      !state.playerSwitchAnim &&
+      state.player.hp > 0 &&
+      state.player.anim.state !== 'FAINT'
+    ) {
       this.drawAimIndicator(ctx, state);
     }
     if (state.telegraphs.length > 0) {
       this.drawTelegraphs(ctx, state.telegraphs);
+    }
+    if (
+      state.status === 'ONGOING' &&
+      !state.opponentSwitchAnim &&
+      state.opponent.hp > 0 &&
+      state.opponent.anim.state !== 'FAINT' &&
+      state.enemyAi.state === 'ATTACKING' &&
+      state.enemyAi.attackWindupTimer > 0 &&
+      state.enemyAi.telegraphShape !== 'NONE'
+    ) {
+      this.drawEnemyAiTelegraph(ctx, state);
     }
     if (state.areaEffects.length > 0) {
       this.drawAreaEffects(ctx, state.areaEffects);
@@ -176,10 +194,10 @@ export class ArenaRenderer {
           this.drawObstacle(ctx, slot.obstacle!, state);
           break;
         case 'FIGHTER_PLAYER':
-          this.drawFighter(ctx, slot.fighter!, true, state.mouseWorld);
+          this.drawFighter(ctx, slot.fighter!, true, state.mouseWorld, state.playerSwitchAnim);
           break;
         case 'FIGHTER_OPPONENT':
-          this.drawFighter(ctx, slot.fighter!, false, state.mouseWorld);
+          this.drawFighter(ctx, slot.fighter!, false, state.mouseWorld, state.opponentSwitchAnim);
           break;
         case 'PROJECTILE':
           this.drawProjectile(ctx, slot.projectile!);
@@ -420,7 +438,8 @@ export class ArenaRenderer {
     ctx: CanvasRenderingContext2D,
     fighter: Fighter,
     isPlayer: boolean,
-    mouseWorld: { x: number; y: number }
+    mouseWorld: { x: number; y: number },
+    switchAnim: SwitchTransition | null
   ): void {
     const pokedexId = fighter.pokemon.species.pokedex_number;
     const dirPack = this.pixelAssets.getDirectionalPokemon(pokedexId);
@@ -566,75 +585,130 @@ export class ArenaRenderer {
 
     // 4. Sprite Top-Down 3/4 lateralizado desenhado direto do atlas GPU
     let visualHeight = TARGET_POKEMON_HEIGHT;
-    ctx.save();
-    ctx.translate(fighter.x + a.offsetX, fighter.y - fighter.z + 5.5 + a.offsetY);
-    if (a.rotation !== 0) ctx.rotate(a.rotation);
 
-    if (a.state === 'FAINT') {
-      ctx.globalAlpha = Math.max(0.1, a.faintTimer / Math.max(0.01, a.faintDuration));
-    } else if (fighter.invulnTimer > 0 && Math.floor(fighter.animTime * 20) % 2 === 0) {
-      ctx.globalAlpha = 0.55;
-    }
+    // Modificadores visuais para animação de troca com Pokébola (RECALL encolhe vermelho / DEPLOY surge do flash)
+    let switchScale = 1;
+    let switchLiftY = 0;
+    let switchTint: 'NONE' | 'RED' | 'WHITE' = 'NONE';
+    let hideSpriteForPokeball = false;
 
-    if (useDirectional) {
-      const clipSel = this.selectDirectionalClip(dirPack, a.state);
-      if (clipSel) {
-        const dir8 = angleToDir8(fighter.visualAngle);
-        const sampleTime = a.state === 'ATTACK' ? a.stateTime : fighter.animTime;
-        const { frame } = sampleDirectionalFrame(
-          clipSel.clip,
-          dir8,
-          sampleTime,
-          clipSel.speedMul,
-          clipSel.loop
-        );
-        const sc = dirPack.drawScale;
-        const drawW = frame.width * sc;
-        const drawH = frame.height * sc;
-        visualHeight = Math.max(40, dirPack.refContentHeight * sc);
-
-        ctx.scale(a.scaleX, a.scaleY);
-
-        const dx = -drawW * 0.5 + frame.anchorOffsetX * sc;
-        const dy = -drawH - frame.anchorLiftY * sc;
-        const atlas = fighter.hitFlashTimer > 0 ? clipSel.clip.flashSheet : clipSel.clip.sheet;
-        ctx.drawImage(atlas, frame.sx, frame.sy, frame.sw, frame.sh, dx, dy, drawW, drawH);
+    if (switchAnim) {
+      if (switchAnim.phase === 'RECALL') {
+        const p = Math.max(0, Math.min(1, switchAnim.elapsed / Math.max(0.01, switchAnim.recallDuration)));
+        switchScale = Math.max(0.08, 1 - p * 0.9);
+        switchLiftY = -p * 12;
+        switchTint = 'RED';
+      } else {
+        const p = Math.max(0, Math.min(1, switchAnim.elapsed / Math.max(0.01, switchAnim.deployDuration)));
+        if (p < 0.28) {
+          hideSpriteForPokeball = true;
+        } else {
+          const emerge = (p - 0.28) / 0.72;
+          switchScale = 0.22 + emerge * 0.78 + Math.sin(emerge * Math.PI) * 0.14;
+          if (emerge < 0.35) {
+            switchTint = 'WHITE';
+          } else if (emerge < 0.62) {
+            switchTint = 'RED';
+          }
+        }
       }
-    } else if (fallback && fallback.asset.status === 'ready' && fallback.asset.sheet && fallback.asset.frames.length > 0) {
-      const fps = a.state === 'RUN' ? 11 : a.state === 'DASH' ? 14 : 5;
-      const frameIdx = Math.floor(fighter.animTime * fps) % fallback.asset.frames.length;
-      const frame = fallback.asset.frames[frameIdx];
-      const { drawW, drawH } = this.computeSpriteSize(frame.width, frame.height);
-      visualHeight = drawH;
-
-      // Ciclo estilo Pokémon Emerald (2 frames de pulso + leve flutuação) para sprites estáticos FireRed/Emerald
-      const emeraldStep = !fallback.isLocalSheet && a.state !== 'FAINT'
-        ? Math.floor(fighter.animTime * 2.8) % 2
-        : 0;
-      const emeraldSX = emeraldStep === 1 ? 1.035 : 1.0;
-      const emeraldSY = emeraldStep === 1 ? 0.965 : 1.0;
-      const emeraldLiftY = emeraldStep === 1 ? -1.5 : 0;
-
-      const shouldFlip = fallback.isLocalSheet
-        ? fighter.facingDir === 'right' || (!fighter.flipX && fighter.facingDir !== 'left')
-        : fighter.flipX && fighter.facingDir !== 'up';
-
-      ctx.scale((shouldFlip ? -1 : 1) * a.scaleX * emeraldSX, a.scaleY * emeraldSY);
-      const atlas =
-        fighter.hitFlashTimer > 0 && fallback.asset.flashSheet
-          ? fallback.asset.flashSheet
-          : fallback.asset.sheet;
-      ctx.drawImage(atlas, frame.sx, frame.sy, frame.sw, frame.sh, -drawW * 0.5, -drawH + emeraldLiftY, drawW, drawH);
-    } else {
-      ctx.fillStyle = fighter.hitFlashTimer > 0 ? '#ffffff' : isPlayer ? '#34d399' : '#f43f5e';
-      ctx.beginPath();
-      ctx.ellipse(0, -14, 13, 12, 0, 0, Math.PI * 2);
-      ctx.fill();
     }
-    ctx.restore();
+
+    if (!hideSpriteForPokeball) {
+      ctx.save();
+      ctx.translate(fighter.x + a.offsetX, fighter.y - fighter.z + 5.5 + a.offsetY + switchLiftY);
+      if (a.rotation !== 0) ctx.rotate(a.rotation);
+
+      if (a.state === 'FAINT') {
+        ctx.globalAlpha = Math.max(0.1, a.faintTimer / Math.max(0.01, a.faintDuration));
+      } else if (!switchAnim && fighter.invulnTimer > 0 && Math.floor(fighter.animTime * 16) % 2 === 0) {
+        // Efeito de piscar (opacidade alternada) durante os i-frames pós-troca / invulnerabilidade
+        ctx.globalAlpha = 0.36;
+      }
+
+      if (useDirectional) {
+        const clipSel = this.selectDirectionalClip(dirPack, a.state);
+        if (clipSel) {
+          const dir8 = angleToDir8(fighter.visualAngle);
+          const sampleTime = a.state === 'ATTACK' ? a.stateTime : fighter.animTime;
+          const { frame } = sampleDirectionalFrame(
+            clipSel.clip,
+            dir8,
+            sampleTime,
+            clipSel.speedMul,
+            clipSel.loop
+          );
+          const sc = dirPack.drawScale;
+          const drawW = frame.width * sc;
+          const drawH = frame.height * sc;
+          visualHeight = Math.max(40, dirPack.refContentHeight * sc);
+
+          ctx.scale(a.scaleX * switchScale, a.scaleY * switchScale);
+
+          const dx = -drawW * 0.5 + frame.anchorOffsetX * sc;
+          const dy = -drawH - frame.anchorLiftY * sc;
+          const atlas =
+            switchTint === 'RED'
+              ? this.pixelAssets.getTintedAtlas(clipSel.clip.sheet, '#ef4444')
+              : switchTint === 'WHITE' || fighter.hitFlashTimer > 0
+              ? clipSel.clip.flashSheet
+              : clipSel.clip.sheet;
+          ctx.drawImage(atlas, frame.sx, frame.sy, frame.sw, frame.sh, dx, dy, drawW, drawH);
+        }
+      } else if (fallback && fallback.asset.status === 'ready' && fallback.asset.sheet && fallback.asset.frames.length > 0) {
+        const fps = a.state === 'RUN' ? 11 : a.state === 'DASH' ? 14 : 5;
+        const frameIdx = Math.floor(fighter.animTime * fps) % fallback.asset.frames.length;
+        const frame = fallback.asset.frames[frameIdx];
+        const { drawW, drawH } = this.computeSpriteSize(frame.width, frame.height);
+        visualHeight = drawH;
+
+        // Ciclo estilo Pokémon Emerald (2 frames de pulso + leve flutuação) para sprites estáticos FireRed/Emerald
+        const emeraldStep = !fallback.isLocalSheet && a.state !== 'FAINT'
+          ? Math.floor(fighter.animTime * 2.8) % 2
+          : 0;
+        const emeraldSX = emeraldStep === 1 ? 1.035 : 1.0;
+        const emeraldSY = emeraldStep === 1 ? 0.965 : 1.0;
+        const emeraldLiftY = emeraldStep === 1 ? -1.5 : 0;
+
+        const shouldFlip = fallback.isLocalSheet
+          ? fighter.facingDir === 'right' || (!fighter.flipX && fighter.facingDir !== 'left')
+          : fighter.flipX && fighter.facingDir !== 'up';
+
+        ctx.scale(
+          (shouldFlip ? -1 : 1) * a.scaleX * emeraldSX * switchScale,
+          a.scaleY * emeraldSY * switchScale
+        );
+        const atlas =
+          switchTint === 'RED'
+            ? this.pixelAssets.getTintedAtlas(fallback.asset.sheet, '#ef4444')
+            : (switchTint === 'WHITE' || fighter.hitFlashTimer > 0) && fallback.asset.flashSheet
+            ? fallback.asset.flashSheet
+            : fallback.asset.sheet;
+        ctx.drawImage(atlas, frame.sx, frame.sy, frame.sw, frame.sh, -drawW * 0.5, -drawH + emeraldLiftY, drawW, drawH);
+      } else {
+        ctx.scale(switchScale, switchScale);
+        ctx.fillStyle =
+          switchTint === 'RED'
+            ? '#ef4444'
+            : switchTint === 'WHITE' || fighter.hitFlashTimer > 0
+            ? '#ffffff'
+            : isPlayer
+            ? '#34d399'
+            : '#f43f5e';
+        ctx.beginPath();
+        ctx.ellipse(0, -14, 13, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 4b. Efeito visual de Pokébola (flash vermelho de recolhimento / Pokébola abrindo com flash branco/vermelho)
+    if (switchAnim) {
+      this.drawSwitchPokeballFx(ctx, fighter, switchAnim);
+    }
 
     // 5. Mini barra de HP acima do Pokémon (com rastro de dano)
-    if (a.state !== 'FAINT') {
+    if (a.state !== 'FAINT' && !switchAnim) {
       const barW = 44;
       const bx = fighter.x - barW * 0.5;
       const by = fighter.y - fighter.z - visualHeight - 10;
@@ -678,6 +752,240 @@ export class ArenaRenderer {
         ctx.fill();
       }
     }
+  }
+
+  private drawSwitchPokeballFx(
+    ctx: CanvasRenderingContext2D,
+    fighter: Fighter,
+    sw: SwitchTransition
+  ): void {
+    const cx = fighter.x;
+    const cy = fighter.y - 16;
+
+    ctx.save();
+
+    if (sw.phase === 'RECALL') {
+      // Flash vermelho rápido encolhendo e recolhendo o Pokémon em energia carmesim
+      const p = Math.max(0, Math.min(1, sw.elapsed / Math.max(0.01, sw.recallDuration)));
+      const orbR = Math.max(4, (1 - p * 0.65) * 26);
+
+      ctx.globalAlpha = 0.42 * (1 - p * 0.4);
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(cx, cy, orbR * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.85 * (1 - p * 0.35);
+      ctx.fillStyle = '#fecaca';
+      ctx.beginPath();
+      ctx.arc(cx, cy, orbR * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Feixe vermelho vertical recolhendo
+      ctx.globalAlpha = 0.72 * (1 - p * 0.5);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = Math.max(2, (1 - p) * 9);
+      ctx.beginPath();
+      ctx.moveTo(cx, fighter.y + 4);
+      ctx.lineTo(cx + (sw.side === 'PLAYER' ? -24 : 24) * p, cy - 28 * p);
+      ctx.stroke();
+
+      ctx.restore();
+      return;
+    }
+
+    // Fase DEPLOY: Pokébola abrindo + flash branco/vermelho revelando o novo Pokémon na mesma posição
+    const p = Math.max(0, Math.min(1, sw.elapsed / Math.max(0.01, sw.deployDuration)));
+
+    // 1. Animação curta da Pokébola abrindo (0..0.58)
+    if (p < 0.62) {
+      const openP = Math.max(0, Math.min(1, p / 0.45));
+      const ballAlpha = p < 0.42 ? 1 : Math.max(0, 1 - (p - 0.42) / 0.2);
+      const ballR = 11;
+      const split = openP * 7;
+
+      ctx.save();
+      ctx.globalAlpha = ballAlpha;
+      ctx.translate(cx, cy - 2);
+
+      // Metade inferior branca abrindo para baixo
+      ctx.save();
+      ctx.translate(0, split * 0.65);
+      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, ballR, 0, Math.PI);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Metade superior vermelha abrindo e inclinando para cima
+      ctx.save();
+      ctx.translate(0, -split);
+      ctx.rotate(-openP * 0.45);
+      ctx.fillStyle = '#ef4444';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, ballR, Math.PI, Math.PI * 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Botão central iluminado
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // 2. Flash branco/vermelho curto ao abrir a Pokébola
+    const flashPeak = Math.sin(Math.min(1, p / 0.85) * Math.PI);
+    if (flashPeak > 0.02) {
+      const outerR = 12 + p * 36;
+      ctx.globalAlpha = flashPeak * 0.55;
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = flashPeak * 0.88;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR * 0.62, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = flashPeak * 0.8;
+      ctx.strokeStyle = '#fecaca';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR * 1.08, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawEnemyAiTelegraph(ctx: CanvasRenderingContext2D, state: ArenaState): void {
+    const enemy = state.opponent;
+    const ai = state.enemyAi;
+    const progress = Math.max(
+      0,
+      Math.min(1, 1 - ai.attackWindupTimer / Math.max(0.01, ai.attackWindupDuration))
+    );
+
+    ctx.save();
+
+    // Pulso de preparação sob os pés do inimigo (somente para wind-up de ataque — sem barra para dash)
+    const pulseRadius = enemy.radius * (1.28 + Math.sin(progress * Math.PI) * 0.32);
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 2.5;
+    ctx.globalAlpha = 0.5 + progress * 0.45;
+    ctx.beginPath();
+    ctx.ellipse(enemy.x, enemy.y + 5.5, pulseRadius, pulseRadius * 0.48, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (ai.telegraphShape === 'CONE') {
+      const startAng = ai.lockedAngle - ai.telegraphSpread * 0.5;
+      const endAng = ai.lockedAngle + ai.telegraphSpread * 0.5;
+
+      // Borda externa fixa mostrando exatamente o alcance total do golpe
+      ctx.globalAlpha = 0.15;
+      ctx.fillStyle = '#e11d48';
+      ctx.beginPath();
+      ctx.moveTo(enemy.x, enemy.y);
+      ctx.arc(enemy.x, enemy.y, ai.telegraphRadius, startAng, endAng);
+      ctx.closePath();
+      ctx.fill();
+
+      // Preenchimento crescente sincronizado com o wind-up do ataque
+      ctx.globalAlpha = 0.28 + progress * 0.22;
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.moveTo(enemy.x, enemy.y);
+      ctx.arc(enemy.x, enemy.y, ai.telegraphRadius * progress, startAng, endAng);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 2;
+      ctx.setLineDash(TELEGRAPH_DASH);
+      ctx.beginPath();
+      ctx.moveTo(enemy.x, enemy.y);
+      ctx.arc(enemy.x, enemy.y, ai.telegraphRadius, startAng, endAng);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash(EMPTY_DASH);
+    } else if (ai.telegraphShape === 'LINE') {
+      const dirX = Math.cos(ai.lockedAngle);
+      const dirY = Math.sin(ai.lockedAngle);
+      let maxLen = Math.min(ai.telegraphRadius, 560);
+
+      for (let i = 0; i < state.obstacles.length; i++) {
+        const obs = state.obstacles[i];
+        const toObsX = obs.x - enemy.x;
+        const toObsY = obs.y - enemy.y;
+        const proj = toObsX * dirX + toObsY * dirY;
+        if (proj <= 0 || proj >= maxLen) continue;
+        const perpSq = toObsX * toObsX + toObsY * toObsY - proj * proj;
+        const hitR = obs.radius + 6;
+        if (perpSq < hitR * hitR) {
+          const hitDist = Math.max(0, proj - Math.sqrt(hitR * hitR - perpSq));
+          if (hitDist < maxLen) maxLen = hitDist;
+        }
+      }
+
+      const startX = enemy.x + dirX * (enemy.radius + 6);
+      const startY = enemy.y + dirY * (enemy.radius + 6);
+      const endX = enemy.x + dirX * maxLen;
+      const endY = enemy.y + dirY * maxLen;
+
+      ctx.globalAlpha = 0.2 + progress * 0.22;
+      ctx.strokeStyle = ai.telegraphColor;
+      ctx.lineWidth = 12 * (1 - progress * 0.5) + 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.72 + progress * 0.26;
+      ctx.strokeStyle = '#fecdd3';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash(TELEGRAPH_DASH);
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+      ctx.setLineDash(EMPTY_DASH);
+    } else if (ai.telegraphShape === 'RING') {
+      const r = Math.max(24, ai.telegraphRadius);
+      ctx.globalAlpha = 0.2 + progress * 0.2;
+      ctx.fillStyle = ai.telegraphColor;
+      ctx.beginPath();
+      ctx.arc(enemy.x, enemy.y, r * progress, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = ai.telegraphColor;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash(TELEGRAPH_DASH);
+      ctx.beginPath();
+      ctx.arc(enemy.x, enemy.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash(EMPTY_DASH);
+    }
+
+    ctx.restore();
   }
 
   private drawAimIndicator(ctx: CanvasRenderingContext2D, state: ArenaState): void {
@@ -828,6 +1136,7 @@ export class ArenaRenderer {
 
   private drawProjectile(ctx: CanvasRenderingContext2D, proj: Projectile): void {
     const r = proj.radius;
+    ctx.save();
     ctx.fillStyle = 'rgba(8, 22, 12, 0.28)';
     ctx.beginPath();
     ctx.ellipse(proj.x, proj.y + 8, proj.radius * 0.9, proj.radius * 0.42, 0, 0, Math.PI * 2);

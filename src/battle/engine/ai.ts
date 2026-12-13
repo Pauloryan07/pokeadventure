@@ -1,11 +1,88 @@
 import { getMoveById, getMoveCooldown, getMoveRangeSpec, MoveDefinition } from '../movesData';
 import { buildOpponentMoves } from '../movesStore';
-import { getTypePalette } from '../typeEffectiveness';
+import { getTypeMultiplier, getTypePalette } from '../typeEffectiveness';
+import { PlayerPokemon } from '../types';
 import {
   computeActionDamageResult,
   hasLineOfSight,
 } from './physics';
-import { ArenaState } from './types';
+import {
+  ArenaState,
+  EnemyAiConfig,
+  EnemyAiRuntimeState,
+  FacingDir,
+  Fighter,
+} from './types';
+
+/**
+ * Parâmetros configuráveis da IA dos Pokémons inimigos e do Treinador rival.
+ * Ajuste aqui velocidade/duração/cooldown do dash, tempos de ataque e critérios de troca.
+ */
+export const DEFAULT_ENEMY_AI_CONFIG: EnemyAiConfig = {
+  // 1. Sistema de Cooldown de Ataque (segundos)
+  attackCooldownMin: 2.0,
+  attackCooldownMax: 3.0,
+  initialAttackDelay: 1.0,
+
+  // Wind-up claro e janela de recuperação do estado ATTACKING
+  meleeWindupDuration: 0.42,
+  rangedWindupDuration: 0.40,
+  statusWindupDuration: 0.44,
+  attackRecoveryDuration: 0.28,
+  postAttackIdleDuration: 0.65,
+
+  // 2. Mecânica de Dash (cooldown funciona apenas internamente, sem barra visual)
+  dashSpeed: 430,
+  dashDuration: 0.24,
+  dashCooldown: 4.5,
+  dashMinRange: 145,
+  dashMaxRange: 340,
+  dashAfterimageInterval: 0.036,
+
+  // 3. Sistema de Troca de Pokémons do Treinador Inimigo
+  switchCooldown: 8.0,
+  switchLowHpThreshold: 0.28,
+  switchEvalInterval: 0.55,
+};
+
+export function createEnemyAiState(
+  overrides?: Partial<EnemyAiConfig>
+): EnemyAiRuntimeState {
+  const config: EnemyAiConfig = {
+    ...DEFAULT_ENEMY_AI_CONFIG,
+    ...overrides,
+  };
+
+  return {
+    state: 'CHASE',
+    stateTimer: 0,
+    stateDuration: 0,
+    attackCooldown: config.initialAttackDelay,
+    dashCooldown: 0,
+    dashAfterimageAccum: 0,
+    switchCooldown: 0,
+    switchEvalTimer: 0.85,
+    attackWindupTimer: 0,
+    attackWindupDuration: 0,
+    telegraphShape: 'NONE',
+    telegraphRadius: 0,
+    telegraphSpread: 0,
+    telegraphColor: '#fb7185',
+    lockedAngle: Math.PI,
+    lockedTargetX: 0,
+    lockedTargetY: 0,
+    pendingMoveId: null,
+    attackExecuted: false,
+    dashTowardPlayer: true,
+    strafeDir: Math.random() < 0.5 ? -1 : 1,
+    strafeTimer: 1.3 + Math.random() * 1.1,
+    activeMoveId: null,
+    moveCooldowns: {},
+    config,
+  };
+}
+
+export type TrainerSwitchReason = 'TYPE_DISADVANTAGE' | 'LOW_HP';
 
 export interface AiCallbacks {
   spawnProjectile: (opts: {
@@ -20,9 +97,221 @@ export interface AiCallbacks {
     color: string;
     glowColor: string;
     knockback: number;
+    slowDuration: number;
     life: number;
+    heavy: boolean;
   }) => void;
+  executeConeAttack: (opts: {
+    x: number;
+    y: number;
+    angle: number;
+    radius: number;
+    spread: number;
+    damage: number;
+    typeMultiplier: number;
+    knockback: number;
+    slowDuration: number;
+    heavy: boolean;
+    color: string;
+  }) => void;
+  onSelfMove: (opts: {
+    x: number;
+    y: number;
+    color: string;
+    healedAmount: number;
+    label: string;
+  }) => void;
+  onDashStart: (opts: {
+    x: number;
+    y: number;
+    angle: number;
+    color: string;
+  }) => void;
+  onAttackStart: (angle: number, recoil: number) => void;
+  requestSwitch: (targetPokemonId: number, reason: TrainerSwitchReason) => void;
   announceMove: (moveName: string) => void;
+}
+
+interface MatchupEvaluation {
+  pokemon: PlayerPokemon;
+  hp: number;
+  maxHp: number;
+  hpPct: number;
+  /** Melhor multiplicador ofensivo STAB deste Pokémon contra o Pokémon ativo do jogador. */
+  offenseMult: number;
+  /** Pior multiplicador defensivo recebido pelos tipos STAB do Pokémon ativo do jogador. */
+  damageTakenMult: number;
+  /** Pontuação líquida de tipo: log2(offenseMult) - log2(damageTakenMult). Quanto maior, melhor. */
+  typeScore: number;
+}
+
+function randomRange(min: number, max: number): number {
+  if (max <= min) return min;
+  return min + Math.random() * (max - min);
+}
+
+function angleToFacingDir(angle: number): FacingDir {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  if (Math.abs(cos) >= Math.abs(sin)) {
+    return cos >= 0 ? 'right' : 'left';
+  }
+  return sin >= 0 ? 'down' : 'up';
+}
+
+function updateFacingFromAngle(enemy: Fighter, angle: number): void {
+  enemy.facingAngle = angle;
+  enemy.facingDir = angleToFacingDir(angle);
+  enemy.flipX = Math.cos(angle) < 0;
+}
+
+function getSpeciesTypes(pokemon: PlayerPokemon): string[] {
+  const list: string[] = [];
+  if (pokemon.species.type_primary) list.push(pokemon.species.type_primary);
+  if (pokemon.species.type_secondary) list.push(pokemon.species.type_secondary);
+  return list.length > 0 ? list : ['Normal'];
+}
+
+function evaluateMatchup(
+  candidate: PlayerPokemon,
+  candidateHp: number,
+  playerPokemon: PlayerPokemon
+): MatchupEvaluation {
+  const candTypes = getSpeciesTypes(candidate);
+  const playerTypes = getSpeciesTypes(playerPokemon);
+
+  let offenseMult = 0;
+  for (const ct of candTypes) {
+    const mult = getTypeMultiplier(ct, playerTypes);
+    if (mult > offenseMult) offenseMult = mult;
+  }
+  if (offenseMult <= 0) offenseMult = 1;
+
+  let damageTakenMult = 0;
+  for (const pt of playerTypes) {
+    const mult = getTypeMultiplier(pt, candTypes);
+    if (mult > damageTakenMult) damageTakenMult = mult;
+  }
+  if (damageTakenMult <= 0) damageTakenMult = 1;
+
+  const maxHp = Math.max(1, candidate.max_hp);
+  const safeHp = Math.max(0, Math.min(maxHp, candidateHp));
+  const typeScore = Math.log2(Math.max(0.25, offenseMult)) - Math.log2(Math.max(0.25, damageTakenMult));
+
+  return {
+    pokemon: candidate,
+    hp: safeHp,
+    maxHp,
+    hpPct: safeHp / maxHp,
+    offenseMult,
+    damageTakenMult,
+    typeScore,
+  };
+}
+
+function getAliveReserveEvaluations(
+  state: ArenaState,
+  excludePokemonId: number
+): MatchupEvaluation[] {
+  const list: MatchupEvaluation[] = [];
+  for (const member of state.opponentTeam) {
+    if (member.id === excludePokemonId) continue;
+    const savedHp = state.opponentTeamHp.get(member.id) ?? member.current_hp;
+    if (savedHp <= 0) continue;
+    list.push(evaluateMatchup(member, savedHp, state.player.pokemon));
+  }
+  return list;
+}
+
+/**
+ * Escolhe o melhor Pokémon reserva vivo após o Pokémon ativo do treinador desmaiar
+ * (ignora cooldown de troca, priorizando melhor relação de tipo e maior HP).
+ */
+export function chooseBestOpponentReplacement(
+  state: ArenaState,
+  faintedPokemonId: number
+): PlayerPokemon | null {
+  const reserves = getAliveReserveEvaluations(state, faintedPokemonId);
+  if (reserves.length === 0) return null;
+
+  reserves.sort((a, b) => {
+    const scoreA = a.typeScore * 2.2 + a.hpPct;
+    const scoreB = b.typeScore * 2.2 + b.hpPct;
+    return scoreB - scoreA;
+  });
+
+  return reserves[0].pokemon;
+}
+
+/**
+ * Avalia se o Treinador Inimigo deve trocar voluntariamente de Pokémon:
+ * a) Desvantagem de tipo (toma >= 2x ou causa <= 0.5x) -> busca reserva com vantagem ofensiva (>= 2x) ou defensiva (<= 0.5x).
+ * b) HP baixo (<= switchLowHpThreshold) -> busca reserva com mais HP, priorizando melhor relação de tipo.
+ * c) Proteção contra loop: nunca troca se o reserva estiver em situação pior (HP menor ou tipo pior).
+ */
+function evaluateTrainerSwitchDecision(
+  state: ArenaState
+): { target: PlayerPokemon; reason: TrainerSwitchReason } | null {
+  if (state.opponentType !== 'TRAINER') return null;
+  if (state.opponentSwitchAnim) return null;
+
+  const enemy = state.opponent;
+  const ai = state.enemyAi;
+  if (enemy.hp <= 0 || ai.switchCooldown > 0) return null;
+
+  const reserves = getAliveReserveEvaluations(state, enemy.pokemon.id);
+  if (reserves.length === 0) return null;
+
+  const current = evaluateMatchup(enemy.pokemon, enemy.hp, state.player.pokemon);
+  const lowHpLimit = ai.config.switchLowHpThreshold;
+  const hasTypeDisadvantage = current.damageTakenMult >= 2.0 || current.offenseMult <= 0.5;
+  const isLowHp = current.hpPct <= lowHpLimit;
+
+  // Critério (a): Desvantagem de Tipo
+  if (hasTypeDisadvantage) {
+    const typeCounters = reserves.filter((cand) => {
+      const hasAdvantage = cand.offenseMult >= 2.0 || cand.damageTakenMult <= 0.5;
+      if (!hasAdvantage) return false;
+
+      // Proteção contra loop (c): exige saldo de tipo estritamente melhor e HP saudável/superior
+      if (cand.typeScore <= current.typeScore) return false;
+      const acceptableHp = cand.hpPct > lowHpLimit || cand.hpPct > current.hpPct + 0.12;
+      return acceptableHp;
+    });
+
+    if (typeCounters.length > 0) {
+      typeCounters.sort((a, b) => {
+        const scoreA = a.typeScore * 2.5 + a.hpPct;
+        const scoreB = b.typeScore * 2.5 + b.hpPct;
+        return scoreB - scoreA;
+      });
+      return { target: typeCounters[0].pokemon, reason: 'TYPE_DISADVANTAGE' };
+    }
+  }
+
+  // Critério (b): HP Baixo
+  if (isLowHp) {
+    const healthierCandidates = reserves.filter((cand) => {
+      // Exige reserva com HP claramente maior que o atual
+      const hasMoreHp = cand.hp > current.hp && cand.hpPct > current.hpPct + 0.12;
+      if (!hasMoreHp) return false;
+
+      // Proteção contra loop (c): nunca entra em desvantagem de tipo pior que a atual
+      if (cand.typeScore < current.typeScore) return false;
+      return true;
+    });
+
+    if (healthierCandidates.length > 0) {
+      healthierCandidates.sort((a, b) => {
+        const scoreA = a.typeScore * 2.0 + a.hpPct;
+        const scoreB = b.typeScore * 2.0 + b.hpPct;
+        return scoreB - scoreA;
+      });
+      return { target: healthierCandidates[0].pokemon, reason: 'LOW_HP' };
+    }
+  }
+
+  return null;
 }
 
 function getOpponentMovePool(state: ArenaState): MoveDefinition[] {
@@ -35,18 +324,37 @@ function getOpponentMovePool(state: ArenaState): MoveDefinition[] {
   return fallback ? [fallback] : [];
 }
 
-function chooseNextEnemyMove(pool: MoveDefinition[], dist: number): MoveDefinition | null {
-  if (pool.length === 0) return null;
-  const damaging = pool.filter((m) => m.power > 0);
-  const candidates = damaging.length > 0 && Math.random() < 0.85 ? damaging : pool;
+function isMoveUsableNow(move: MoveDefinition, enemy: Fighter): boolean {
+  if (move.category === 'status' && move.effect?.kind === 'HEAL') {
+    return enemy.hp / Math.max(1, enemy.maxHp) <= 0.72;
+  }
+  return true;
+}
 
-  // Pondera levemente conforme a distância atual, mas respeita o learnset real da espécie
+function chooseNextEnemyMove(
+  pool: MoveDefinition[],
+  dist: number,
+  enemy: Fighter,
+  canSeePlayer: boolean
+): MoveDefinition | null {
+  const usable = pool.filter((m) => isMoveUsableNow(m, enemy));
+  const effectivePool = usable.length > 0 ? usable : pool;
+  if (effectivePool.length === 0) return null;
+
+  const damaging = effectivePool.filter((m) => m.power > 0);
+  const candidates = damaging.length > 0 && Math.random() < 0.85 ? damaging : effectivePool;
+
   const weighted = candidates.map((m) => {
     let w = m.power > 0 ? 1.0 : 0.35;
-    if (m.category === 'physical' && dist < 190) w *= 1.35;
-    if (m.category === 'special' && dist >= 190) w *= 1.35;
+    if (m.category === 'physical' && dist < 210) w *= 1.45;
+    if (m.category === 'special' && dist >= 190 && canSeePlayer) w *= 1.45;
+    if (m.category === 'special' && !canSeePlayer) w *= 0.6;
+    if (m.effect?.kind === 'HEAL' && enemy.hp / Math.max(1, enemy.maxHp) <= 0.45) {
+      w *= 2.2;
+    }
     return { move: m, w };
   });
+
   const total = weighted.reduce((acc, item) => acc + item.w, 0);
   let r = Math.random() * total;
   for (const item of weighted) {
@@ -56,118 +364,542 @@ function chooseNextEnemyMove(pool: MoveDefinition[], dist: number): MoveDefiniti
   return weighted[0].move;
 }
 
-/**
- * Atualiza a IA do Pokémon inimigo em tempo real respeitando a categoria dos golpes:
- * - Golpe físico (category: 'physical'): aproxima-se até entrar no alcance curto (corpo a corpo) antes de atacar.
- * - Golpe especial (category: 'special'): mantém distância tática e dispara projéteis à distância.
- * - Golpe de status (category: 'status'): aplica em si ou projeta onda média na direção do alvo.
- */
-export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): void {
-  const enemy = state.opponent;
-  const player = state.player;
-  if (enemy.hp <= 0 || player.hp <= 0 || state.status !== 'ONGOING') return;
+function clearAttackTelegraphVisual(ai: EnemyAiRuntimeState): void {
+  ai.telegraphShape = 'NONE';
+  ai.telegraphRadius = 0;
+  ai.telegraphSpread = 0;
+  ai.attackWindupTimer = 0;
+  ai.attackWindupDuration = 0;
+}
 
-  state.enemyAi.basicCd = Math.max(0, state.enemyAi.basicCd - dt);
-  state.enemyAi.heavyCd = Math.max(0, state.enemyAi.heavyCd - dt);
-  for (const moveId of Object.keys(state.enemyAi.moveCooldowns)) {
-    const remaining = state.enemyAi.moveCooldowns[moveId] - dt;
-    if (remaining <= 0) {
-      delete state.enemyAi.moveCooldowns[moveId];
-    } else {
-      state.enemyAi.moveCooldowns[moveId] = remaining;
+function enterChaseState(ai: EnemyAiRuntimeState): void {
+  clearAttackTelegraphVisual(ai);
+  ai.state = 'CHASE';
+  ai.stateTimer = 0;
+  ai.stateDuration = 0;
+  ai.pendingMoveId = null;
+  ai.attackExecuted = false;
+}
+
+function enterCooldownState(
+  ai: EnemyAiRuntimeState,
+  enemy: Fighter,
+  idleDuration: number,
+  resetAttackCooldown: boolean
+): void {
+  clearAttackTelegraphVisual(ai);
+  enemy.dashTimer = 0;
+  enemy.vx = 0;
+  enemy.vy = 0;
+
+  if (resetAttackCooldown) {
+    ai.attackCooldown = randomRange(ai.config.attackCooldownMin, ai.config.attackCooldownMax);
+  }
+
+  const clampedIdle = Math.max(0.12, idleDuration);
+  ai.state = 'COOLDOWN';
+  ai.stateTimer = clampedIdle;
+  ai.stateDuration = clampedIdle;
+  ai.pendingMoveId = null;
+  ai.attackExecuted = false;
+}
+
+/**
+ * Coloca a IA no estado SWITCHING enquanto ocorre a animação de recolhimento/Pokébola.
+ */
+export function enterEnemySwitchingState(
+  ai: EnemyAiRuntimeState,
+  enemy: Fighter,
+  applySwitchCooldown: boolean
+): void {
+  clearAttackTelegraphVisual(ai);
+  enemy.dashTimer = 0;
+  enemy.vx = 0;
+  enemy.vy = 0;
+  enemy.knockVx = 0;
+  enemy.knockVy = 0;
+
+  if (applySwitchCooldown) {
+    ai.switchCooldown = ai.config.switchCooldown;
+  }
+
+  ai.state = 'SWITCHING';
+  ai.stateTimer = 0;
+  ai.stateDuration = 0;
+  ai.pendingMoveId = null;
+  ai.activeMoveId = null;
+  ai.attackExecuted = false;
+}
+
+/**
+ * Finaliza a troca de Pokémon do treinador inimigo preservando o switchCooldown ativo.
+ */
+export function finishEnemySwitchingState(ai: EnemyAiRuntimeState): void {
+  clearAttackTelegraphVisual(ai);
+  ai.state = 'CHASE';
+  ai.stateTimer = 0;
+  ai.stateDuration = 0;
+  ai.attackCooldown = Math.max(0.85, ai.config.initialAttackDelay * 0.85);
+  ai.dashCooldown = Math.max(ai.dashCooldown, 1.2);
+  ai.switchEvalTimer = ai.config.switchEvalInterval;
+  ai.pendingMoveId = null;
+  ai.activeMoveId = null;
+  ai.moveCooldowns = {};
+  ai.attackExecuted = false;
+}
+
+function isDashPathClear(
+  state: ArenaState,
+  fromX: number,
+  fromY: number,
+  angle: number,
+  distance: number
+): boolean {
+  const destX = fromX + Math.cos(angle) * distance;
+  const destY = fromY + Math.sin(angle) * distance;
+  const margin = state.opponent.radius + 14;
+  if (
+    destX < state.bounds.left + margin ||
+    destX > state.bounds.right - margin ||
+    destY < state.bounds.top + margin ||
+    destY > state.bounds.bottom - margin
+  ) {
+    return false;
+  }
+  return hasLineOfSight(fromX, fromY, destX, destY, state.obstacles);
+}
+
+function chooseDashAngle(
+  state: ArenaState,
+  ai: EnemyAiRuntimeState,
+  rangeKind: 'MELEE' | 'RANGED' | 'WAVE' | 'SELF' | null,
+  dist: number,
+  angleToPlayer: number,
+  canSeePlayer: boolean
+): { angle: number; towardPlayer: boolean } | null {
+  const enemy = state.opponent;
+  const dashDist = ai.config.dashSpeed * ai.config.dashDuration;
+
+  // Pokémons de ataque à distância podem usar o dash para se reposicionar quando pressionados de perto
+  if (rangeKind === 'RANGED' && dist < 215) {
+    const candidates = [
+      angleToPlayer + Math.PI + ai.strafeDir * 0.65,
+      angleToPlayer + Math.PI - ai.strafeDir * 0.65,
+      angleToPlayer + ai.strafeDir * (Math.PI * 0.55),
+      angleToPlayer - ai.strafeDir * (Math.PI * 0.55),
+    ];
+    for (const candidateAngle of candidates) {
+      if (isDashPathClear(state, enemy.x, enemy.y, candidateAngle, dashDist)) {
+        return { angle: candidateAngle, towardPlayer: false };
+      }
     }
   }
-  state.enemyAi.strafeTimer -= dt;
-  if (state.enemyAi.strafeTimer <= 0) {
-    state.enemyAi.strafeDir = Math.random() < 0.5 ? -1 : 1;
-    state.enemyAi.strafeTimer = 1.3 + Math.random() * 1.3;
+
+  // Avanço rápido direto na direção da posição atual do jogador
+  if (canSeePlayer) {
+    return { angle: angleToPlayer, towardPlayer: true };
   }
 
-  const dx = player.x - enemy.x;
-  const dy = player.y - enemy.y;
-  const dist = Math.hypot(dx, dy) || 1;
-  const angleToPlayer = Math.atan2(dy, dx);
-  enemy.facingAngle = angleToPlayer;
-  enemy.flipX = dx < 0;
+  return null;
+}
 
+function enterDashingState(
+  ai: EnemyAiRuntimeState,
+  enemy: Fighter,
+  angle: number,
+  towardPlayer: boolean,
+  cb: AiCallbacks
+): void {
+  const cfg = ai.config;
+  const dirX = Math.cos(angle);
+  const dirY = Math.sin(angle);
+  const dashColor = getTypePalette(enemy.pokemon.species.type_primary).accent;
+
+  clearAttackTelegraphVisual(ai);
+
+  // Zera vetores residuais para evitar qualquer conflito de velocidade durante o dash
+  enemy.knockVx = 0;
+  enemy.knockVy = 0;
+  enemy.dashDirX = dirX;
+  enemy.dashDirY = dirY;
+  enemy.dashTimer = cfg.dashDuration;
+  enemy.vx = dirX * cfg.dashSpeed;
+  enemy.vy = dirY * cfg.dashSpeed;
+  enemy.visualAngle = angle;
+  updateFacingFromAngle(enemy, angle);
+
+  ai.state = 'DASHING';
+  ai.stateTimer = cfg.dashDuration;
+  ai.stateDuration = cfg.dashDuration;
+  ai.dashCooldown = cfg.dashCooldown; // Cooldown puramente interno (sem barra/indicador visual)
+  ai.dashAfterimageAccum = 0;
+  ai.dashTowardPlayer = towardPlayer;
+
+  cb.onDashStart({
+    x: enemy.x,
+    y: enemy.y,
+    angle,
+    color: dashColor,
+  });
+}
+
+function enterAttackingState(
+  ai: EnemyAiRuntimeState,
+  enemy: Fighter,
+  player: Fighter,
+  move: MoveDefinition,
+  angleToPlayer: number
+): void {
+  const cfg = ai.config;
+  const rangeSpec = getMoveRangeSpec(move);
+  const palette = getTypePalette(move.type);
+
+  enemy.vx = 0;
+  enemy.vy = 0;
+  updateFacingFromAngle(enemy, angleToPlayer);
+
+  let windup = cfg.meleeWindupDuration;
+  let shape: EnemyAiRuntimeState['telegraphShape'] = 'CONE';
+  let radius = rangeSpec.range;
+  let spread = rangeSpec.spread;
+
+  if (rangeSpec.kind === 'RANGED') {
+    windup = cfg.rangedWindupDuration;
+    shape = 'LINE';
+    radius = rangeSpec.range;
+    spread = 0;
+  } else if (rangeSpec.kind === 'SELF') {
+    windup = cfg.statusWindupDuration;
+    shape = 'RING';
+    radius = 56;
+    spread = Math.PI * 2;
+  } else if (rangeSpec.kind === 'WAVE') {
+    windup = cfg.statusWindupDuration;
+    shape = 'CONE';
+    radius = rangeSpec.range;
+    spread = rangeSpec.spread;
+  }
+
+  ai.state = 'ATTACKING';
+  ai.attackWindupTimer = windup;
+  ai.attackWindupDuration = windup;
+  ai.stateTimer = cfg.attackRecoveryDuration;
+  ai.stateDuration = cfg.attackRecoveryDuration;
+  ai.telegraphShape = shape;
+  ai.telegraphRadius = radius;
+  ai.telegraphSpread = spread;
+  ai.telegraphColor = palette.accent;
+  ai.lockedAngle = angleToPlayer;
+  ai.lockedTargetX = player.x;
+  ai.lockedTargetY = player.y;
+  ai.pendingMoveId = move.id;
+  ai.attackExecuted = false;
+}
+
+function executePendingAttack(
+  state: ArenaState,
+  ai: EnemyAiRuntimeState,
+  cb: AiCallbacks
+): void {
+  if (ai.attackExecuted) return;
+  ai.attackExecuted = true;
+
+  const enemy = state.opponent;
+  const player = state.player;
+  const move = ai.pendingMoveId ? getMoveById(ai.pendingMoveId) : undefined;
+  ai.pendingMoveId = null;
+  ai.activeMoveId = null;
+  clearAttackTelegraphVisual(ai);
+
+  if (!move) return;
+
+  const rangeSpec = getMoveRangeSpec(move);
+  const palette = getTypePalette(move.type);
+  const moveCooldown = getMoveCooldown(move);
+  const angle = ai.lockedAngle;
+
+  // Registra recarga individual do golpe imediatamente (evita qualquer loop)
+  ai.moveCooldowns[move.id] = moveCooldown;
+  cb.announceMove(`${enemy.pokemon.nickname.toUpperCase()}: ${move.name.toUpperCase()}`);
+
+  const slowDuration =
+    move.effect?.kind === 'STATUS' ||
+    (move.effect?.kind === 'STAT_TARGET' && move.effect.stat === 'speed')
+      ? 1.8
+      : 0;
+
+  // 1. Ataque Físico (MELEE)
+  if (rangeSpec.kind === 'MELEE') {
+    cb.onAttackStart(angle, 1.15);
+
+    if (rangeSpec.lungeImpulse > 0) {
+      enemy.knockVx += Math.cos(angle) * (rangeSpec.lungeImpulse * 0.45);
+      enemy.knockVy += Math.sin(angle) * (rangeSpec.lungeImpulse * 0.45);
+    }
+
+    const hit = computeActionDamageResult({
+      attacker: enemy,
+      defender: player,
+      power: move.power,
+      category: 'PHYSICAL',
+      attackType: move.type,
+    });
+
+    cb.executeConeAttack({
+      x: enemy.x,
+      y: enemy.y,
+      angle,
+      radius: rangeSpec.range,
+      spread: rangeSpec.spread,
+      damage: hit.damage,
+      typeMultiplier: hit.typeMultiplier,
+      knockback: move.power >= 70 ? 230 : 145,
+      slowDuration,
+      heavy: move.power >= 75,
+      color: palette.accent,
+    });
+    return;
+  }
+
+  // 2. Ataque Especial (RANGED)
+  if (rangeSpec.kind === 'RANGED') {
+    cb.onAttackStart(angle, -0.75);
+
+    const hit = computeActionDamageResult({
+      attacker: enemy,
+      defender: player,
+      power: move.power,
+      category: 'SPECIAL',
+      attackType: move.type,
+    });
+    const isHeavy = move.power >= 80;
+    const speed = isHeavy ? 440 : 510;
+    const life = Math.max(0.55, rangeSpec.range / speed);
+
+    cb.spawnProjectile({
+      owner: 'OPPONENT',
+      x: enemy.x + Math.cos(angle) * (enemy.radius + 10),
+      y: enemy.y + Math.sin(angle) * (enemy.radius + 10),
+      angle,
+      speed,
+      radius: isHeavy ? 11 : 8,
+      damage: hit.damage,
+      typeMultiplier: hit.typeMultiplier,
+      color: palette.accent,
+      glowColor: palette.accent,
+      knockback: isHeavy ? 220 : 140,
+      slowDuration,
+      life,
+      heavy: isHeavy,
+    });
+    return;
+  }
+
+  // 3. Golpe de Status no Próprio Usuário (SELF)
+  if (rangeSpec.kind === 'SELF') {
+    cb.onAttackStart(angle, 0.35);
+
+    let healedAmount = 0;
+    if (move.effect?.kind === 'HEAL') {
+      const before = enemy.hp;
+      const healAmt = Math.max(1, Math.round(enemy.maxHp * (move.effect.healPct ?? 0.35)));
+      enemy.hp = Math.min(enemy.maxHp, enemy.hp + healAmt);
+      enemy.trailHp = Math.max(enemy.trailHp, enemy.hp);
+      state.opponentTeamHp.set(enemy.pokemon.id, Math.round(enemy.hp));
+      healedAmount = Math.max(0, Math.round(enemy.hp - before));
+    }
+
+    cb.onSelfMove({
+      x: enemy.x,
+      y: enemy.y,
+      color: palette.accent,
+      healedAmount,
+      label: healedAmount > 0 ? `+${healedAmount} HP` : move.name.toUpperCase(),
+    });
+    return;
+  }
+
+  // 4. Onda de Status direcional (WAVE)
+  cb.onAttackStart(angle, 0.9);
+  cb.executeConeAttack({
+    x: enemy.x,
+    y: enemy.y,
+    angle,
+    radius: rangeSpec.range,
+    spread: rangeSpec.spread,
+    damage: Math.max(2, Math.round(player.maxHp * 0.06)),
+    typeMultiplier: 1,
+    knockback: 115,
+    slowDuration: slowDuration > 0 ? slowDuration : 1.4,
+    heavy: false,
+    color: palette.accent,
+  });
+}
+
+function tryTriggerTrainerSwitch(
+  state: ArenaState,
+  ai: EnemyAiRuntimeState,
+  dt: number,
+  cb: AiCallbacks
+): boolean {
+  if (state.opponentType !== 'TRAINER' || ai.switchCooldown > 0 || state.opponentSwitchAnim) {
+    return false;
+  }
+
+  ai.switchEvalTimer -= dt;
+  if (ai.switchEvalTimer > 0) return false;
+  ai.switchEvalTimer = ai.config.switchEvalInterval;
+
+  const decision = evaluateTrainerSwitchDecision(state);
+  if (!decision) return false;
+
+  enterEnemySwitchingState(ai, state.opponent, true);
+  cb.requestSwitch(decision.target.id, decision.reason);
+  return true;
+}
+
+function updateChaseState(
+  state: ArenaState,
+  ai: EnemyAiRuntimeState,
+  dt: number,
+  dx: number,
+  dy: number,
+  dist: number,
+  angleToPlayer: number,
+  cb: AiCallbacks
+): void {
+  const enemy = state.opponent;
+  const player = state.player;
+  const cfg = ai.config;
+
+  updateFacingFromAngle(enemy, angleToPlayer);
+
+  // 0. Avaliação de troca tática do Treinador Inimigo (desvantagem de tipo / HP baixo)
+  if (tryTriggerTrainerSwitch(state, ai, dt, cb)) {
+    return;
+  }
+
+  const canSeePlayer = hasLineOfSight(enemy.x, enemy.y, player.x, player.y, state.obstacles);
   const pool = getOpponentMovePool(state);
-  const isReady = (m: MoveDefinition) => (state.enemyAi.moveCooldowns[m.id] ?? 0) <= 0.01;
+  const isReady = (m: MoveDefinition) => (ai.moveCooldowns[m.id] ?? 0) <= 0.01;
   const readyPool = pool.filter(isReady);
 
   let chosenMove =
-    (state.enemyAi.activeMoveId
-      ? readyPool.find((m) => m.id === state.enemyAi.activeMoveId)
+    (ai.activeMoveId
+      ? readyPool.find((m) => m.id === ai.activeMoveId && isMoveUsableNow(m, enemy))
       : undefined) ?? null;
 
-  if (!chosenMove && readyPool.length > 0) {
-    chosenMove = chooseNextEnemyMove(readyPool, dist);
-    state.enemyAi.activeMoveId = chosenMove?.id ?? null;
+  if (chosenMove && chosenMove.category === 'special' && !canSeePlayer && dist < 170) {
+    const meleeAlt = readyPool.find((m) => m.category === 'physical');
+    if (meleeAlt) {
+      chosenMove = meleeAlt;
+      ai.activeMoveId = meleeAlt.id;
+    }
   }
 
-  // Se todos os golpes do inimigo estiverem em recarga, usa o que recarrega mais rápido apenas para posicionamento
+  if (!chosenMove && readyPool.length > 0) {
+    chosenMove = chooseNextEnemyMove(readyPool, dist, enemy, canSeePlayer);
+    ai.activeMoveId = chosenMove?.id ?? null;
+  }
+
   const movementMove =
     chosenMove ??
     pool.reduce<MoveDefinition | null>((best, m) => {
       if (!best) return m;
-      return (state.enemyAi.moveCooldowns[m.id] ?? 0) < (state.enemyAi.moveCooldowns[best.id] ?? 0)
-        ? m
-        : best;
+      return (ai.moveCooldowns[m.id] ?? 0) < (ai.moveCooldowns[best.id] ?? 0) ? m : best;
     }, null);
 
   const rangeSpec = movementMove ? getMoveRangeSpec(movementMove) : null;
 
-  // Movimento orientado pelo alcance do próximo golpe escolhido:
-  // - Físico (MELEE): avança até o alcance curto antes de golpear
-  // - Especial (RANGED): mantém distância confortável (240–340px)
-  // - Onda de Status (WAVE): aproxima até ~170px
+  // 1. Checagem do Dash (faixa média + cooldown interno zerado; sem barra de carregamento)
+  const inDashBand = dist >= cfg.dashMinRange && dist <= cfg.dashMaxRange;
+  if (ai.dashCooldown <= 0 && inDashBand) {
+    const dashChoice = chooseDashAngle(
+      state,
+      ai,
+      rangeSpec?.kind ?? null,
+      dist,
+      angleToPlayer,
+      canSeePlayer
+    );
+    if (dashChoice) {
+      enterDashingState(ai, enemy, dashChoice.angle, dashChoice.towardPlayer, cb);
+      return;
+    }
+  }
+
+  // 2. Checagem de Início de Ataque (estritamente bloqueado enquanto attackCooldown > 0)
+  if (ai.attackCooldown <= 0 && chosenMove && rangeSpec && isReady(chosenMove)) {
+    const meleeEngageRange = rangeSpec.range + player.radius - 6;
+    const canStartAttack =
+      (rangeSpec.kind === 'MELEE' && dist <= meleeEngageRange) ||
+      (rangeSpec.kind === 'RANGED' && canSeePlayer && dist <= rangeSpec.range) ||
+      (rangeSpec.kind === 'WAVE' && dist <= rangeSpec.range) ||
+      (rangeSpec.kind === 'SELF' && isMoveUsableNow(chosenMove, enemy));
+
+    if (canStartAttack) {
+      enterAttackingState(ai, enemy, player, chosenMove, angleToPlayer);
+      return;
+    }
+  }
+
+  // 3. Movimentação normal de perseguição / posicionamento tático (somente em CHASE)
   let moveX = 0;
   let moveY = 0;
 
   if (rangeSpec?.kind === 'MELEE') {
-    const targetDist = Math.max(46, rangeSpec.range - 14);
-    if (dist > targetDist) {
+    const targetDist = Math.max(48, rangeSpec.range - 12);
+    if (ai.attackCooldown > 0 && dist < targetDist + 36) {
+      moveX = (-dy / dist) * ai.strafeDir * 0.85 - (dx / dist) * 0.25;
+      moveY = (dx / dist) * ai.strafeDir * 0.85 - (dy / dist) * 0.25;
+    } else if (dist > targetDist) {
       moveX = dx / dist;
       moveY = dy / dist;
     } else {
-      moveX = (-dy / dist) * state.enemyAi.strafeDir * 0.65;
-      moveY = (dx / dist) * state.enemyAi.strafeDir * 0.65;
+      moveX = (-dy / dist) * ai.strafeDir * 0.7;
+      moveY = (dx / dist) * ai.strafeDir * 0.7;
     }
   } else if (rangeSpec?.kind === 'WAVE') {
-    const targetDist = Math.max(90, rangeSpec.range - 35);
+    const targetDist = Math.max(92, rangeSpec.range - 34);
     if (dist > targetDist) {
       moveX = dx / dist;
       moveY = dy / dist;
     } else {
-      moveX = (-dy / dist) * state.enemyAi.strafeDir;
-      moveY = (dx / dist) * state.enemyAi.strafeDir;
+      moveX = (-dy / dist) * ai.strafeDir;
+      moveY = (dx / dist) * ai.strafeDir;
     }
   } else {
-    const preferredDist = 290;
-    if (dist > preferredDist + 55) {
+    const preferredDist = 285;
+    if (!canSeePlayer && dist <= 460) {
+      moveX = (dx / dist) * 0.55 + (-dy / dist) * ai.strafeDir * 0.95;
+      moveY = (dy / dist) * 0.55 + (dx / dist) * ai.strafeDir * 0.95;
+    } else if (dist > preferredDist + 55) {
       moveX = dx / dist;
       moveY = dy / dist;
-    } else if (dist < 175) {
+    } else if (dist < 170) {
       moveX = -dx / dist;
       moveY = -dy / dist;
     } else {
-      moveX = (-dy / dist) * state.enemyAi.strafeDir;
-      moveY = (dx / dist) * state.enemyAi.strafeDir;
+      moveX = (-dy / dist) * ai.strafeDir;
+      moveY = (dx / dist) * ai.strafeDir;
     }
   }
 
-  // Repulsão suave de obstáculos para contornar pedras e árvores
+  // Repulsão + deslize tangencial suave para contornar obstáculos sem travar
   const obstacles = state.obstacles;
   for (let i = 0; i < obstacles.length; i++) {
     const obs = obstacles[i];
     const odx = enemy.x - obs.x;
     const ody = enemy.y - obs.y;
-    const avoidRange = obs.radius + enemy.radius + 44;
+    const avoidRange = obs.radius + enemy.radius + 46;
     const oDistSq = odx * odx + ody * ody;
     if (oDistSq < avoidRange * avoidRange) {
       const oDist = Math.sqrt(oDistSq) || 1;
+      const nx = odx / oDist;
+      const ny = ody / oDist;
       const weight = ((avoidRange - oDist) / avoidRange) * 2.1;
-      moveX += (odx / oDist) * weight;
-      moveY += (ody / oDist) * weight;
+      moveX += nx * weight + -ny * ai.strafeDir * weight * 0.55;
+      moveY += ny * weight + nx * ai.strafeDir * weight * 0.55;
     }
   }
 
@@ -176,142 +908,205 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
   const aiSpeed = enemy.moveSpeed * (rangeSpec?.kind === 'MELEE' ? 0.92 : 0.84) * slowFactor;
   enemy.vx = (moveX / mLen) * aiSpeed;
   enemy.vy = (moveY / mLen) * aiSpeed;
+}
 
-  if (!chosenMove || !rangeSpec || state.enemyAi.basicCd > 0 || !isReady(chosenMove)) return;
+function updateDashingState(
+  state: ArenaState,
+  ai: EnemyAiRuntimeState,
+  dt: number,
+  dist: number
+): void {
+  const enemy = state.opponent;
+  const player = state.player;
+  const cfg = ai.config;
 
-  const canSeePlayer = hasLineOfSight(enemy.x, enemy.y, player.x, player.y, state.obstacles);
-  const palette = getTypePalette(chosenMove.type);
-  const moveCooldown = getMoveCooldown(chosenMove);
+  // Movimentação normal completamente desativada durante o dash (sem conflito de velocidade)
+  ai.stateTimer = Math.max(0, ai.stateTimer - dt);
+  enemy.dashTimer = Math.max(0, enemy.dashTimer - dt);
 
-  // 1. Ataque Físico (MELEE): exige proximidade curta antes de disparar o cone frontal
-  if (rangeSpec.kind === 'MELEE') {
-    const engageRange = rangeSpec.range + player.radius + (rangeSpec.lungeImpulse > 0 ? 28 : 4);
-    if (dist > engageRange) return;
+  enemy.vx = enemy.dashDirX * cfg.dashSpeed;
+  enemy.vy = enemy.dashDirY * cfg.dashSpeed;
+  enemy.visualAngle = Math.atan2(enemy.dashDirY, enemy.dashDirX);
+  updateFacingFromAngle(enemy, enemy.visualAngle);
 
-    if (rangeSpec.lungeImpulse > 0) {
-      enemy.knockVx += Math.cos(angleToPlayer) * (rangeSpec.lungeImpulse * 0.65);
-      enemy.knockVy += Math.sin(angleToPlayer) * (rangeSpec.lungeImpulse * 0.65);
+  ai.dashAfterimageAccum += dt;
+  if (ai.dashAfterimageAccum >= cfg.dashAfterimageInterval) {
+    ai.dashAfterimageAccum = 0;
+    enemy.afterimages.push({
+      x: enemy.x,
+      y: enemy.y,
+      z: enemy.z,
+      alpha: 0.88,
+      flipX: enemy.flipX,
+      facingDir: enemy.facingDir,
+      facingAngle: enemy.visualAngle,
+      animState: 'DASH',
+      pokedexNumber: enemy.pokemon.species.pokedex_number,
+      tintColor: getTypePalette(enemy.pokemon.species.type_primary).accent,
+      frameIdx: Math.floor(enemy.animTime * 14),
+    });
+  }
+
+  const reachedTargetContact =
+    ai.dashTowardPlayer && dist <= enemy.radius + player.radius + 10;
+
+  if (ai.stateTimer <= 0 || enemy.dashTimer <= 0 || reachedTargetContact) {
+    enemy.dashTimer = 0;
+    enemy.vx = 0;
+    enemy.vy = 0;
+
+    if (ai.attackCooldown <= 0) {
+      enterChaseState(ai);
+    } else {
+      enterCooldownState(ai, enemy, 0.22, false);
     }
+  }
+}
 
-    const hit = computeActionDamageResult({
-      attacker: enemy,
-      defender: player,
-      power: chosenMove.power,
-      category: 'PHYSICAL',
-      attackType: chosenMove.type,
-    });
+function updateAttackingState(
+  state: ArenaState,
+  ai: EnemyAiRuntimeState,
+  dt: number,
+  cb: AiCallbacks
+): void {
+  const enemy = state.opponent;
 
-    state.telegraphs.push({
-      id: state.nextEntityId++,
-      owner: 'OPPONENT',
-      kind: 'CONE',
-      x: enemy.x,
-      y: enemy.y,
-      angle: angleToPlayer,
-      radius: rangeSpec.range,
-      spread: rangeSpec.spread,
-      elapsed: 0,
-      duration: 0.38,
-      moveName: chosenMove.name,
-      damage: hit.damage,
-      typeMultiplier: hit.typeMultiplier,
-      knockback: chosenMove.power >= 70 ? 240 : 150,
-      color: palette.accent,
-    });
+  // Mantém posição firme durante preparação e execução do ataque
+  enemy.vx = 0;
+  enemy.vy = 0;
+  updateFacingFromAngle(enemy, ai.lockedAngle);
 
-    cb.announceMove(`${enemy.pokemon.nickname.toUpperCase()}: ${chosenMove.name.toUpperCase()}`);
-    state.enemyAi.moveCooldowns[chosenMove.id] = moveCooldown;
-    state.enemyAi.basicCd = 0.45;
-    state.enemyAi.activeMoveId = null;
+  // Fase 1: Wind-up claro antes de disparar o golpe
+  if (!ai.attackExecuted) {
+    ai.attackWindupTimer = Math.max(0, ai.attackWindupTimer - dt);
+    if (ai.attackWindupTimer > 0) return;
+
+    // Executa o golpe exatamente uma vez ao término do wind-up
+    executePendingAttack(state, ai, cb);
     return;
   }
 
-  // 2. Ataque Especial (RANGED): pode atacar de longe na direção do alvo com linha de visão
-  if (rangeSpec.kind === 'RANGED') {
-    if (!canSeePlayer || dist > rangeSpec.range) return;
+  // Fase 2: Janela curta de recuperação após o impacto/disparo
+  ai.stateTimer = Math.max(0, ai.stateTimer - dt);
+  if (ai.stateTimer <= 0) {
+    // Ativa cooldown global obrigatório de ataque e entra no estado COOLDOWN
+    enterCooldownState(ai, enemy, ai.config.postAttackIdleDuration, true);
+  }
+}
 
-    const hit = computeActionDamageResult({
-      attacker: enemy,
-      defender: player,
-      power: chosenMove.power,
-      category: 'SPECIAL',
-      attackType: chosenMove.type,
-    });
-    const speed = chosenMove.power >= 80 ? 440 : 510;
-    const life = Math.max(0.55, rangeSpec.range / speed);
+function updateCooldownState(
+  state: ArenaState,
+  ai: EnemyAiRuntimeState,
+  dt: number,
+  angleToPlayer: number,
+  cb: AiCallbacks
+): void {
+  const enemy = state.opponent;
+  enemy.vx = 0;
+  enemy.vy = 0;
+  updateFacingFromAngle(enemy, angleToPlayer);
 
-    cb.spawnProjectile({
-      owner: 'OPPONENT',
-      x: enemy.x + Math.cos(angleToPlayer) * (enemy.radius + 10),
-      y: enemy.y + Math.sin(angleToPlayer) * (enemy.radius + 10),
-      angle: angleToPlayer,
-      speed,
-      radius: chosenMove.power >= 80 ? 11 : 8,
-      damage: hit.damage,
-      typeMultiplier: hit.typeMultiplier,
-      color: palette.accent,
-      glowColor: palette.accent,
-      knockback: chosenMove.power >= 80 ? 220 : 140,
-      life,
-    });
-
-    cb.announceMove(`${enemy.pokemon.nickname.toUpperCase()}: ${chosenMove.name.toUpperCase()}`);
-    state.enemyAi.moveCooldowns[chosenMove.id] = moveCooldown;
-    state.enemyAi.basicCd = 0.45;
-    state.enemyAi.activeMoveId = null;
+  // Permite avaliar troca tática durante a recarga se o cooldown de troca estiver zerado
+  if (tryTriggerTrainerSwitch(state, ai, dt, cb)) {
     return;
   }
 
-  // 3. Ataque de Status (SELF ou WAVE)
-  if (rangeSpec.kind === 'SELF') {
-    if (chosenMove.effect?.kind === 'HEAL') {
-      const healAmt = Math.max(1, Math.round(enemy.maxHp * (chosenMove.effect.healPct ?? 0.35)));
-      enemy.hp = Math.min(enemy.maxHp, enemy.hp + healAmt);
-      enemy.trailHp = Math.max(enemy.trailHp, enemy.hp);
-      state.opponentTeamHp.set(enemy.pokemon.id, Math.round(enemy.hp));
+  ai.stateTimer = Math.max(0, ai.stateTimer - dt);
+  if (ai.stateTimer <= 0) {
+    // Retorna à perseguição; ai.attackCooldown continua impedindo novos ataques até zerar
+    enterChaseState(ai);
+  }
+}
+
+function updateSwitchingState(
+  state: ArenaState,
+  ai: EnemyAiRuntimeState
+): void {
+  const enemy = state.opponent;
+  enemy.vx = 0;
+  enemy.vy = 0;
+  enemy.dashTimer = 0;
+
+  // Guarda de segurança caso a transição visual de Pokébola já tenha concluído
+  if (!state.opponentSwitchAnim) {
+    finishEnemySwitchingState(ai);
+  }
+}
+
+/**
+ * Máquina de Estados (FSM) da IA do Pokémon inimigo em tempo real:
+ * - CHASE: persegue / posiciona-se, avalia Dash, Ataque e Troca tática de Treinador.
+ * - DASHING: executa dash rápido com movimentação normal desativada (cooldown apenas interno).
+ * - ATTACKING: prepara (wind-up finito), executa o golpe uma única vez e finaliza animação.
+ * - COOLDOWN: recupera-se e aplica cooldown global obrigatório entre ataques.
+ * - SWITCHING: aguarda a animação de recolhimento/Pokébola na troca de Pokémon do treinador.
+ */
+export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): void {
+  const enemy = state.opponent;
+  const player = state.player;
+  const ai = state.enemyAi;
+
+  if (state.status !== 'ONGOING' || player.hp <= 0) {
+    enemy.dashTimer = 0;
+    clearAttackTelegraphVisual(ai);
+    return;
+  }
+
+  // Durante a animação de troca do oponente, mantém o estado SWITCHING ativo
+  if (state.opponentSwitchAnim || ai.state === 'SWITCHING') {
+    updateSwitchingState(state, ai);
+    return;
+  }
+
+  // Cooldown de troca tática do treinador só contabiliza após a troca concluir
+  ai.switchCooldown = Math.max(0, ai.switchCooldown - dt);
+
+  if (enemy.hp <= 0) {
+    enemy.dashTimer = 0;
+    clearAttackTelegraphVisual(ai);
+    return;
+  }
+
+  // Atualiza timers internos (ataque, dash, golpes individuais e strafe)
+  ai.attackCooldown = Math.max(0, ai.attackCooldown - dt);
+  ai.dashCooldown = Math.max(0, ai.dashCooldown - dt);
+
+  for (const moveId of Object.keys(ai.moveCooldowns)) {
+    const remaining = ai.moveCooldowns[moveId] - dt;
+    if (remaining <= 0) {
+      delete ai.moveCooldowns[moveId];
+    } else {
+      ai.moveCooldowns[moveId] = remaining;
     }
-    state.areaEffects.push({
-      id: state.nextEntityId++,
-      owner: 'OPPONENT',
-      kind: 'RING',
-      x: enemy.x,
-      y: enemy.y,
-      angle: 0,
-      radius: 64,
-      spread: Math.PI * 2,
-      color: palette.accent,
-      life: 0.35,
-      maxLife: 0.35,
-    });
-    cb.announceMove(`${enemy.pokemon.nickname.toUpperCase()}: ${chosenMove.name.toUpperCase()}`);
-    state.enemyAi.moveCooldowns[chosenMove.id] = moveCooldown;
-    state.enemyAi.basicCd = 0.45;
-    state.enemyAi.activeMoveId = null;
-    return;
   }
 
-  // WAVE direcional média
-  if (dist <= rangeSpec.range) {
-    state.telegraphs.push({
-      id: state.nextEntityId++,
-      owner: 'OPPONENT',
-      kind: 'CONE',
-      x: enemy.x,
-      y: enemy.y,
-      angle: angleToPlayer,
-      radius: rangeSpec.range,
-      spread: rangeSpec.spread,
-      elapsed: 0,
-      duration: 0.45,
-      moveName: chosenMove.name,
-      damage: Math.max(2, Math.round(player.maxHp * 0.06)),
-      typeMultiplier: 1,
-      knockback: 110,
-      color: palette.accent,
-    });
-    cb.announceMove(`${enemy.pokemon.nickname.toUpperCase()}: ${chosenMove.name.toUpperCase()}`);
-    state.enemyAi.moveCooldowns[chosenMove.id] = moveCooldown;
-    state.enemyAi.basicCd = 0.45;
-    state.enemyAi.activeMoveId = null;
+  ai.strafeTimer -= dt;
+  if (ai.strafeTimer <= 0) {
+    ai.strafeDir = Math.random() < 0.5 ? -1 : 1;
+    ai.strafeTimer = 1.3 + Math.random() * 1.3;
+  }
+
+  const dx = player.x - enemy.x;
+  const dy = player.y - enemy.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const angleToPlayer = Math.atan2(dy, dx);
+
+  // Despacha exatamente um estado por frame (exclusão mútua estrita)
+  switch (ai.state) {
+    case 'CHASE':
+      updateChaseState(state, ai, dt, dx, dy, dist, angleToPlayer, cb);
+      break;
+    case 'DASHING':
+      updateDashingState(state, ai, dt, dist);
+      break;
+    case 'ATTACKING':
+      updateAttackingState(state, ai, dt, cb);
+      break;
+    case 'COOLDOWN':
+      updateCooldownState(state, ai, dt, angleToPlayer, cb);
+      break;
+    case 'SWITCHING':
+      updateSwitchingState(state, ai);
+      break;
   }
 }

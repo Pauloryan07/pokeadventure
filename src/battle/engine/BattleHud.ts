@@ -205,18 +205,23 @@ export class BattleHud {
     const pTypeBg = typeBg(p.pokemon.species.type_primary);
     const oTypeBg = typeBg(o.pokemon.species.type_primary);
 
+    const switchCooling = snap.playerSwitchCooldown > 0.02;
     const partySlotsHtml = snap.playerTeam
       .map((slot) => {
         const fainted = slot.hp <= 0;
         const pct = Math.max(0, Math.min(100, (slot.hp / Math.max(1, slot.maxHp)) * 100));
+        const lockedByCooldown = !slot.active && !fainted && (switchCooling || snap.playerSwitching);
+        const chipTitle = lockedByCooldown
+          ? `${slot.pokemon.nickname} (${slot.hp}/${slot.maxHp} HP) — Troca em recarga (${snap.playerSwitchCooldown.toFixed(1)}s)`
+          : `${slot.pokemon.nickname} (${slot.hp}/${slot.maxHp} HP) — Clique para trocar`;
         return `
           <button
             type="button"
-            class="th-party-chip ${slot.active ? 'is-active' : ''} ${fainted ? 'is-fainted' : ''}"
+            class="th-party-chip ${slot.active ? 'is-active' : ''} ${fainted ? 'is-fainted' : ''} ${lockedByCooldown ? 'is-switch-cooling' : ''}"
             data-hud-action="switch"
             data-id="${slot.pokemon.id}"
-            title="${esc(slot.pokemon.nickname)} (${slot.hp}/${slot.maxHp} HP) — Clique para trocar"
-            ${fainted || slot.active || snap.status !== 'ONGOING' ? 'disabled' : ''}
+            title="${esc(chipTitle)}"
+            ${fainted || slot.active || lockedByCooldown || snap.status !== 'ONGOING' ? 'disabled' : ''}
           >
             <img src="${esc(slot.pokemon.species.sprite_icon_url)}" alt="${esc(slot.pokemon.nickname)}" />
             <div class="th-chip-hp"><div style="width:${pct}%"></div></div>
@@ -225,6 +230,11 @@ export class BattleHud {
       })
       .join('');
 
+    const switchCdPillHtml =
+      switchCooling && snap.playerTeam.length > 1 && snap.status === 'ONGOING'
+        ? `<span class="th-switch-cd-pill" title="Cooldown entre trocas manuais (ignorado em caso de desmaio)">TROCA ${snap.playerSwitchCooldown.toFixed(1)}s</span>`
+        : '';
+
     const oppPipsHtml =
       snap.opponentType === 'TRAINER'
         ? `<div class="th-opp-pips">${snap.opponentTeam
@@ -232,27 +242,23 @@ export class BattleHud {
             .join('')}</div>`
         : '';
 
-    const dashReady = snap.dash.cooldown <= 0.01;
-    const dashCdPct = Math.min(100, (snap.dash.cooldown / Math.max(0.01, snap.dash.maxCooldown)) * 100);
-    const dashReadyPct = Math.max(0, Math.min(100, 100 - dashCdPct));
+    // Dash: sem barra de carregamento, barra de progresso ou indicador visual de recarga (cooldown interno)
     const dashSlotHtml = `
       <button
         type="button"
-        class="th-ab-slot th-ab-slot--dash ${dashReady ? 'is-ready' : 'is-cooling'}"
+        class="th-ab-slot th-ab-slot--dash"
         style="--ab-accent:#38bdf8"
         data-hud-action="dash"
         title="Esquiva rápida (Espaço)"
-        ${!dashReady || snap.status !== 'ONGOING' ? 'disabled' : ''}
+        ${snap.status !== 'ONGOING' || snap.playerSwitching ? 'disabled' : ''}
       >
         <div class="th-ab-bar-accent"></div>
         <div class="th-ab-head">
           <span class="th-key-cap">SPC</span>
-          <span class="th-ab-status ${dashReady ? 'is-ready' : 'is-cooling'}">${dashReady ? 'PRONTO' : `${snap.dash.cooldown.toFixed(1)}s`}</span>
         </div>
         <div class="th-ab-foot">
           <div class="th-ab-name">Dash</div>
         </div>
-        ${!dashReady ? `<div class="th-ab-cd" style="height:${dashCdPct}%"></div><div class="th-ab-cd-bar"><span style="width:${dashReadyPct}%"></span></div>` : ''}
       </button>
     `;
 
@@ -466,7 +472,7 @@ export class BattleHud {
             </div>
           </div>
 
-          <div class="th-party-strip">${partySlotsHtml}</div>
+          <div class="th-party-strip">${partySlotsHtml}${switchCdPillHtml}</div>
         </div>
 
         <!-- Topo Centro: Pílula Tática Chanfrada (Modo + Relógio + ESC) -->

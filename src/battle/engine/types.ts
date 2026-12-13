@@ -28,6 +28,100 @@ export type FacingDir = 'down' | 'up' | 'left' | 'right';
 export type AnimState = 'IDLE' | 'RUN' | 'DASH' | 'ATTACK' | 'HURT' | 'FAINT';
 export type TrainerReactState = 'IDLE' | 'COMMAND' | 'FLINCH';
 
+export type EnemyAiState =
+  | 'CHASE'      // Perseguindo / posicionamento tático
+  | 'DASHING'    // Executando Dash rápido (sem barra/indicador visual de recarga)
+  | 'ATTACKING'  // Preparando e executando o golpe
+  | 'COOLDOWN'   // Em Recarga / recuperação após ação
+  | 'SWITCHING'; // Trocando de Pokémon (animação de Pokébola em curso)
+
+export type EnemyTelegraphShape = 'NONE' | 'CONE' | 'LINE' | 'RING';
+
+export type SwitchPhase = 'RECALL' | 'DEPLOY';
+
+export interface SwitchTransition {
+  side: TeamSide;
+  phase: SwitchPhase;
+  elapsed: number;
+  recallDuration: number;
+  deployDuration: number;
+  x: number;
+  y: number;
+  targetPokemonId: number;
+  fromKnockout: boolean;
+  swapped: boolean;
+  accentColor: string;
+}
+
+export interface EnemyAiConfig {
+  /** Cooldown global mínimo entre ataques (em segundos). */
+  attackCooldownMin: number;
+  /** Cooldown global máximo entre ataques (em segundos). */
+  attackCooldownMax: number;
+  /** Pequena pausa inicial antes de o inimigo realizar o primeiro ataque. */
+  initialAttackDelay: number;
+  /** Tempo de preparação (wind-up) antes do impacto para ataques corpo a corpo. */
+  meleeWindupDuration: number;
+  /** Tempo de preparação (wind-up) antes do disparo para ataques à distância. */
+  rangedWindupDuration: number;
+  /** Tempo de preparação (wind-up) para golpes de status (onda/cura). */
+  statusWindupDuration: number;
+  /** Janela de finalização/recuperação do estado ATTACKING após o golpe sair. */
+  attackRecoveryDuration: number;
+  /** Duração da pausa de recuperação no estado COOLDOWN após atacar. */
+  postAttackIdleDuration: number;
+  /** Velocidade do dash do inimigo (px/s). */
+  dashSpeed: number;
+  /** Duração do dash do inimigo (em segundos). */
+  dashDuration: number;
+  /** Cooldown interno do dash do inimigo (em segundos; sem barra visual). */
+  dashCooldown: number;
+  /** Distância mínima do jogador para acionar o dash. */
+  dashMinRange: number;
+  /** Distância máxima do jogador (faixa média) para acionar o dash. */
+  dashMaxRange: number;
+  /** Intervalo de geração de rastros translúcidos (afterimages) durante o dash. */
+  dashAfterimageInterval: number;
+  /** Cooldown obrigatório do treinador inimigo após uma troca voluntária (em segundos). */
+  switchCooldown: number;
+  /** Limite percentual de HP (0..1) abaixo do qual o treinador considera trocar (ex: 0.28 = 28%). */
+  switchLowHpThreshold: number;
+  /** Intervalo entre avaliações táticas de troca do treinador (em segundos). */
+  switchEvalInterval: number;
+}
+
+export interface EnemyAiRuntimeState {
+  state: EnemyAiState;
+  stateTimer: number;
+  stateDuration: number;
+  /** Timer interno de recarga global de ataque. Bloqueia novos ataques enquanto > 0. */
+  attackCooldown: number;
+  /** Timer interno de recarga do dash (sem qualquer indicador visual). */
+  dashCooldown: number;
+  dashAfterimageAccum: number;
+  /** Timer de recarga de troca voluntária do treinador inimigo. Ignorado em caso de desmaio. */
+  switchCooldown: number;
+  switchEvalTimer: number;
+  /** Wind-up interno do estado ATTACKING (garante preparo claro sem loops). */
+  attackWindupTimer: number;
+  attackWindupDuration: number;
+  telegraphShape: EnemyTelegraphShape;
+  telegraphRadius: number;
+  telegraphSpread: number;
+  telegraphColor: string;
+  lockedAngle: number;
+  lockedTargetX: number;
+  lockedTargetY: number;
+  pendingMoveId: string | null;
+  attackExecuted: boolean;
+  dashTowardPlayer: boolean;
+  strafeDir: number;
+  strafeTimer: number;
+  activeMoveId: string | null;
+  moveCooldowns: Record<string, number>;
+  config: EnemyAiConfig;
+}
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -281,6 +375,9 @@ export interface ArenaHudSnapshot {
   };
   playerTeam: Array<{ pokemon: PlayerPokemon; hp: number; maxHp: number; active: boolean }>;
   opponentTeam: Array<{ pokemon: PlayerPokemon; hp: number; maxHp: number; active: boolean }>;
+  playerSwitchCooldown: number;
+  playerSwitchMaxCooldown: number;
+  playerSwitching: boolean;
   opponentMoveBanner: string | null;
   dash: {
     cooldown: number;
@@ -312,6 +409,8 @@ export interface ArenaState {
   opponent: Fighter;
   playerTrainerReact: { state: TrainerReactState; timer: number };
   opponentTrainerReact: { state: TrainerReactState; timer: number };
+  playerSwitchAnim: SwitchTransition | null;
+  opponentSwitchAnim: SwitchTransition | null;
   pendingKnockoutSide: TeamSide | null;
   playerTeamHp: Map<number, number>;
   opponentTeamHp: Map<number, number>;
@@ -331,6 +430,7 @@ export interface ArenaState {
   hoveredMoveSlot: number | null;
   cooldowns: {
     dash: number;
+    switch: number;
     lmb: number;
     rmb: number;
     q: number;
@@ -348,14 +448,7 @@ export interface ArenaState {
     attackMult: number;
   };
   ultimateCharge: number;
-  enemyAi: {
-    basicCd: number;
-    heavyCd: number;
-    strafeDir: number;
-    strafeTimer: number;
-    activeMoveId: string | null;
-    moveCooldowns: Record<string, number>;
-  };
+  enemyAi: EnemyAiRuntimeState;
   opponentMoveBanner: string | null;
   opponentMoveBannerTimer: number;
   defeatedOpponents: Array<{ opponentPokemonId: number; victorPlayerPokemonId: number }>;
