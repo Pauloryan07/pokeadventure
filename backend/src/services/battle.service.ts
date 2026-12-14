@@ -52,20 +52,53 @@ export type TurnActionInput =
 
 const FAILED_CAPTURE_FLEE_CHANCE = 0.2;
 
-function captureBallChance(itemName: string, effectValue: number, multiplier: number): number {
+const LEGENDARY_OR_MYTHICAL_SPECIES = new Set([
+  144, 145, 146, 150, 151,
+  243, 244, 245, 249, 250, 251,
+  377, 378, 379, 380, 381, 382, 383, 384, 385, 386,
+  480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493,
+  494, 638, 639, 640, 641, 642, 643, 644, 645, 646, 647, 648, 649,
+  716, 717, 718, 719, 720, 721,
+  772, 773, 774, 775, 776, 777, 778, 779, 780, 781, 782, 783, 784, 785,
+  786, 787, 788, 789, 790, 791, 792, 793, 794, 795, 796, 797, 798, 799,
+  800, 801, 802,
+  888, 889, 890, 891, 892, 893, 894, 895, 896, 897, 898, 905,
+  1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010,
+  1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024, 1025,
+]);
+
+function speciesBaseCaptureChance(pokemon: PlayerPokemon): number {
+  const speciesNumber = Number(pokemon.species.pokedex_number);
+  if (LEGENDARY_OR_MYTHICAL_SPECIES.has(speciesNumber)) return 0.06;
+
+  // O valor de experiência base diferencia espécies comuns, evoluídas e raras.
+  const baseExp = Math.max(1, Number(pokemon.species.base_exp) || 64);
+  if (baseExp <= 60) return 0.8;
+  if (baseExp <= 90) return 0.68;
+  if (baseExp <= 130) return 0.55;
+  if (baseExp <= 180) return 0.42;
+  if (baseExp <= 250) return 0.3;
+  return 0.2;
+}
+
+function captureBallChance(
+  itemName: string,
+  effectValue: number,
+  pokemon: PlayerPokemon,
+  hpRatio: number,
+): number {
   const name = itemName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   if (name.includes('master') || name.includes('mestre')) return 1;
-  if (name.includes('ultra')) return 0.119;
-  if (name.includes('great') || name.includes('grande')) return 0.0895;
-  if (name.includes('poke')) return 0.0597;
-  const cap = name.includes('master') || name.includes('mestre')
-    ? 1
-    : name.includes('ultra')
-      ? 0.8
-      : name.includes('great') || name.includes('grande')
-        ? 0.6
-        : 0.5;
-  return cap === 1 ? 1 : Math.max(0.05, Math.min(cap, (effectValue / 100) * multiplier));
+  const ballMultiplier = name.includes('ultra')
+    ? 1.4
+    : name.includes('great') || name.includes('grande')
+      ? 1.2
+      : name.includes('poke')
+        ? 1
+        : Math.max(1, Math.min(1.4, Number(effectValue) / 45));
+  const normalizedHp = Math.max(0, Math.min(1, hpRatio));
+  const healthMultiplier = 1 - normalizedHp * 0.25;
+  return Math.max(0.01, Math.min(0.98, speciesBaseCaptureChance(pokemon) * ballMultiplier * healthMultiplier));
 }
 
 function randomGender(): Gender {
@@ -649,7 +682,7 @@ export class BattleService {
         }
         await inventoryRepository.decrementQuantity(item.id);
         const hpRatio = activeOpponent.current_hp / Math.max(1, activeOpponent.max_hp);
-        const catchChance = captureBallChance(item.name, item.effect_value, 1.5 - hpRatio);
+        const catchChance = captureBallChance(item.name, item.effect_value, activeOpponent, hpRatio);
 
         if (Math.random() < catchChance) {
           let transferred: boolean;
@@ -985,7 +1018,7 @@ export class BattleService {
     battleId: number,
     itemId: number,
     trainerId: number
-  ): Promise<{ success: boolean; chancePercent: number; fled: boolean; pokemon?: PlayerPokemon }> {
+  ): Promise<{ success: boolean; fled: boolean; pokemon?: PlayerPokemon }> {
     const battle = await battleRepository.findById(battleId);
     if (!battle || battle.player_trainer_id !== trainerId) {
       throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
@@ -1012,8 +1045,13 @@ export class BattleService {
     const consumed = await inventoryRepository.decrementQuantity(item.id);
     if (!consumed) throw new AppError('Não há mais unidades dessa Poké Bola.', 400);
 
-    // Cada tipo de bola tem um teto próprio; a Master Ball garante a captura.
-    const chance = captureBallChance(item.name, item.effect_value, 1.5 - target.level / 100);
+    // A espécie define a dificuldade; HP baixo e bolas melhores aumentam a chance.
+    const chance = captureBallChance(
+      item.name,
+      item.effect_value,
+      target,
+      target.current_hp / Math.max(1, target.max_hp),
+    );
     const success = Math.random() < chance;
     const fled = !success && Math.random() < FAILED_CAPTURE_FLEE_CHANCE;
     if (fled) await battleRepository.markCaptureFled(battle.id);
@@ -1066,7 +1104,7 @@ export class BattleService {
           : `${target.nickname} escapou da Poké Bola. Ainda é possível tentar novamente.`,
     });
 
-    return { success, chancePercent: Math.round(chance * 1000) / 10, fled, pokemon: caughtPokemon };
+    return { success, fled, pokemon: caughtPokemon };
   }
 
   private pickOpponentMove(moves: Move[]): Move {

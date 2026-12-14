@@ -34,15 +34,6 @@ function captureBallSpriteUrl(name: string): string {
   return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${aliases[slug] ?? slug}.png`;
 }
 
-function captureChanceLabel(name: string): string {
-  const normalized = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  if (normalized.includes('master') || normalized.includes('mestre')) return '100%';
-  if (normalized.includes('ultra')) return '11,9%';
-  if (normalized.includes('great') || normalized.includes('grande')) return '8,95%';
-  if (normalized.includes('poke')) return '5,97%';
-  return '—';
-}
-
 function capturePokemonAnimatedSpriteUrl(pokedexNumber: number): string {
   const base = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon';
   if (pokedexNumber > 386 && pokedexNumber <= 649) {
@@ -569,7 +560,7 @@ export class BattleHud {
     const itemsHtml = ballItems.map((item) => `
       <button type="button" class="th-capture-ball-choice${item.id === selectedBall?.id ? ' is-selected' : ''}" data-hud-action="capture-select" data-item-id="${item.id}" aria-pressed="${item.id === selectedBall?.id}" aria-label="Selecionar ${esc(item.name)}, restantes: ${item.quantity}." ${this.captureBusy || this.captureSucceeded || this.captureFled ? 'disabled' : ''}>
         <span class="th-capture-ball-icon" aria-hidden="true"><i></i><img class="th-capture-ball-sprite" src="${esc(captureBallSpriteUrl(item.name))}" alt="" draggable="false"></span>
-        <span><strong>${esc(item.name)}</strong><small>Captura: ${captureChanceLabel(item.name)} · Restantes: ${item.quantity}</small></span>
+        <span><strong>${esc(item.name)}</strong><small>Restantes: ${item.quantity}</small></span>
         <b>${item.id === selectedBall?.id ? 'SELECIONADA' : 'SELECIONAR'}</b>
       </button>
     `).join('');

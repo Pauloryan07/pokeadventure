@@ -66,10 +66,7 @@ export class AuthService {
   async register(email: string, password: string) {
     const credentials = await hashPassword(password);
     const trainerId = await accountRepository.create(email, credentials.hash, credentials.salt);
-    const starterItems = await inventoryRepository.findByTrainer(1);
-    for (const item of starterItems) {
-      await inventoryRepository.upsert({ ...item, trainer_id: trainerId });
-    }
+    await inventoryRepository.copyStarterInventory(1, trainerId);
     return this.createSession(trainerId);
   }
 
@@ -78,7 +75,7 @@ export class AuthService {
     if (!account || !(await verifyPassword(password, account.password_salt, account.password_hash))) {
       throw new AppError('E-mail ou senha incorretos.', 401);
     }
-    return this.createSession(Number(account.trainer_id));
+    return this.createSession(Number(account.trainer_id), account);
   }
 
   async authenticate(token: string): Promise<{ account: AccountPublic; tokenHash: string }> {
@@ -86,6 +83,18 @@ export class AuthService {
     const account = await accountRepository.findBySession(tokenHash, new Date().toISOString());
     if (!account) throw new AppError('Sua sessão expirou. Entre novamente.', 401);
     return { account: toPublic(account), tokenHash };
+  }
+
+  async authenticatePrincipal(token: string) {
+    const tokenHash = hashSessionToken(token);
+    const principal = await accountRepository.findSessionPrincipal(tokenHash, new Date().toISOString());
+    if (!principal) throw new AppError('Sua sessão expirou. Entre novamente.', 401);
+    return {
+      trainerId: Number(principal.trainer_id),
+      trainerName: principal.trainer_name,
+      character: principal.character_id,
+      tokenHash,
+    };
   }
 
   async updateAccount(
@@ -186,12 +195,12 @@ export class AuthService {
     await accountRepository.deleteSession(tokenHash);
   }
 
-  private async createSession(trainerId: number) {
+  private async createSession(trainerId: number, knownAccount?: AccountRow) {
     const token = randomBytes(32).toString('base64url');
     const tokenHash = hashSessionToken(token);
     const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
     await accountRepository.createSession(trainerId, tokenHash, expiresAt);
-    const account = await accountRepository.findByTrainerId(trainerId);
+    const account = knownAccount ?? await accountRepository.findByTrainerId(trainerId);
     if (!account) throw new AppError('Não foi possível criar sua conta.', 500);
     return { token, account: toPublic(account) };
   }

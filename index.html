@@ -199,6 +199,28 @@
               </div>
             </section>
 
+            <section id="pokemart-screen" class="pookpe-screen pokemart-screen" aria-label="PokéMart" hidden>
+              <div class="pookpe-panel pokemart-panel">
+                <div class="pookpe-layout">
+                  <section class="pookpe-main" aria-label="Produtos do PokéMart">
+                    <header class="pookpe-toolbar bag-top pokemart-toolbar">
+                      <div class="pookpe-wallet bag-money"><span>SALDO DO TREINADOR</span><strong id="pokemart-money-value">₽ 0</strong></div>
+                      <nav class="pookpe-tabs bag-pockets" aria-label="Categorias da loja">
+                        <button type="button" data-pokemart-category="ALL" aria-pressed="true"><span class="pookpe-tab-icon"><img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/dowsing-machine.png" alt="" /></span><span>TUDO</span></button>
+                        <button type="button" data-pokemart-category="POKEBALL" aria-pressed="false"><span class="pookpe-tab-icon"><img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/poke-ball.png" alt="" /></span><span>POKÉ BOLAS</span></button>
+                        <button type="button" data-pokemart-category="POTION" aria-pressed="false"><span class="pookpe-tab-icon"><img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/potion.png" alt="" /></span><span>POÇÕES</span></button>
+                        <button type="button" data-pokemart-category="STATUS" aria-pressed="false"><span class="pookpe-tab-icon"><img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/repel.png" alt="" /></span><span>CAMPO</span></button>
+                      </nav>
+                    </header>
+                    <p id="pokemart-status" class="pookpe-status" role="status" aria-live="polite"></p>
+                    <div id="pokemart-content" class="pookpe-content pokemart-content"></div>
+                  </section>
+                  <aside id="pokemart-detail" class="pookpe-detail bag-detail" aria-live="polite"></aside>
+                </div>
+                <button id="pokemart-close" class="pookpe-close" type="button" aria-label="Sair do PokéMart" title="Sair do PokéMart">×</button>
+              </div>
+            </section>
+
             <!-- ============ MENU PRINCIPAL ============ -->
             <section id="title-screen" class="title-screen is-hidden" aria-label="Menu principal PokeAdventure">
               <div class="menu-display">

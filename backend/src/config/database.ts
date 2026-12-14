@@ -79,6 +79,9 @@ function createPostgresPool(rawDatabaseUrl: string): Pool {
   return new Pool({
     connectionString,
     ssl,
+    max: 10,
+    connectionTimeoutMillis: 8_000,
+    idleTimeoutMillis: 30_000,
   });
 }
 
@@ -182,7 +185,9 @@ export function queryAll<T = Record<string, unknown>>(
   sql: string,
   params: SqlValue[] = []
 ): Promise<T[]> {
-  return withDatabaseLock(() => queryAllOn<T>(sql, params));
+  return postgresPool
+    ? queryAllOn<T>(sql, params)
+    : withDatabaseLock(() => queryAllOn<T>(sql, params));
 }
 
 export async function queryOne<T = Record<string, unknown>>(
@@ -224,7 +229,9 @@ async function executeOn(
 }
 
 export function execute(sql: string, params: SqlValue[] = []): Promise<{ insertId: number; changes: number }> {
-  return withDatabaseLock(() => executeOn(sql, params));
+  return postgresPool
+    ? executeOn(sql, params)
+    : withDatabaseLock(() => executeOn(sql, params));
 }
 
 export interface DatabaseTransaction {
@@ -234,7 +241,7 @@ export interface DatabaseTransaction {
 }
 
 export function withTransaction<T>(operation: (transaction: DatabaseTransaction) => Promise<T>): Promise<T> {
-  return withDatabaseLock(async () => {
+  const runTransaction = async () => {
     const client = postgresPool ? await postgresPool.connect() : undefined;
     const sqlite = postgresPool ? undefined : await getDatabase();
     const transaction: DatabaseTransaction = {
@@ -262,7 +269,9 @@ export function withTransaction<T>(operation: (transaction: DatabaseTransaction)
     } finally {
       client?.release();
     }
-  });
+  };
+
+  return postgresPool ? runTransaction() : withDatabaseLock(runTransaction);
 }
 
 export async function execScript(sql: string): Promise<void> {

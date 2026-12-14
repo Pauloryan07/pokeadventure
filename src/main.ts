@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { BattleArena } from './battle/engine/BattleArena';
 import {
+  ApiError,
   authApi,
   battleApi,
   multiplayerApi,
@@ -27,6 +28,7 @@ import {
   type HouseChestItem,
   type HouseVisitor,
   type PokemonStorageState,
+  type ShopProduct,
 } from './battle/battleApi';
 import { getLearnsetForSpecies, getMoveById, getMoveCooldown, type MoveCategory as BattleMoveCategory } from './battle/movesData';
 import {
@@ -115,11 +117,11 @@ const itemSpriteUrl = (name: string) => {
   const machine = /^(tm|hm)-?\d/.exec(slug);
   if (machine) return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${machine[1]}-normal.png`;
   const aliases: Record<string, string> = {
-    pocao: 'potion', 'super-pocao': 'super-potion', 'hiper-pocao': 'hyper-potion',
+    pocao: 'potion', 'super-pocao': 'super-potion', 'hiper-pocao': 'hyper-potion', 'pocao-maxima': 'max-potion',
     pokebola: 'poke-ball', 'grande-bola': 'great-ball', 'ultra-bola': 'ultra-ball',
     'bola-mestre': 'master-ball', 'bola-premier': 'premier-ball',
     antidoto: 'antidote', despertar: 'awakening', 'cura-total': 'full-heal',
-    reviver: 'revive', repelente: 'repel', 'super-repelente': 'super-repel',
+    reviver: 'revive', repelente: 'repel', 'super-repelente': 'super-repel', 'max-repelente': 'max-repel',
     itemfinder: 'dowsing-machine', 'item-detector': 'dowsing-machine', detector: 'dowsing-machine',
   };
   return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${aliases[slug] ?? slug}.png`;
@@ -157,7 +159,10 @@ const createInventoryItemCard = (item: InventoryItem) => {
   const name = document.createElement('strong');
   name.textContent = item.name;
   const description = document.createElement('span');
-  description.textContent = item.description || (item.effect_value ? `Efeito: ${item.effect_value}` : 'Guardado na mochila');
+  const legacyCaptureRate = item.category === 'POKEBALL' && /(?:chance|taxa|captura)[^.!?]*\d+(?:[.,]\d+)?\s*%/i.test(item.description || '');
+  description.textContent = legacyCaptureRate
+    ? 'Pokébola para capturar Pokémon selvagens.'
+    : item.description || (item.effect_value ? `Efeito: ${item.effect_value}` : 'Guardado na mochila');
   details.append(name, description);
 
   const quantity = document.createElement('span');
@@ -458,6 +463,13 @@ class RouteScene extends Phaser.Scene {
   private pookpeStoredPokemon: PlayerPokemon[] = [];
   private pookpeLoading = false;
   private pookpeActionBusy = false;
+  private pokemartProducts: ShopProduct[] = [];
+  private pokemartCategory: 'ALL' | InventoryItem['category'] = 'ALL';
+  private pokemartSelectedKey: string | null = null;
+  private pokemartQuantity = 1;
+  private pokemartBusy = false;
+  private pokemartStatus = '';
+  private repelStepsRemaining = 0;
   private inBuildingInterior = false;
   private currentInteriorTitle = '';
   private currentPropertyId: string | null = null;
@@ -584,6 +596,7 @@ class RouteScene extends Phaser.Scene {
   preload() {
     this.load.image('hoenn-overworld', '/assets/gracidea/tileset.png');
     this.load.image('nurse-joy-source', '/assets/characters/nurse-joy-sheet.png');
+    this.load.image('pokemart-floor-pokeball', itemSpriteUrl('Pokébola'));
     this.load.image('house-furniture-atlas', '/assets/housing/furniture-atlas.png');
     this.load.image('healing-machine-reference', '/assets/housing/healing-machine-reference.png');
     this.load.image('breeding-machine-reference', '/assets/housing/breeding-machine-reference.png');
@@ -676,6 +689,8 @@ class RouteScene extends Phaser.Scene {
         }
         const pokeimoveisScreen = document.getElementById('pokeimoveis-screen');
         if (pokeimoveisScreen && !pokeimoveisScreen.hidden) { event.preventDefault(); this.closePokeimoveis(); return; }
+        const pokemartScreen = document.getElementById('pokemart-screen');
+        if (pokemartScreen && !pokemartScreen.hidden) { event.preventDefault(); this.closePokeMart(); return; }
         if (this.messageBox) {
           event.preventDefault();
           this.messageBox.destroy(true);
@@ -900,6 +915,8 @@ class RouteScene extends Phaser.Scene {
     const pookpeContent = document.getElementById('pookpe-content');
     const pokeimoveisScreen = document.getElementById('pokeimoveis-screen');
     const pokeimoveisContent = document.getElementById('pokeimoveis-content');
+    const pokemartScreen = document.getElementById('pokemart-screen');
+    const pokemartContent = document.getElementById('pokemart-content');
     const showPookpe = (open: boolean) => {
       if (!pokecellHome || !pokebankScreen || !pokegramScreen || !pookpeScreen || !pokeimoveisScreen) return;
       this.stopPokegramPolling();
@@ -1110,6 +1127,35 @@ class RouteScene extends Phaser.Scene {
       event.preventDefault();
       void this.handlePokeimoveisForm(form);
     });
+    document.getElementById('pokemart-close')?.addEventListener('click', () => this.closePokeMart());
+    pokemartScreen?.addEventListener('click', (event) => {
+      if (event.target === pokemartScreen) { this.closePokeMart(); return; }
+      const target = event.target as HTMLElement;
+      const category = target.closest<HTMLButtonElement>('[data-pokemart-category]')?.dataset.pokemartCategory;
+      if (category === 'ALL' || category === 'POKEBALL' || category === 'POTION' || category === 'STATUS') {
+        this.pokemartCategory = category;
+        this.renderPokeMart();
+        return;
+      }
+      const product = target.closest<HTMLButtonElement>('[data-pokemart-product]');
+      if (product) {
+        this.pokemartSelectedKey = product.dataset.pokemartProduct ?? null;
+        this.pokemartQuantity = 1;
+        this.renderPokeMart();
+        return;
+      }
+      if (target.closest<HTMLButtonElement>('[data-pokemart-buy]')) void this.purchasePokeMartItem();
+    });
+    pokemartScreen?.addEventListener('change', (event) => {
+      const target = event.target as HTMLElement;
+      if (target.matches('#pokemart-quantity')) {
+        const input = target as HTMLInputElement;
+        const quantity = Number(input.value);
+        this.pokemartQuantity = Number.isInteger(quantity) ? Math.max(1, Math.min(99, quantity)) : 1;
+        input.value = String(this.pokemartQuantity);
+        this.updatePokeMartPurchaseTotal();
+      }
+    });
     pookpeScreen?.addEventListener('click', (event) => {
       if (event.target === pookpeScreen) {
         showPookpe(false);
@@ -1166,6 +1212,7 @@ class RouteScene extends Phaser.Scene {
       if (event.code !== 'Tab' || event.shiftKey || event.repeat || this.isTextEntry(event.target)) return;
       if (!this.gameStarted || this.menuOpen || this.changingMap || this.inventoryOpen || this.houseChestOpen || this.battleOpen
         || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false
+        || document.getElementById('pokemart-screen')?.hidden === false
         || this.battleOverlay.isOpen() || this.messageBox || this.starterModalOpen || this.healConfirmBox
         || this.pokecenterHealing || document.getElementById('account-screen')?.hidden === false) return;
       event.preventDefault();
@@ -1236,18 +1283,18 @@ class RouteScene extends Phaser.Scene {
       const { account } = await authApi.me();
       this.applyAccount(account);
       this.restoreWorldState(account.worldState);
-      await this.refreshPartyIndicator();
+      void this.refreshPartyIndicator();
       const status = document.getElementById('auth-status');
       if (status) status.textContent = '';
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Não foi possível validar sua sessão.';
       const status = document.getElementById('auth-status');
-      if (message.includes('(401)')) {
+      if (err instanceof ApiError && err.status === 401) {
         authApi.clearSession();
         if (status) status.textContent = 'Sua sessão expirou. Entre novamente.';
       } else {
         console.error('[Auth] Não foi possível verificar a sessão salva.', err);
-        if (status) status.textContent = '';
+        if (status) status.textContent = `Não foi possível validar sua sessão salva. ${message}`;
       }
     } finally {
       this.accountReady = true;
@@ -1350,7 +1397,7 @@ class RouteScene extends Phaser.Scene {
         : await authApi.login(email, password);
       this.applyAccount(result.account);
       this.restoreWorldState(result.account.worldState);
-      await this.refreshPartyIndicator();
+      void this.refreshPartyIndicator();
       if (passwordInput) passwordInput.value = '';
       const authScreen = document.getElementById('auth-screen');
       if (authScreen) authScreen.hidden = true;
@@ -3314,6 +3361,135 @@ class RouteScene extends Phaser.Scene {
     return style === 'modern' ? 'Moderno' : style === 'garden' ? 'Jardim' : 'Clássico';
   }
 
+  private async openPokeMart() {
+    if (!this.account) {
+      this.showMessage('POKÉ MART', 'Entre na sua conta para comprar itens e salvar sua mochila.');
+      return;
+    }
+    const screen = document.getElementById('pokemart-screen');
+    if (!screen || this.pokemartBusy) return;
+    this.resetMovementKeys();
+    this.stopPlayer();
+    this.pokemartCategory = 'ALL';
+    this.pokemartQuantity = 1;
+    this.pokemartStatus = 'Carregando o catálogo...';
+    this.pokemartProducts = [];
+    this.pokemartSelectedKey = null;
+    this.pokemartBusy = true;
+    screen.hidden = false;
+    this.renderPokeMart();
+    try {
+      const [catalog, accountState, inventory] = await Promise.all([
+        battleApi.getShopCatalog(),
+        authApi.me(),
+        battleApi.getInventory(),
+      ]);
+      if (this.account?.trainerId !== accountState.account.trainerId) return;
+      this.pokemartProducts = catalog.products;
+      this.account = accountState.account;
+      this.money = accountState.account.money;
+      this.inventoryItems = inventory;
+      this.pokemartSelectedKey = catalog.products[0]?.key ?? null;
+      this.pokemartStatus = 'Bem-vindo ao PokéMart. Escolha seus itens e leve-os para a aventura.';
+      this.loadMoney();
+      this.updateAccountControls();
+    } catch (error) {
+      this.pokemartStatus = error instanceof Error ? error.message : 'Não foi possível carregar a loja.';
+    } finally {
+      this.pokemartBusy = false;
+      this.renderPokeMart();
+    }
+  }
+
+  private closePokeMart() {
+    const screen = document.getElementById('pokemart-screen');
+    if (screen) screen.hidden = true;
+    this.resetMovementKeys();
+  }
+
+  private renderPokeMart() {
+    const content = document.getElementById('pokemart-content');
+    const detail = document.getElementById('pokemart-detail');
+    const balance = document.getElementById('pokemart-money-value');
+    const status = document.getElementById('pokemart-status');
+    if (!content || !detail) return;
+    if (balance) balance.textContent = `₽ ${new Intl.NumberFormat('pt-BR').format(this.money)}`;
+    if (status) {
+      const isError = this.pokemartStatus.startsWith('Não')
+        || this.pokemartStatus.startsWith('Erro')
+        || this.pokemartStatus.includes('insuficiente');
+      const isSuccess = this.pokemartStatus.includes('comprada');
+      status.textContent = this.pokemartStatus;
+      status.classList.toggle('is-error', isError);
+      status.classList.toggle('is-success', isSuccess);
+    }
+    document.querySelectorAll<HTMLButtonElement>('[data-pokemart-category]').forEach((button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.pokemartCategory === this.pokemartCategory));
+    });
+
+    const products = this.pokemartCategory === 'ALL'
+      ? this.pokemartProducts
+      : this.pokemartProducts.filter((product) => product.category === this.pokemartCategory);
+    const selected = products.find((product) => product.key === this.pokemartSelectedKey) ?? products[0] ?? null;
+    if (selected) this.pokemartSelectedKey = selected.key;
+    content.innerHTML = products.length
+      ? products.map((product) => {
+        const sprite = itemSpriteUrl(product.name);
+        const categoryName = product.category === 'POKEBALL' ? 'POKÉ BOLA' : product.category === 'POTION' ? 'MEDICINA' : 'CAMPO';
+        return `<button type="button" class="pokemart-product${product.key === selected?.key ? ' is-selected' : ''}" data-pokemart-product="${this.escapePokegramHtml(product.key)}" aria-pressed="${product.key === selected?.key}"><img src="${this.escapePokegramHtml(sprite)}" alt="" loading="lazy" /><small>${categoryName}</small><strong>${this.escapePokegramHtml(product.name)}</strong><em>₽ ${new Intl.NumberFormat('pt-BR').format(product.price)}</em></button>`;
+      }).join('')
+      : `<p class="pokemart-empty">${this.pokemartBusy ? 'Carregando produtos...' : 'Nenhum produto nesta categoria.'}</p>`;
+
+    if (!selected) {
+      detail.innerHTML = '<strong>Bem-vindo ao PokéMart</strong><p>Escolha uma categoria e selecione um produto para ver os detalhes.</p>';
+      return;
+    }
+    const sprite = itemSpriteUrl(selected.name);
+    const ownedQuantity = this.inventoryItems.find((item) => item.name === selected.name)?.quantity ?? 0;
+    const total = selected.price * this.pokemartQuantity;
+    detail.innerHTML = `<div class="pokemart-detail-art"><img src="${this.escapePokegramHtml(sprite)}" alt="" /></div><span class="pookpe-detail-kind">${selected.category === 'POKEBALL' ? 'POKÉ BOLA' : selected.category === 'POTION' ? 'MEDICINA' : 'CAMPO'}</span><strong>${this.escapePokegramHtml(selected.name)}</strong><p>${this.escapePokegramHtml(selected.description)}</p><p class="pokemart-hint">Na sua mochila: ×${ownedQuantity}</p><div class="pokemart-price">₽ ${new Intl.NumberFormat('pt-BR').format(selected.price)} cada</div><label class="pokemart-quantity" for="pokemart-quantity">QUANTIDADE<input id="pokemart-quantity" type="number" min="1" max="99" step="1" value="${this.pokemartQuantity}" ${this.pokemartBusy ? 'disabled' : ''} /></label><div id="pokemart-purchase-total" class="pokemart-price">TOTAL · ₽ ${new Intl.NumberFormat('pt-BR').format(total)}</div><button class="pokemart-buy" type="button" data-pokemart-buy ${this.pokemartBusy || total > this.money ? 'disabled' : ''}>${this.pokemartBusy ? 'PROCESSANDO...' : 'COMPRAR'}</button>`;
+  }
+
+  private updatePokeMartPurchaseTotal() {
+    const product = this.pokemartProducts.find((item) => item.key === this.pokemartSelectedKey);
+    if (!product) return;
+    const total = product.price * this.pokemartQuantity;
+    const totalLabel = document.getElementById('pokemart-purchase-total');
+    if (totalLabel) totalLabel.textContent = `TOTAL · ₽ ${new Intl.NumberFormat('pt-BR').format(total)}`;
+    const button = document.querySelector<HTMLButtonElement>('[data-pokemart-buy]');
+    if (button) button.disabled = this.pokemartBusy || total > this.money;
+  }
+
+  private async purchasePokeMartItem() {
+    const product = this.pokemartProducts.find((item) => item.key === this.pokemartSelectedKey);
+    if (!product || !this.account || this.pokemartBusy) return;
+    if (!Number.isSafeInteger(this.pokemartQuantity) || this.pokemartQuantity < 1 || this.pokemartQuantity > 99) {
+      this.pokemartStatus = 'Escolha uma quantidade entre 1 e 99.';
+      this.renderPokeMart();
+      return;
+    }
+    this.pokemartBusy = true;
+    this.pokemartStatus = 'Concluindo compra...';
+    this.renderPokeMart();
+    try {
+      const result = await battleApi.purchaseShopItem(product.key, this.pokemartQuantity);
+      this.money = result.money;
+      this.account = { ...this.account, money: result.money };
+      const currentIndex = this.inventoryItems.findIndex((item) => item.name === result.item.name);
+      if (currentIndex >= 0) this.inventoryItems[currentIndex] = result.item;
+      else this.inventoryItems.push(result.item);
+      this.loadMoney();
+      this.updateAccountControls();
+      this.pokemartStatus = result.message;
+      this.pokemartQuantity = 1;
+    } catch (error) {
+      this.pokemartStatus = error instanceof Error ? error.message : 'Não foi possível concluir a compra.';
+    } finally {
+      this.pokemartBusy = false;
+      this.renderPokeMart();
+    }
+  }
+
   private async openPokeimoveis(propertyId?: string) {
     if (!this.account) { this.showMessage('POKEIMÓVEIS', 'Entre na sua conta para administrar suas casas.'); return; }
     const screen = document.getElementById('pokeimoveis-screen');
@@ -4108,7 +4284,7 @@ class RouteScene extends Phaser.Scene {
 
   update(time: number) {
     this.updateBreedingMachineVisuals(time);
-    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pokecellOpen || this.inventoryOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
+    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pokecellOpen || this.inventoryOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || document.getElementById('pokemart-screen')?.hidden === false || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
     if (this.waitForMovementRelease) {
       if (this.isMovementKeyDown()) return;
       this.waitForMovementRelease = false;
@@ -4158,6 +4334,21 @@ class RouteScene extends Phaser.Scene {
         this.movePlayerTo(nextGridX, nextGridY, direction);
         return;
       }
+      if (this.currentInteriorTitle === 'POKÉ LOJA') {
+        if (dy === 1 && this.gridX === HOUSE_DOOR.x && this.gridY === HOUSE_DOOR.y) {
+          this.exitBuilding();
+          return;
+        }
+        const insideRoom = nextGridX >= 1 && nextGridX <= INTERIOR.width - 2
+          && nextGridY >= 1 && nextGridY <= INTERIOR.height - 3;
+        const atSouthDoor = nextGridY === HOUSE_DOOR.y && nextGridX === HOUSE_DOOR.x;
+        if ((!insideRoom && !atSouthDoor) || (insideRoom && this.isInteriorBlocked(nextGridX, nextGridY))) {
+          this.stopPlayer();
+          return;
+        }
+        this.movePlayerTo(nextGridX, nextGridY, direction);
+        return;
+      }
       if (this.currentPropertyId) {
         if (dy === 1 && this.gridX === HOUSE_DOOR.x
           && this.gridY === HOUSE_DOOR.y) {
@@ -4198,6 +4389,11 @@ class RouteScene extends Phaser.Scene {
       this.enterBuilding('CENTRO POKÉMON');
       return;
     }
+    if (dy === -1 && this.isPokemartDoorTile(nextGridX, nextGridY)) {
+      this.stopPlayer();
+      this.enterBuilding('POKÉ LOJA');
+      return;
+    }
     if (this.isBlocked(nextGridX, nextGridY)) { this.stopPlayer(); return; }
 
     const running = this.runningToggle;
@@ -4217,15 +4413,17 @@ class RouteScene extends Phaser.Scene {
     this.tweens.add({ targets: this.player, x: nx, y: ny, duration: running ? 150 : 248, ease: 'Linear', onComplete: () => {
       this.gridX = nextGridX;
       this.gridY = nextGridY;
-        if (!this.inBuildingInterior) this.scheduleAccountProgressSave();
+      if (!this.inBuildingInterior) this.scheduleAccountProgressSave();
       this.moving = false;
       this.player.setDepth(this.inBuildingInterior ? 8 : 4 + this.gridY / Math.max(1, this.mapHeight));
       if (!this.isMovementKeyDown()) this.stopPlayer();
       if (this.inBuildingInterior) return;
+      const repelActive = this.repelStepsRemaining > 0;
+      if (repelActive) this.repelStepsRemaining -= 1;
       const metWild = this.wildPokemon.find((wild) =>
         Math.floor(wild.container.x / TILE) === this.gridX && Math.floor(wild.container.y / TILE) === this.gridY
       );
-      if (metWild && this.hasStarter()) {
+      if (metWild && this.hasStarter() && !repelActive) {
         this.openBattle(metWild.speciesId);
         return;
       }
@@ -4240,7 +4438,7 @@ class RouteScene extends Phaser.Scene {
           }
           return;
         }
-        if (this.time.now - this.lastEncounter > 1500 && Math.random() < 0.12) this.openBattle();
+        if (!repelActive && this.time.now - this.lastEncounter > 1500 && Math.random() < 0.12) this.openBattle();
       }
     }});
   }
@@ -4249,6 +4447,16 @@ class RouteScene extends Phaser.Scene {
     if (this.currentPropertyId) return HOUSE_BLOCKED_TILES.has(`${x},${y}`) || this.currentHouseFurniture.some((item) =>
       item.grid_x !== null && item.grid_y === y && !item.item_key.startsWith('rug-')
       && x >= item.grid_x && x < item.grid_x + houseFurnitureWidth(item.item_key));
+    if (this.currentInteriorTitle === 'POKÉ LOJA') {
+      const sideShelfColumns = (x >= 1 && x <= 3) || (x >= 8 && x <= 10);
+      const wallShelfBlocked = sideShelfColumns && y >= 1 && y <= 3;
+      const lowerShelfBlocked = sideShelfColumns && y === 5;
+      const islandBlocked = ((x >= 2 && x <= 3) || (x >= 8 && x <= 9)) && y === 6;
+      const planterBlocked = (x === 1 || x === 10) && y === 7;
+      const counterBlocked = y === 4 && x >= 3 && x <= 8;
+      const clerkBlocked = x === 6 && y >= 2 && y <= 3;
+      return wallShelfBlocked || lowerShelfBlocked || islandBlocked || planterBlocked || counterBlocked || clerkBlocked;
+    }
     if (this.currentInteriorTitle !== 'CENTRO POKÉMON') return false;
     const nurseCounter = y === 3 && x >= 6 && x <= 13;
     const leftSeats = x >= 2 && x <= 3 && y >= 5 && y <= 6;
@@ -4699,6 +4907,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private interact() {
+    if (document.getElementById('pokemart-screen')?.hidden === false) return;
     if (this.changingMap || !this.gameStarted || this.menuOpen || this.starterModalOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.battleOpen || this.battleOverlay.isOpen()) return;
     if (this.healConfirmBox) {
       this.resolveHealConfirmChoice();
@@ -4872,19 +5081,20 @@ class RouteScene extends Phaser.Scene {
         else if (facingHousePc) void this.openPokemonStorage();
         else this.showMessage('CASA PARTICULAR', 'Fique diante da máquina de breeding, da máquina de cura, de um baú ou do PC e aperte Enter ou Espaço para usar. Desça pelo tapete ao sul para sair.');
       }
-      else if (this.gridY >= 6 && this.gridX === Math.floor(INTERIOR.width / 2)) this.exitBuilding();
-      else if (this.currentInteriorTitle === 'POKÉ LOJA' && this.gridY <= 7) {
-        this.showMessage('POKÉ LOJA', 'Bem-vindo! Consulte a Mochila com Tab. As compras estarão disponíveis em breve.');
+      else if (this.currentInteriorTitle === 'POKÉ LOJA') {
+        if (this.gridX === HOUSE_DOOR.x && this.gridY === HOUSE_DOOR.y) this.exitBuilding();
+        else if (this.gridY === 5 && this.gridX >= 3 && this.gridX <= 8 && this.facingFrame === 1) {
+          void this.openPokeMart();
+        } else {
+          this.showMessage('POKÉ MART', 'Fique diante do balcão, olhe para a atendente e aperte Enter ou Espaço para comprar. Desça pelo tapete para sair.');
+        }
       }
+      else if (this.gridY >= 6 && this.gridX === Math.floor(INTERIOR.width / 2)) this.exitBuilding();
       else this.showMessage('INTERIOR', 'Explore a sala. A porta para sair fica ao sul.');
       return;
     }
     const entrance = this.findBuildingEntrance();
     if (entrance) {
-      if (entrance.title === 'POKÉ LOJA') {
-        this.showMessage(entrance.title, 'Interior temporariamente desativado.');
-        return;
-      }
       if (entrance.propertyId) {
         void this.visitHouse(entrance.title, entrance.propertyId);
         return;
@@ -4955,6 +5165,17 @@ class RouteScene extends Phaser.Scene {
     return false;
   }
 
+  private isPokemartDoorTile(x: number, y: number): boolean {
+    if (x < 0 || y <= 0 || x >= this.mapWidth || y >= this.mapHeight) return false;
+    for (const layer of this.mapLayersByGroup['3'] ?? []) {
+      const doorIdx = layer.getTileAt(x, y)?.index ?? 0;
+      const aboveIdx = layer.getTileAt(x, y - 1)?.index ?? 0;
+      // As portas azuis usam o tile 363 abaixo do tile 253 no mapa de Hoenn.
+      if (doorIdx === 363 && aboveIdx === 253) return true;
+    }
+    return false;
+  }
+
   private findNearestPokecenterDoorFront(aroundX: number, aroundY: number): { x: number; y: number } | undefined {
     let best: { x: number; y: number; dist: number } | undefined;
     for (let dy = -4; dy <= 2; dy++) {
@@ -4962,6 +5183,23 @@ class RouteScene extends Phaser.Scene {
         const doorX = aroundX + dx;
         const doorY = aroundY + dy;
         if (!this.isPokecenterDoorTile(doorX, doorY)) continue;
+        const frontX = doorX;
+        const frontY = doorY + 1;
+        if (frontY >= this.mapHeight || this.isBlocked(frontX, frontY)) continue;
+        const dist = Math.abs(frontX - aroundX) + Math.abs(frontY - aroundY);
+        if (!best || dist < best.dist) best = { x: frontX, y: frontY, dist };
+      }
+    }
+    return best ? { x: best.x, y: best.y } : undefined;
+  }
+
+  private findNearestPokemartDoorFront(aroundX: number, aroundY: number): { x: number; y: number } | undefined {
+    let best: { x: number; y: number; dist: number } | undefined;
+    for (let dy = -4; dy <= 2; dy++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const doorX = aroundX + dx;
+        const doorY = aroundY + dy;
+        if (!this.isPokemartDoorTile(doorX, doorY)) continue;
         const frontX = doorX;
         const frontY = doorY + 1;
         if (frontY >= this.mapHeight || this.isBlocked(frontX, frontY)) continue;
@@ -5140,6 +5378,7 @@ class RouteScene extends Phaser.Scene {
 
     const isLab = title === 'LABORATÓRIO';
     const isPokecenter = title === 'CENTRO POKÉMON';
+    const isPokemart = title === 'POKÉ LOJA';
     const roomW = isLab ? LAB_GRID.width : isPokecenter ? POKECENTER_GRID.width : INTERIOR.width;
     const roomH = isLab ? LAB_GRID.height : isPokecenter ? POKECENTER_GRID.height : INTERIOR.height;
     this.mapWidth = roomW;
@@ -5186,6 +5425,11 @@ class RouteScene extends Phaser.Scene {
       );
       this.frontierInterior = this.pokecenterHandles.room;
       this.locationLabel.setText('CENTRO POKÉMON  ·  ENFERMEIRA JOY');
+    } else if (isPokemart) {
+      const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
+      this.drawPokemartInterior(room);
+      this.frontierInterior = room;
+      this.locationLabel.setText('POKÉ MART  ·  LOJA DE ITENS');
     } else {
       const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
       const g = this.add.graphics();
@@ -5194,6 +5438,143 @@ class RouteScene extends Phaser.Scene {
       const roomTitle = propertyId ? `CASA · ${title.toUpperCase()}` : title;
       this.locationLabel.setText(`${roomTitle}  ·  INTERIOR${this.currentPropertyId ? ' · SUA CASA' : ''}`);
     }
+  }
+
+  private drawPokemartInterior(room: Phaser.GameObjects.Container) {
+    const x = this.interiorOrigin.x;
+    const y = this.interiorOrigin.y;
+    const width = INTERIOR.width * TILE;
+    const height = INTERIOR.height * TILE;
+    const tx = (column: number) => x + column * TILE;
+    const ty = (row: number) => y + row * TILE;
+    const g = this.add.graphics();
+
+    g.fillStyle(0x101923).fillRect(0, 0, this.scale.width, this.scale.height);
+    g.fillStyle(0x07101a, 0.48).fillRect(x - 14, y - 10, width + 28, height + 24);
+    g.fillStyle(0x22384b).fillRect(x - 8, y - 8, width + 16, height + 16);
+    g.fillStyle(0x273f52).fillRect(x, y, width, height);
+    g.fillStyle(0x9ebdca).fillRect(x + 5, y + 5, width - 10, TILE * 3.1);
+    g.fillStyle(0xd5c49c).fillRect(x + 5, ty(3), width - 10, height - TILE * 3 - 5);
+
+    // Piso quadriculado e rodapés deixam o caminho livre mais fácil de ler.
+    for (let row = 3; row < INTERIOR.height - 1; row++) {
+      for (let column = 1; column < INTERIOR.width - 1; column++) {
+        const shade = (row + column) % 2 ? 0xd8c9a7 : 0xcfbf9b;
+        g.fillStyle(shade).fillRect(tx(column), ty(row), TILE, TILE);
+        g.lineStyle(1, 0xb49d75, 0.34).strokeRect(tx(column), ty(row), TILE, TILE);
+      }
+    }
+    g.fillStyle(0x2b506d).fillRect(x + 5, ty(3) - 5, width - 10, 9);
+    g.fillStyle(0xd6bd70).fillRect(x + 5, ty(3) - 5, width - 10, 3);
+    g.fillStyle(0x7c99a8).fillRect(x + 5, ty(0) + TILE * 2.9, width - 10, 5);
+
+    // Quadros de produtos, relógio e luminárias completam a parede do fundo.
+    for (const column of [1, 10]) {
+      const posterX = tx(column) + 8, posterY = ty(0) + 10;
+      g.fillStyle(0x244f70).fillRect(posterX - 3, posterY - 3, 32, 29);
+      g.fillStyle(0xf5efdc).fillRect(posterX, posterY, 26, 23);
+      g.fillStyle(0xd64742).fillCircle(posterX + 13, posterY + 8, 5);
+      g.fillStyle(0xf8f4dc).fillCircle(posterX + 13, posterY + 15, 5);
+      g.lineStyle(2, 0x244f70).lineBetween(posterX + 8, posterY + 12, posterX + 18, posterY + 12);
+      g.fillStyle(0x244f70).fillCircle(posterX + 13, posterY + 12, 2);
+    }
+    g.fillStyle(0x244f70).fillCircle(tx(9) + TILE / 2, ty(0) + 28, 10);
+    g.fillStyle(0xf4eedb).fillCircle(tx(9) + TILE / 2, ty(0) + 28, 7);
+    g.fillStyle(0xd64742).fillCircle(tx(9) + TILE / 2, ty(0) + 28, 2);
+    for (const column of [2, 9]) {
+      g.fillStyle(0xf1e8cf, 0.8).fillRect(tx(column) + TILE / 2 - 4, ty(0) + 43, 8, 3);
+      g.fillStyle(0xf5d985, 0.18).fillCircle(tx(column) + TILE / 2, ty(0) + 54, 17);
+    }
+
+    // Placa central sem faixas sobre o texto.
+    const signX = tx(4), signY = ty(0) + 11;
+    g.fillStyle(0x244f70).fillRoundedRect(signX - 5, signY - 4, TILE * 4 + 10, 39, 4);
+    g.fillStyle(0xf8f4dc).fillRoundedRect(signX, signY, TILE * 4, 31, 3);
+    g.fillStyle(0xd64742).fillRect(signX + 8, signY + 5, 5, 21);
+    g.fillStyle(0xd64742).fillRect(signX + TILE * 4 - 13, signY + 5, 5, 21);
+
+    const shelfRows = [1.38, 2.35];
+    const shelfColumns = [1, 2, 3, 8, 9, 10];
+    for (let rowIndex = 0; rowIndex < shelfRows.length; rowIndex++) {
+      const shelfY = ty(shelfRows[rowIndex]);
+      for (let columnIndex = 0; columnIndex < shelfColumns.length; columnIndex++) {
+        const column = shelfColumns[columnIndex];
+        g.fillStyle(0x25445d).fillRoundedRect(tx(column) + 2, shelfY - 2, TILE - 4, 36, 3);
+        g.fillStyle(0xf1e8c9).fillRect(tx(column) + 6, shelfY + 2, TILE - 12, 25);
+        g.fillStyle(0x765338).fillRect(tx(column) + 1, shelfY + 29, TILE - 2, 7);
+        g.fillStyle(0xb88b56).fillRect(tx(column) + 4, shelfY + 27, TILE - 8, 3);
+      }
+    }
+
+    // Prateleiras baixas deixam os produtos à vista e mantêm o corredor central aberto.
+    const lowerShelfY = ty(5) + 5;
+    for (const column of [1, 8]) {
+      g.fillStyle(0x172c3b, 0.28).fillRoundedRect(tx(column) - 2, lowerShelfY + 20, TILE * 3 + 4, 19, 4);
+      g.fillStyle(0x25445d).fillRoundedRect(tx(column), lowerShelfY, TILE * 3, 24, 4);
+      g.fillStyle(0xf1e8c9).fillRect(tx(column) + 5, lowerShelfY + 3, TILE * 3 - 10, 15);
+      g.fillStyle(0xd6bd70).fillRect(tx(column), lowerShelfY + 21, TILE * 3, 3);
+      g.fillStyle(0x765338).fillRect(tx(column) + 4, lowerShelfY + 25, TILE * 3 - 8, 5);
+    }
+
+    // Dois expositores centrais organizam a área vazia sem fechar o caminho até o caixa.
+    for (const column of [2, 8]) {
+      const displayY = ty(6) + 7;
+      g.fillStyle(0x172c3b, 0.24).fillRoundedRect(tx(column) - 2, displayY + 19, TILE * 2 + 4, 15, 4);
+      g.fillStyle(0x294c65).fillRoundedRect(tx(column), displayY, TILE * 2, 28, 4);
+      g.fillStyle(0xf1e8c9).fillRoundedRect(tx(column) + 5, displayY + 3, TILE * 2 - 10, 19, 3);
+      g.fillStyle(0x8eb7c8).fillRect(tx(column) + 5, displayY + 20, TILE * 2 - 10, 3);
+      g.fillStyle(0xd6bd70).fillRect(tx(column), displayY + 26, TILE * 2, 3);
+    }
+
+    // Vasos nos cantos e um emblema no tapete central.
+    for (const column of [1, 10]) {
+      const plantX = tx(column) + TILE / 2, plantY = ty(7) + 17;
+      g.fillStyle(0x765338).fillRoundedRect(plantX - 9, plantY + 4, 18, 14, 3);
+      g.fillStyle(0xb88b56).fillRect(plantX - 9, plantY + 4, 18, 4);
+      g.fillStyle(0x2b7d45).fillCircle(plantX, plantY - 2, 10);
+      g.fillStyle(0x55a85c).fillCircle(plantX - 5, plantY - 4, 6);
+      g.fillStyle(0x7acb64).fillCircle(plantX + 4, plantY - 6, 5);
+      g.fillStyle(0x9add77).fillRect(plantX - 1, plantY - 11, 2, 5);
+    }
+    const floorBall = this.add.image(tx(6) + TILE / 2, ty(7) + TILE / 2, 'pokemart-floor-pokeball')
+      .setDisplaySize(28, 28).setAlpha(0.3);
+
+    // O balcão é desenhado depois da atendente para cobrir a parte de trás dela.
+    const counterArt = this.add.graphics();
+    // Balcão compacto, com tampo claro, frente azul e detalhes de madeira/dourado.
+    const counterX = tx(3.5), counterY = ty(4.05), counterW = TILE * 5;
+    counterArt.fillStyle(0x172c3b, 0.35).fillRoundedRect(counterX - 4, counterY + 12, counterW + 8, TILE * 0.82, 5);
+    counterArt.fillStyle(0x173950).fillRoundedRect(counterX, counterY + 8, counterW, TILE * 0.72, 5);
+    counterArt.fillStyle(0xf1e8cf).fillRoundedRect(counterX - 3, counterY, counterW + 6, 16, 4);
+    counterArt.fillStyle(0x8eb7c8).fillRect(counterX, counterY + 12, counterW, 6);
+    counterArt.fillStyle(0x2b607a).fillRect(counterX + 4, counterY + 22, counterW - 8, TILE * 0.39);
+    counterArt.fillStyle(0xd6bd70).fillRect(counterX + 4, counterY + 20, counterW - 8, 3);
+    counterArt.fillStyle(0x173950).fillRoundedRect(counterX + 12, counterY + 26, counterW - 24, TILE * 0.24, 3);
+    counterArt.lineStyle(2, 0x6fa5bb, 0.9).strokeRoundedRect(counterX + 16, counterY + 29, counterW - 32, TILE * 0.16, 2);
+    // Caixa pequeno no canto, sem os blocos repetidos que pareciam vitrines.
+    counterArt.fillStyle(0x193c56).fillRoundedRect(counterX + counterW - 48, counterY - 15, 30, 17, 3);
+    counterArt.fillStyle(0xdcecf0).fillRoundedRect(counterX + counterW - 44, counterY - 12, 22, 10, 2);
+    counterArt.fillStyle(0x4da5bd).fillRect(counterX + counterW - 39, counterY - 9, 12, 4);
+
+    // A porta e o tapete ocupam a mesma célula usada pela colisão do mapa.
+    const matX = tx(HOUSE_DOOR.x) + 5;
+    const matY = ty(HOUSE_DOOR.y) + 5;
+    g.fillStyle(0x22384b).fillRoundedRect(matX - 3, matY - 2, TILE - 4, TILE - 7, 3);
+    g.fillStyle(0xa6433e).fillRect(matX, matY, TILE - 10, TILE - 13);
+    g.fillStyle(0xd6bd70).fillRect(matX + 5, matY + 5, TILE - 20, 3);
+    room.add(g);
+    room.add(floorBall);
+
+    const clerk = this.add.sprite(tx(6) + TILE / 2, ty(4.05) + TILE * 0.55, 'player-lass', 0)
+      .setDisplaySize(TILE * 0.96, TILE * 1.95)
+      .setOrigin(0.5, 1);
+    room.add(clerk);
+    room.add(counterArt);
+
+    const title = this.add.text(x + width / 2, signY + 13, 'POKÉ MART', {
+      fontFamily: 'monospace', fontSize: '15px', fontStyle: 'bold', color: '#244f70',
+    }).setOrigin(0.5);
+    room.add(title);
   }
 
   private registerHouseFurnitureFrames() {
@@ -5403,6 +5784,7 @@ class RouteScene extends Phaser.Scene {
   private exitBuilding() {
     if (!this.savedOverworldPosition) return;
     const wasPokecenter = this.currentInteriorTitle === 'CENTRO POKÉMON';
+    const wasPokemart = this.currentInteriorTitle === 'POKÉ LOJA';
     this.inBuildingInterior = false;
     this.currentInteriorTitle = '';
     this.currentPropertyId = null;
@@ -5418,9 +5800,11 @@ class RouteScene extends Phaser.Scene {
     this.mapHeight = this.savedOverworldPosition.height;
     const savedX = this.savedOverworldPosition.x;
     const savedY = this.savedOverworldPosition.y;
-    if (wasPokecenter) {
-      // Retorna exatamente em frente à porta do PokéCenter virado para baixo
-      const doorFront = this.findNearestPokecenterDoorFront(savedX, savedY);
+    if (wasPokecenter || wasPokemart) {
+      // Centros e lojas devolvem o treinador exatamente em frente à porta.
+      const doorFront = wasPokecenter
+        ? this.findNearestPokecenterDoorFront(savedX, savedY)
+        : this.findNearestPokemartDoorFront(savedX, savedY);
       this.gridX = doorFront?.x ?? savedX;
       this.gridY = doorFront?.y ?? savedY;
       this.facingFrame = 0;
@@ -6192,6 +6576,13 @@ class RouteScene extends Phaser.Scene {
         await this.refreshPartyIndicator();
         this.renderInventoryTab();
         return result.message;
+      },
+      onUseRepelItem: async (itemId) => {
+        const result = await battleApi.useInventoryItem(itemId);
+        this.repelStepsRemaining += result.repelSteps ?? 0;
+        await this.refreshPartyIndicator();
+        this.renderInventoryTab();
+        return `Repelente ativo por ${this.repelStepsRemaining} passos.`;
       },
       onGiveBagItem: async (itemId, pokemonId) => {
         const result = await battleApi.giveInventoryItem(itemId, pokemonId);
