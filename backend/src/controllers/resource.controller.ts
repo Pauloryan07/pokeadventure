@@ -7,6 +7,7 @@ import { pokemonRepository } from '../repositories/pokemon.repository.js';
 import { speciesRepository } from '../repositories/species.repository.js';
 import { trainerProgressRepository } from '../repositories/trainerProgress.repository.js';
 import { evolutionService } from '../services/evolution.service.js';
+import { shopService } from '../services/shop.service.js';
 import { pokeApiService } from '../services/pokeapi.service.js';
 import { AppError } from '../utils/errors.js';
 import { calculatePokemonStats, expForLevel, STARTER_LEVEL } from '../utils/stats.js';
@@ -21,6 +22,15 @@ const evolvePokemonSchema = z.object({
 
 const inventoryPokemonSchema = z.object({
   pokemonId: z.number().int().positive(),
+});
+
+const inventoryUseSchema = z.object({
+  pokemonId: z.number().int().positive().optional(),
+});
+
+const shopPurchaseSchema = z.object({
+  productKey: z.string().min(1).max(40),
+  quantity: z.number().int().min(1).max(99),
 });
 
 const teamOrderSchema = z.object({
@@ -208,18 +218,59 @@ export class ResourceController {
     }
   }
 
+  async getShopCatalog(_req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json({ products: shopService.catalog() });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async purchaseShopItem(req: Request, res: Response, next: NextFunction) {
+    try {
+      const input = shopPurchaseSchema.parse(req.body ?? {});
+      res.json(await shopService.purchase(req.auth!.trainerId, input.productKey, input.quantity));
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async useInventoryItem(req: Request, res: Response, next: NextFunction) {
     try {
       const itemId = Number(req.params.id);
-      const { pokemonId } = inventoryPokemonSchema.parse(req.body ?? {});
+      const { pokemonId } = inventoryUseSchema.parse(req.body ?? {});
       const trainerId = req.auth!.trainerId;
       const item = Number.isInteger(itemId) && itemId > 0 ? await inventoryRepository.findById(itemId) : null;
       if (!item || item.trainer_id !== trainerId) throw new AppError('Item não encontrado na sua mochila.', 404);
-      if (item.category !== 'POTION') throw new AppError('Este item não pode ser usado fora de uma batalha.', 400);
       if (item.quantity <= 0) throw new AppError(`Você não possui mais ${item.name}.`, 400);
+
+      const normalizedName = item.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      if (item.category === 'STATUS' && normalizedName.includes('repel')) {
+        const consumed = await inventoryRepository.decrementQuantity(item.id);
+        if (!consumed) throw new AppError('O item não está mais disponível na mochila.', 409);
+        res.json({
+          message: `${item.name} ativo por ${item.effect_value} passos. Encontros selvagens ficarão afastados.`,
+          repelSteps: Math.max(1, item.effect_value),
+        });
+        return;
+      }
+
+      if (!pokemonId) throw new AppError('Escolha um Pokémon para usar este item.', 400);
 
       const pokemon = await pokemonRepository.findById(pokemonId);
       if (!pokemon || pokemon.trainer_id !== trainerId) throw new AppError('Pokémon não encontrado na sua equipe.', 404);
+
+      if (item.category === 'STATUS' && normalizedName.includes('reviv')) {
+        if (pokemon.current_hp > 0) throw new AppError(`${pokemon.nickname} não está desmaiado.`, 400);
+        const consumed = await inventoryRepository.decrementQuantity(item.id);
+        if (!consumed) throw new AppError('O item não está mais disponível na mochila.', 409);
+        const nextHp = Math.max(1, Math.ceil(pokemon.max_hp * Math.max(1, item.effect_value) / 100));
+        await pokemonRepository.updateHp(pokemon.id, nextHp);
+        res.json({ message: `${item.name} reviveu ${pokemon.nickname} com ${nextHp} HP.` });
+        return;
+      }
+
+      if (item.category !== 'POTION') throw new AppError('Este item não pode ser usado fora de uma batalha.', 400);
       if (pokemon.current_hp <= 0) throw new AppError('Poções não podem reviver um Pokémon desmaiado.', 400);
       if (pokemon.current_hp >= pokemon.max_hp) throw new AppError(`${pokemon.nickname} já está com HP cheio.`, 400);
 

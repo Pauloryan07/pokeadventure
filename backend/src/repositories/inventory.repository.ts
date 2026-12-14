@@ -1,4 +1,4 @@
-import { execute, queryAll, queryOne } from '../config/database.js';
+import { execute, queryAll, queryOne, withTransaction } from '../config/database.js';
 import { InventoryItem, ItemCategory } from '../models/types.js';
 
 export interface UpsertItemInput {
@@ -10,7 +10,27 @@ export interface UpsertItemInput {
   description: string | null;
 }
 
+export interface ShopPurchaseInput {
+  trainerId: number;
+  name: string;
+  category: ItemCategory;
+  effectValue: number;
+  description: string;
+  price: number;
+  quantity: number;
+}
+
 export class InventoryRepository {
+  async copyStarterInventory(sourceTrainerId: number, targetTrainerId: number): Promise<void> {
+    await execute(
+      `INSERT INTO inventory_items (trainer_id, name, category, effect_value, quantity, description)
+       SELECT ?, name, category, effect_value, quantity, description
+       FROM inventory_items
+       WHERE trainer_id = ?`,
+      [targetTrainerId, sourceTrainerId]
+    );
+  }
+
   async upsert(item: UpsertItemInput): Promise<void> {
     await execute(
       `INSERT INTO inventory_items (trainer_id, name, category, effect_value, quantity, description)
@@ -75,6 +95,42 @@ export class InventoryRepository {
       [quantity, id, trainerId, quantity]
     );
     return updated.changes > 0;
+  }
+
+  async purchaseFromShop(input: ShopPurchaseInput): Promise<{ item: InventoryItem; money: number; total: number }> {
+    const total = input.price * input.quantity;
+    return withTransaction(async (tx) => {
+      const debit = await tx.execute(
+        `UPDATE game_accounts
+         SET money = money - ?, updated_at = CURRENT_TIMESTAMP
+         WHERE trainer_id = ? AND money >= ?`,
+        [total, input.trainerId, total]
+      );
+      if (debit.changes !== 1) throw new Error('Saldo insuficiente para essa compra.');
+
+      await tx.execute(
+        `INSERT INTO inventory_items (trainer_id, name, category, effect_value, quantity, description)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(trainer_id, name) DO UPDATE SET
+           category = excluded.category,
+           effect_value = excluded.effect_value,
+           quantity = inventory_items.quantity + excluded.quantity,
+           description = excluded.description,
+           updated_at = CURRENT_TIMESTAMP`,
+        [input.trainerId, input.name, input.category, input.effectValue, input.quantity, input.description]
+      );
+
+      const [item, account] = await Promise.all([
+        tx.queryOne<InventoryItem>(
+          `SELECT id, trainer_id, name, category, effect_value, quantity, description
+           FROM inventory_items WHERE trainer_id = ? AND name = ?`,
+          [input.trainerId, input.name]
+        ),
+        tx.queryOne<{ money: number }>('SELECT money FROM game_accounts WHERE trainer_id = ?', [input.trainerId]),
+      ]);
+      if (!item || !account) throw new Error('Não foi possível concluir a compra.');
+      return { item, money: Number(account.money), total };
+    });
   }
 }
 

@@ -6,7 +6,7 @@ export const authRouter = Router();
 
 authRouter.post('/register', (req, res, next) => authController.register(req, res, next));
 authRouter.post('/login', (req, res, next) => authController.login(req, res, next));
-authRouter.get('/me', requireAuth, (req, res, next) => authController.me(req, res, next));
+authRouter.get('/me', (req, res, next) => authController.me(req, res, next));
 authRouter.get('/players', requireAuth, (req, res, next) => authController.searchPlayers(req, res, next));
 authRouter.post('/transfers', requireAuth, (req, res, next) => authController.transferMoney(req, res, next));
 authRouter.patch('/profile', requireAuth, (req, res, next) => authController.updateProfile(req, res, next));

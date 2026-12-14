@@ -51,7 +51,14 @@ export class PokeApiService {
   private readonly baseUrl = 'https://pokeapi.co/api/v2/pokemon';
 
   async fetchPokemon(idOrName: number | string): Promise<UpsertSpeciesInput> {
-    const response = await fetch(`${this.baseUrl}/${idOrName}`);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8_000);
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/${idOrName}`, { signal: controller.signal });
+    } finally {
+      clearTimeout(timeout);
+    }
     if (!response.ok) {
       throw new Error(`PokéAPI retornou status ${response.status} para "${idOrName}".`);
     }
