@@ -33,7 +33,16 @@ export interface StartBattleInput {
   opponentName?: string;
   opponentLevel?: number;
   trainerName?: string;
+  trainerKey?: string;
 }
+
+export type BattleFinishResult = BattleStateDTO & {
+  trainerReward?: { amount: number; cooldownUntil: string };
+};
+
+const TRAINER_NPC_KEYS = new Set(['rival-littleroot', 'youngster-101', 'bugcatcher-102', 'lass-103']);
+const TRAINER_PAYOUT_BASE = 120;
+const TRAINER_PAYOUT_PER_LEVEL = 5;
 
 export type TurnActionInput =
   | { action: 'FIGHT'; moveId: number }
@@ -67,6 +76,15 @@ export class BattleService {
   async startBattle(input: StartBattleInput): Promise<BattleStateDTO> {
     const playerTrainerId = input.playerTrainerId ?? 1;
     const opponentType: OpponentType = input.opponentType ?? 'WILD';
+    const trainerKey = opponentType === 'TRAINER' ? this.requireTrainerKey(input.trainerKey) : null;
+
+    if (trainerKey) {
+      const cooldown = await battleRepository.getTrainerCooldown(playerTrainerId, trainerKey);
+      if (cooldown.remainingMs > 0) {
+        const seconds = Math.ceil(cooldown.remainingMs / 1000);
+        throw new AppError(`Esse treinador está descansando. Tente novamente em ${seconds} segundo${seconds === 1 ? '' : 's'}.`, 429);
+      }
+    }
 
     const playerTeam = await pokemonRepository.findByTrainer(playerTrainerId);
     if (playerTeam.length === 0) {
@@ -178,6 +196,7 @@ export class BattleService {
       opponent_type: opponentType,
       active_player_pokemon_id: activePlayer.id,
       active_opponent_pokemon_id: activeOpponent.id,
+      trainer_key: trainerKey,
     });
 
     const trainerLabel = input.trainerName || 'Treinador Rival';
@@ -195,6 +214,11 @@ export class BattleService {
     });
 
     return this.getBattleState(battle.id, playerTrainerId);
+  }
+
+  async getTrainerCooldownStatus(playerTrainerId: number, trainerKey: string) {
+    const validKey = this.requireTrainerKey(trainerKey);
+    return battleRepository.getTrainerCooldown(playerTrainerId, validKey);
   }
 
   async getBattleState(
@@ -754,7 +778,7 @@ export class BattleService {
       summary?: string;
     },
     trainerId: number
-  ): Promise<BattleStateDTO> {
+  ): Promise<BattleFinishResult> {
     const battle = await battleRepository.findById(battleId);
     if (!battle) {
       throw new AppError(`Batalha #${battleId} não encontrada.`, 404);
@@ -794,6 +818,7 @@ export class BattleService {
     // Calcula e persiste EXP + Level Up (Gen 3 / FireRed) apenas uma vez ao encerrar batalha ONGOING
     const expRewards: ExpRewardSummary[] = [];
     const pendingEvolutions: PendingEvolution[] = [];
+    let trainerOpponentTeam: PlayerPokemon[] = [];
     if (wasOngoing) {
       const activeOpp = await pokemonRepository.findById(battle.active_opponent_pokemon_id);
       const opponentTeam =
@@ -802,6 +827,7 @@ export class BattleService {
           : activeOpp
           ? [activeOpp]
           : [];
+      if (battle.opponent_type === 'TRAINER') trainerOpponentTeam = opponentTeam;
       const opponentById = new Map(opponentTeam.map((o) => [o.id, o]));
       const playerTeam = await pokemonRepository.findByTrainer(battle.player_trainer_id);
       const playerById = new Map(playerTeam.map((p) => [p.id, p]));
@@ -901,6 +927,29 @@ export class BattleService {
       }
     }
 
+    let trainerReward: BattleFinishResult['trainerReward'];
+    if (wasOngoing && input.status === 'PLAYER_WON' && battle.opponent_type === 'TRAINER' && battle.trainer_key) {
+      const trainerLevelTotal = trainerOpponentTeam.reduce((total, pokemon) => total + pokemon.level, 0);
+      // Keep early trainer prizes modest while scaling up with the team's total level.
+      const requestedReward = TRAINER_PAYOUT_BASE + trainerLevelTotal * TRAINER_PAYOUT_PER_LEVEL;
+      const awarded = await battleRepository.awardTrainerVictory({
+        battleId: battle.id,
+        playerTrainerId: trainerId,
+        trainerKey: battle.trainer_key,
+        requestedReward,
+      });
+      if (awarded) {
+        trainerReward = { amount: awarded.amount, cooldownUntil: awarded.availableAt };
+        await battleRepository.addLog({
+          battle_id: battle.id,
+          turn_number: battle.current_turn,
+          actor: 'SYSTEM',
+          action_type: 'SYSTEM',
+          message: `Você recebeu ₽ ${new Intl.NumberFormat('pt-BR').format(awarded.amount)} por vencer o treinador!`,
+        });
+      }
+    }
+
     await battleRepository.updateState(battle.id, {
       status: input.status,
       active_player_pokemon_id: input.activePlayerPokemonId ?? battle.active_player_pokemon_id,
@@ -923,7 +972,13 @@ export class BattleService {
       message: input.summary || defaultMsg,
     });
 
-    return this.getBattleState(battle.id, trainerId, undefined, expRewards, pendingEvolutions);
+    const state = await this.getBattleState(battle.id, trainerId, undefined, expRewards, pendingEvolutions);
+    return trainerReward ? { ...state, trainerReward } : state;
+  }
+
+  private requireTrainerKey(key: string | undefined): string {
+    if (!key || !TRAINER_NPC_KEYS.has(key)) throw new AppError('Treinador inválido.', 400);
+    return key;
   }
 
   async captureAfterVictory(

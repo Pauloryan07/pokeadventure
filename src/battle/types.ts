@@ -90,6 +90,7 @@ export interface Battle {
   current_turn: number;
   active_player_pokemon_id: number;
   active_opponent_pokemon_id: number;
+  trainer_key?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -199,4 +200,5 @@ export interface StartBattleParams {
   opponentName?: string;
   opponentLevel?: number;
   trainerName?: string;
+  trainerKey?: string;
 }

@@ -3,12 +3,14 @@ import { BattleArena } from './battle/engine/BattleArena';
 import {
   authApi,
   battleApi,
+  multiplayerApi,
   housesApi,
   pookpeApi,
   pokegramApi,
   getAuthToken,
   type AccountProfile,
   type BankRecipient,
+  type OnlineTrainer,
   type PokegramChallenge,
   type PokegramGroup,
   type PokegramInvite,
@@ -343,9 +345,18 @@ type ActiveTrainer = TrainerSpec & {
   container: Phaser.GameObjects.Container;
 };
 
+type OnlineTrainerView = {
+  container: Phaser.GameObjects.Container;
+  sprite: Phaser.GameObjects.Sprite;
+  nameTag: Phaser.GameObjects.Text;
+  character: string;
+  targetX: number;
+  targetY: number;
+};
+
 type PendingEncounter =
   | { type: 'WILD'; speciesId: number; speciesName: string; level: number }
-  | { type: 'TRAINER'; trainerName: string; trainerCharacter?: string };
+  | { type: 'TRAINER'; trainerKey: string; trainerName: string; trainerCharacter?: string };
 
 const TRAINERS_BY_LOCATION: Partial<Record<LocationId, TrainerSpec[]>> = {
   littleroot: [
@@ -411,6 +422,10 @@ class RouteScene extends Phaser.Scene {
   private changingMap = false;
   private waitForMovementRelease = false;
   private gameStarted = false;
+  private multiplayerPollTimer?: number;
+  private multiplayerSyncBusy = false;
+  private multiplayerPresenceHidden = false;
+  private multiplayerErrorShown = false;
   private menuOpen = true;
   private pokecellOpen = false;
   private pokecellPausedGame = false;
@@ -547,6 +562,7 @@ class RouteScene extends Phaser.Scene {
   private battleOpen = false;
   private pendingEncounter: PendingEncounter | null = null;
   private pendingBattleIntro: PendingEncounter | null = null;
+  private trainerCooldownCheckPending = false;
   private wildEncounterCancel?: { cancelar: () => void };
   private messageBox?: Phaser.GameObjects.Container;
   private lastEncounter = 0;
@@ -558,6 +574,7 @@ class RouteScene extends Phaser.Scene {
   private tallGrassTiles = new Set<string>();
   private wildPokemon: Roamer[] = [];
   private trainers: ActiveTrainer[] = [];
+  private onlineTrainers = new Map<number, OnlineTrainerView>();
   private visitedLocations = new Set<LocationId>(['littleroot']);
   private locationLabel!: Phaser.GameObjects.Text;
   private runStateLabel!: Phaser.GameObjects.Text;
@@ -684,6 +701,12 @@ class RouteScene extends Phaser.Scene {
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.refreshWildPokemon();
     this.spawnTrainers();
+    this.multiplayerPollTimer = window.setInterval(() => void this.syncMultiplayerPresence(), 500);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      if (this.multiplayerPollTimer !== undefined) window.clearInterval(this.multiplayerPollTimer);
+      void multiplayerApi.leave().catch(() => undefined);
+      this.clearOnlineTrainers();
+    });
   }
 
   private titleScreen?: HTMLElement;
@@ -2216,6 +2239,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private createLocationMap(locationId: LocationId) {
+    this.clearOnlineTrainers();
     for (const object of this.mapArt) object.destroy();
     this.mapArt = [];
     this.stationArt?.destroy(true);
@@ -2264,7 +2288,6 @@ class RouteScene extends Phaser.Scene {
     this.mapLayers.push(this.collisionLayer);
     this.mapWidth = tilemap.width;
     this.mapHeight = tilemap.height;
-    if (locationId === 'oldale') this.replaceOldaleRightMartWithHouse();
     if (locationId === 'route103') {
       for (const layer of this.mapLayersByGroup['2'] ?? []) {
         for (let y = 0; y < this.mapHeight; y++) for (let x = 0; x < this.mapWidth; x++) {
@@ -2437,6 +2460,22 @@ class RouteScene extends Phaser.Scene {
   private loadMoney() {
     const label = document.getElementById('money-value');
     if (label) label.textContent = new Intl.NumberFormat('pt-BR').format(this.money);
+  }
+
+  private async refreshMoneyAfterTrainerBattle() {
+    const trainerId = this.account?.trainerId;
+    if (!trainerId) return;
+    try {
+      const { account } = await authApi.me();
+      if (this.account?.trainerId !== trainerId) return;
+      this.account = account;
+      this.money = account.money;
+      this.loadMoney();
+      this.updateAccountControls();
+      this.updatePokebankBalance();
+    } catch (error) {
+      console.warn('[Recompensa] Não foi possível atualizar o saldo após a batalha:', error);
+    }
   }
 
   private updatePokebankBalance() {
@@ -3775,27 +3814,6 @@ class RouteScene extends Phaser.Scene {
     }, 2500);
   }
 
-  private replaceOldaleRightMartWithHouse() {
-    // Reuse the west house's tiles on the right storefront so Oldale has a normal home there.
-    const source = { x: 4, y: 4 };
-    const target = { x: 13, y: 4 };
-    for (const group of ['2', '3', '4']) {
-      const sourceLayers = this.mapLayersByGroup[group] ?? [];
-      for (let row = 0; row < 4; row++) for (let column = 0; column < 4; column++) {
-        const fromX = source.x + column, fromY = source.y + row;
-        const toX = target.x + column, toY = target.y + row;
-        for (const layer of sourceLayers) {
-          const index = layer.getTileAt(fromX, fromY)?.index ?? 0;
-          if (index) layer.putTileAt(index, toX, toY);
-          else layer.removeTileAt(toX, toY);
-        }
-        const collision = this.collisionLayer.getTileAt(fromX, fromY)?.index ?? 0;
-        if (collision) this.collisionLayer.putTileAt(collision, toX, toY);
-        else this.collisionLayer.removeTileAt(toX, toY);
-      }
-    }
-  }
-
   private createStation() {
     // Clear only the station footprint and its approach; the surrounding route tiles stay intact.
     const clearTile = (x: number, y: number) => {
@@ -3973,6 +3991,119 @@ class RouteScene extends Phaser.Scene {
     this.gridX = Math.floor(x / TILE);
     this.gridY = Math.floor(y / TILE);
     this.player = this.add.container(x, y + TILE / 2, [outerShadow, innerShadow, figure]).setDepth(5);
+  }
+
+  private async syncMultiplayerPresence() {
+    if (this.multiplayerSyncBusy) return;
+    if (!this.gameStarted || !this.account || !this.trainer || !getAuthToken()) {
+      this.clearOnlineTrainers();
+      return;
+    }
+    this.multiplayerSyncBusy = true;
+    try {
+      if (this.inBuildingInterior) {
+        if (!this.multiplayerPresenceHidden) {
+          this.multiplayerPresenceHidden = true;
+          await multiplayerApi.leave();
+        }
+        this.clearOnlineTrainers();
+        return;
+      }
+
+      this.multiplayerPresenceHidden = false;
+      const direction: OnlineTrainer['direction'] = this.facingFrame === 0
+        ? 'down'
+        : this.facingFrame === 1
+          ? 'up'
+          : this.playerSprite.flipX ? 'right' : 'left';
+      const { players } = await multiplayerApi.publishPresence({
+        location: this.location,
+        x: this.player.x / TILE - 0.5,
+        y: this.player.y / TILE - 1,
+        direction,
+      });
+      this.multiplayerErrorShown = false;
+      this.updateOnlineTrainers(players);
+    } catch (error) {
+      if (!this.multiplayerErrorShown) {
+        console.warn('[Multiplayer] A presença online não pôde ser sincronizada.', error);
+        this.multiplayerErrorShown = true;
+      }
+    } finally {
+      this.multiplayerSyncBusy = false;
+    }
+  }
+
+  private updateOnlineTrainers(players: OnlineTrainer[]) {
+    const visibleIds = new Set<number>();
+    for (const online of players) {
+      if (online.location !== this.location || online.trainerId === this.account?.trainerId) continue;
+      visibleIds.add(online.trainerId);
+      const character = getCharacter(online.character);
+      let view = this.onlineTrainers.get(online.trainerId);
+      if (view && view.character !== character.id) {
+        this.tweens.killTweensOf(view.container);
+        view.container.destroy(true);
+        this.onlineTrainers.delete(online.trainerId);
+        view = undefined;
+      }
+      if (!view) {
+        const sprites = resolveSprites(this.textures, character);
+        const shadow = this.add.ellipse(1, -11, 28, 9, 0x0a1a0e, 0.22);
+        const innerShadow = this.add.ellipse(0, -11, 19, 6, 0x08140c, 0.36);
+        const sprite = this.add.sprite(0, 0, sprites.walk, character.frames.down[0])
+          .setDisplaySize(TILE, TILE * 2).setOrigin(0.5, 1);
+        const name = this.add.text(0, -TILE * 2 - 5, online.trainerName.slice(0, 18), {
+          fontFamily: 'Arial, sans-serif', fontSize: '11px', fontStyle: 'bold',
+          color: '#ffffff', backgroundColor: '#172724',
+          padding: { x: 5, y: 3 }, align: 'center',
+        }).setOrigin(0.5, 1).setDepth(30);
+        const x = (online.x + 0.5) * TILE;
+        const y = (online.y + 1) * TILE;
+        const container = this.add.container(x, y, [shadow, innerShadow, sprite, name])
+          .setDepth(4 + online.y / Math.max(1, this.mapHeight));
+        view = { container, sprite, nameTag: name, character: character.id, targetX: x, targetY: y };
+        this.onlineTrainers.set(online.trainerId, view);
+      }
+      view.nameTag.setText(online.trainerName.slice(0, 18));
+
+      const x = (online.x + 0.5) * TILE;
+      const y = (online.y + 1) * TILE;
+      const moved = Math.abs(x - view.targetX) + Math.abs(y - view.targetY) > 1;
+      const direction = online.direction === 'left' || online.direction === 'right' ? 'side' : online.direction;
+      const idleFrame = direction === 'down'
+        ? character.frames.down[0]
+        : direction === 'up' ? character.frames.up[0] : character.frames.side[0];
+      view.sprite.setFlipX(online.direction === 'right');
+      if (moved) {
+        view.sprite.play(`${character.id}-walk-${direction}`, true);
+        this.tweens.killTweensOf(view.container);
+        const distance = Math.hypot(x - view.container.x, y - view.container.y);
+        if (distance > TILE * 5) view.container.setPosition(x, y);
+        else this.tweens.add({ targets: view.container, x, y, duration: 430, ease: 'Linear' });
+      } else {
+        view.sprite.anims.stop();
+        view.sprite.setFrame(idleFrame);
+      }
+      view.targetX = x;
+      view.targetY = y;
+      view.container.setDepth(4 + online.y / Math.max(1, this.mapHeight));
+    }
+
+    for (const [trainerId, view] of this.onlineTrainers) {
+      if (visibleIds.has(trainerId)) continue;
+      this.tweens.killTweensOf(view.container);
+      view.container.destroy(true);
+      this.onlineTrainers.delete(trainerId);
+    }
+  }
+
+  private clearOnlineTrainers() {
+    for (const view of this.onlineTrainers.values()) {
+      this.tweens.killTweensOf(view.container);
+      view.container.destroy(true);
+    }
+    this.onlineTrainers.clear();
   }
 
   update(time: number) {
@@ -4532,6 +4663,41 @@ class RouteScene extends Phaser.Scene {
     );
   }
 
+  private async promptTrainerChallenge(trainer: ActiveTrainer) {
+    if (this.trainerCooldownCheckPending || this.messageBox) return;
+    this.trainerCooldownCheckPending = true;
+    try {
+      const cooldown = await battleApi.getTrainerCooldown(trainer.id);
+      if (!this.gameStarted || this.changingMap || this.battleOpen || this.findAdjacentTrainer()?.id !== trainer.id) return;
+      if (cooldown.remainingMs > 0) {
+        const seconds = Math.ceil(cooldown.remainingMs / 1000);
+        this.showMessage(
+          `TREINADOR · ${trainer.name.toUpperCase()}`,
+          `${trainer.name} está se recuperando da última batalha. Você poderá desafiá-lo novamente em ${seconds} segundo${seconds === 1 ? '' : 's'}.`
+        );
+        return;
+      }
+      this.pendingEncounter = {
+        type: 'TRAINER',
+        trainerKey: trainer.id,
+        trainerName: trainer.name,
+        trainerCharacter: trainer.character ?? 'youngster',
+      };
+      this.showMessage(`TREINADOR · ${trainer.name.toUpperCase()}`, trainer.challengeText, {
+        prompt: 'ESPAÇO · BATALHAR ›',
+        titleColor: '#fca5a5',
+        promptColor: '#fca5a5',
+        borderColor: 0xfca5a5,
+      });
+    } catch (error) {
+      if (!this.messageBox && !this.changingMap && this.findAdjacentTrainer()?.id === trainer.id) {
+        this.showMessage('TREINADOR', error instanceof Error ? error.message : 'Não foi possível consultar o treinador.');
+      }
+    } finally {
+      this.trainerCooldownCheckPending = false;
+    }
+  }
+
   private interact() {
     if (this.changingMap || !this.gameStarted || this.menuOpen || this.starterModalOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.battleOpen || this.battleOverlay.isOpen()) return;
     if (this.healConfirmBox) {
@@ -4573,17 +4739,7 @@ class RouteScene extends Phaser.Scene {
           );
           return;
         }
-        this.pendingEncounter = {
-          type: 'TRAINER',
-          trainerName: trainer.name,
-          trainerCharacter: trainer.character ?? 'youngster',
-        };
-        this.showMessage(`TREINADOR · ${trainer.name.toUpperCase()}`, trainer.challengeText, {
-          prompt: 'ESPAÇO · BATALHAR ›',
-          titleColor: '#fca5a5',
-          promptColor: '#fca5a5',
-          borderColor: 0xfca5a5,
-        });
+        void this.promptTrainerChallenge(trainer);
         return;
       }
     }
@@ -4820,7 +4976,6 @@ class RouteScene extends Phaser.Scene {
     if (this.location === 'oldale') {
       const oldaleHomes = [
         { x1: 4, x2: 7, y1: 4, y2: 7 },
-        { x1: 13, x2: 16, y1: 4, y2: 7 },
         { x1: 14, x2: 17, y1: 13, y2: 16 },
       ];
       const home = oldaleHomes.find(({ x1, x2, y1, y2 }) => x >= x1 && x <= x2 && y >= y1 && y <= y2);
@@ -4920,13 +5075,12 @@ class RouteScene extends Phaser.Scene {
     }
     if (solidTiles < 5) return undefined;
 
-    // Oldale's red Center is on the lower left; its blue right building is a regular house.
+    // Oldale has a red Center on the lower left and homes separate from the Poké Loja.
     if (this.location === 'oldale') {
       const leftCenter = frontX >= 5 && frontX <= 8 && frontY >= 13 && frontY <= 16;
       if (leftCenter) return { title: 'CENTRO POKÉMON' };
       const oldaleHouses = [
         { x1: 4, x2: 7, y1: 4, y2: 7 },
-        { x1: 13, x2: 16, y1: 4, y2: 7 },
         { x1: 14, x2: 17, y1: 13, y2: 16 },
       ];
       const home = oldaleHouses.find(({ x1, x2, y1, y2 }) => frontX >= x1 && frontX <= x2 && frontY >= y1 && frontY <= y2);
@@ -6781,6 +6935,7 @@ class RouteScene extends Phaser.Scene {
         }
       : {
           opponentType: 'TRAINER' as const,
+          trainerKey: encounter.trainerKey,
           trainerName: encounter.trainerName,
           location: this.location,
         };
@@ -6802,6 +6957,14 @@ class RouteScene extends Phaser.Scene {
         for (const dexNum of result.capturedPokedexNumbers) {
           this.rememberPokemon(dexNum);
         }
+      }
+      if (result.trainerReward) {
+        void this.refreshMoneyAfterTrainerBattle();
+        const amount = new Intl.NumberFormat('pt-BR').format(result.trainerReward.amount);
+        const rewardCopy = result.trainerReward.amount > 0
+          ? `Você recebeu ₽ ${amount} por vencer o treinador.`
+          : 'Seu saldo atingiu o limite e não foi possível adicionar Pokédolares.';
+        this.showMessage('RECOMPENSA DO TREINADOR', `${rewardCopy} Você poderá desafiá-lo novamente em 1 minuto.`);
       }
       void this.refreshPartyIndicator();
       this.tweens.resumeAll();

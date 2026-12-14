@@ -16,6 +16,7 @@ export interface ArenaFinishResult {
   status: BattleStatus | 'CANCELLED';
   evolvedPokedexNumbers?: number[];
   capturedPokedexNumbers?: number[];
+  trainerReward?: { amount: number; cooldownUntil: string };
 }
 
 export interface ArenaOpenOptions {
@@ -51,6 +52,7 @@ export class BattleArena {
   private pendingEvolutions: PendingEvolution[] = [];
   private capturedPokedexNumbers: number[] = [];
   private finishPersistPromise: Promise<void> | null = null;
+  private trainerReward?: ArenaFinishResult['trainerReward'];
 
   constructor(rootId = 'battle-root') {
     const el = document.getElementById(rootId);
@@ -79,6 +81,7 @@ export class BattleArena {
     this.pendingEvolutions = [];
     this.capturedPokedexNumbers = [];
     this.finishPersistPromise = null;
+    this.trainerReward = undefined;
     this.revealed = false;
     this.loopStarted = false;
     this.closingOrEvolving = false;
@@ -168,6 +171,7 @@ export class BattleArena {
 
                 const pendingEvos = persisted.pendingEvolutions ?? [];
                 this.pendingEvolutions = pendingEvos;
+                this.trainerReward = persisted.trainerReward;
 
                 for (const evo of pendingEvos) {
                   void preloadPokemonDisplaySprite(evo.currentPokedexNumber, {
@@ -322,6 +326,7 @@ export class BattleArena {
           evolvedPokedexNumbers.length > 0 ? evolvedPokedexNumbers : undefined,
         capturedPokedexNumbers:
           this.capturedPokedexNumbers.length > 0 ? [...this.capturedPokedexNumbers] : undefined,
+        trainerReward: this.trainerReward,
       });
     }
   }

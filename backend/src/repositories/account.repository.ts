@@ -23,20 +23,22 @@ export interface AccountRow {
 
 export class AccountRepository {
   async create(email: string, passwordHash: string, passwordSalt: string): Promise<number> {
+    const normalizedEmail = email.trim().toLowerCase();
     const inserted = await execute(
       `INSERT INTO game_accounts (email, password_hash, password_salt)
        VALUES (?, ?, ?)`,
-      [email, passwordHash, passwordSalt]
+      [normalizedEmail, passwordHash, passwordSalt]
     );
     return inserted.insertId;
   }
 
   findByEmail(email: string): Promise<AccountRow | null> {
+    const normalizedEmail = email.trim().toLowerCase();
     return queryOne<AccountRow>(
       `SELECT trainer_id, email, password_hash, password_salt, trainer_name,
               character_id, gender, profile_image, money, discovered_pokemon, world_state
-       FROM game_accounts WHERE email = ?`,
-      [email]
+       FROM game_accounts WHERE LOWER(TRIM(email)) = ?`,
+      [normalizedEmail]
     );
   }
 

@@ -23,6 +23,16 @@ export type AccountProfile = {
 
 export type BankRecipient = { trainerId: number; trainerName: string };
 
+export type OnlineTrainer = {
+  trainerId: number;
+  trainerName: string;
+  character: string;
+  location: string;
+  x: number;
+  y: number;
+  direction: 'down' | 'up' | 'left' | 'right';
+};
+
 export type PokegramGroup = {
   id: number;
   name: string;
@@ -303,8 +313,13 @@ export const battleApi = {
         opponent_name: params.opponentName,
         opponent_level: params.opponentLevel,
         trainer_name: params.trainerName,
+        trainer_key: params.trainerKey,
       }),
     });
+  },
+
+  getTrainerCooldown(trainerKey: string): Promise<{ availableAt: string | null; remainingMs: number }> {
+    return request<{ availableAt: string | null; remainingMs: number }>(`/battles/trainer-cooldowns/${encodeURIComponent(trainerKey)}`);
   },
 
   executeFight(battleId: number, moveId: number): Promise<BattleStateDTO> {
@@ -353,8 +368,8 @@ export const battleApi = {
       durationSeconds?: number;
       summary?: string;
     }
-  ): Promise<BattleStateDTO> {
-    return request<BattleStateDTO>(`/battles/${battleId}/finish`, {
+  ): Promise<BattleStateDTO & { trainerReward?: { amount: number; cooldownUntil: string } }> {
+    return request<BattleStateDTO & { trainerReward?: { amount: number; cooldownUntil: string } }>(`/battles/${battleId}/finish`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -381,6 +396,15 @@ export const battleApi = {
         targetPokedexNumber ? { targetPokedexNumber } : {}
       ),
     });
+  },
+};
+
+export const multiplayerApi = {
+  publishPresence(input: Pick<OnlineTrainer, 'location' | 'x' | 'y' | 'direction'>): Promise<{ players: OnlineTrainer[] }> {
+    return request('/multiplayer/presence', { method: 'POST', body: JSON.stringify(input) });
+  },
+  leave(): Promise<void> {
+    return request('/multiplayer/presence', { method: 'DELETE' });
   },
 };
 
