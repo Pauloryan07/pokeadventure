@@ -622,13 +622,28 @@ export function drawOrganicTallGrassCell(
   // Sombra suave da base da touceira
   fillPixelEllipse(ctx, px + 8, py + 13, 7, 3, 'rgba(12, 34, 17, 0.26)');
 
+  // Alterna espelhamento e altura para quebrar o padrão repetido em quadrados.
+  const flip = hash2d(tileX, tileY, seed + 31) > 0.5;
+  const lift = Math.floor(hash2d(tileX, tileY, seed + 41) * 3) - 1;
+  const drawClump = (sprite: typeof deep, x: number, y: number) => {
+    if (!flip) {
+      ctx.drawImage(sprite, x, y);
+      return;
+    }
+    ctx.save();
+    ctx.translate(x * 2 + sprite.width, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(sprite, x, y);
+    ctx.restore();
+  };
+
   // Camada de fundo (mais densa e escura)
   const jx1 = Math.round((hash2d(tileX, tileY, seed + 5) - 0.5) * 3);
-  ctx.drawImage(deep, px + 1 + jx1, py + 1);
+  drawClump(deep, px + 1 + jx1, py + 1 + lift);
 
   // Camada frontal luminosa com leve deslocamento orgânico
   const jx2 = Math.round((hash2d(tileX, tileY, seed + 17) - 0.5) * 3);
-  ctx.drawImage(bright, px + 2 + jx2, py + 4);
+  drawClump(bright, px + 2 + jx2, py + 3 + lift);
 }
 
 /**
