@@ -1,4 +1,5 @@
 import { OpponentType, PokemonSpecies, StatGains } from '../models/types.js';
+import { getPokemonNature, type NatureStat } from '../data/natures.js';
 import { getTypeMultiplier } from './typeEffectiveness.js';
 
 export const MIN_LEVEL = 1;
@@ -19,6 +20,7 @@ export interface PokemonGenetics {
   iv_sp_attack?: number; iv_sp_defense?: number; iv_speed?: number;
   ev_hp?: number; ev_attack?: number; ev_defense?: number;
   ev_sp_attack?: number; ev_sp_defense?: number; ev_speed?: number;
+  nature?: string | null;
 }
 
 /**
@@ -70,8 +72,8 @@ export function calculateExpGained(params: {
 }
 
 /**
- * Fórmula Pokémon FireRed (Gen 3) para os 6 atributos usando Base Stats, IVs e EVs.
- * HP soma nível + 10; os outros cinco atributos somam 5, sem aplicar natureza.
+ * Fórmula Pokémon FireRed (Gen 3) para os 6 atributos usando Base Stats, IVs, EVs e Nature.
+ * HP não recebe modificador de Nature; os outros atributos recebem o ajuste de 10%.
  */
 export function calculatePokemonStats(
   species: Pick<
@@ -82,15 +84,27 @@ export function calculatePokemonStats(
   genetics: PokemonGenetics = {},
 ): CalculatedStats {
   const safeLevel = Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, Math.floor(level)));
-  const stat = (base: number, iv: number | undefined, ev: number | undefined, hp = false) =>
-    Math.floor(((2 * base + Math.max(0, Math.min(31, Math.floor(iv ?? 0))) + Math.floor(Math.max(0, Math.min(252, Math.floor(ev ?? 0))) / 4)) * safeLevel) / 100) + (hp ? safeLevel + 10 : 5);
+  const nature = getPokemonNature(genetics.nature);
+  const stat = (
+    base: number,
+    iv: number | undefined,
+    ev: number | undefined,
+    key: NatureStat | null = null,
+    hp = false,
+  ) => {
+    const raw = Math.floor(((2 * base + Math.max(0, Math.min(31, Math.floor(iv ?? 0))) + Math.floor(Math.max(0, Math.min(252, Math.floor(ev ?? 0))) / 4)) * safeLevel) / 100) + (hp ? safeLevel + 10 : 5);
+    if (hp) return raw;
+    if (key && nature.increasedStat === key) return Math.floor(raw * 1.1);
+    if (key && nature.decreasedStat === key) return Math.floor(raw * 0.9);
+    return raw;
+  };
 
-  const max_hp = stat(species.base_hp, genetics.iv_hp, genetics.ev_hp, true);
-  const attack = stat(species.base_attack, genetics.iv_attack, genetics.ev_attack);
-  const defense = stat(species.base_defense, genetics.iv_defense, genetics.ev_defense);
-  const sp_attack = stat(species.base_sp_attack, genetics.iv_sp_attack, genetics.ev_sp_attack);
-  const sp_defense = stat(species.base_sp_defense, genetics.iv_sp_defense, genetics.ev_sp_defense);
-  const speed = stat(species.base_speed, genetics.iv_speed, genetics.ev_speed);
+  const max_hp = stat(species.base_hp, genetics.iv_hp, genetics.ev_hp, null, true);
+  const attack = stat(species.base_attack, genetics.iv_attack, genetics.ev_attack, 'attack');
+  const defense = stat(species.base_defense, genetics.iv_defense, genetics.ev_defense, 'defense');
+  const sp_attack = stat(species.base_sp_attack, genetics.iv_sp_attack, genetics.ev_sp_attack, 'sp_attack');
+  const sp_defense = stat(species.base_sp_defense, genetics.iv_sp_defense, genetics.ev_sp_defense, 'sp_defense');
+  const speed = stat(species.base_speed, genetics.iv_speed, genetics.ev_speed, 'speed');
 
   return { max_hp, attack, defense, sp_attack, sp_defense, speed };
 }

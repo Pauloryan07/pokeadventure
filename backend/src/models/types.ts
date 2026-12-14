@@ -39,6 +39,9 @@ export interface PlayerPokemon {
   sp_attack: number;
   sp_defense: number;
   speed: number;
+  nature: string;
+  nature_up: string | null;
+  nature_down: string | null;
   iv_hp: number;
   iv_attack: number;
   iv_defense: number;

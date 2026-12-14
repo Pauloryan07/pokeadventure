@@ -39,6 +39,7 @@ import {
   COMBAT_SLOTS,
   ensurePokemonMoves,
   MAX_ACTIVE_MOVES,
+  type CombatSlotIndex,
 } from './battle/movesStore';
 import { getCachedOrPrimaryDisplaySprite } from './battle/spriteStandard';
 import { formatPokemonTypePT, getTypePalette } from './battle/typeEffectiveness';
@@ -514,7 +515,7 @@ class RouteScene extends Phaser.Scene {
   private storageDrag: { id: number; source: 'team' | 'box'; pointerId: number; x: number; y: number; active: boolean } | null = null;
   private suppressStorageClick = false;
   private inventoryTab: InventoryTab = 'profile';
-  private teamSubTab: 'summary' | 'moves' = 'summary';
+  private teamSubTab: 'summary' | 'moves' | 'status' = 'summary';
   private selectedTeamPokemonId: number | null = null;
   private teamReorderMode = false;
   private teamReorderSelectionId: number | null = null;
@@ -6534,8 +6535,8 @@ class RouteScene extends Phaser.Scene {
     if (!content) return;
     content.dataset.view = this.inventoryTab;
     content.dataset.sub = this.inventoryTab === 'team' ? this.teamSubTab : '';
-    // Sub-aba "Moves" continua usando a tela de golpes já existente.
-    if (this.inventoryTab === 'team' && this.teamSubTab === 'moves') {
+    // Sub-telas do time usam o mesmo contexto e preservam sua própria navegação.
+    if (this.inventoryTab === 'team' && this.teamSubTab !== 'summary') {
       content.replaceChildren();
       const heading = (text: string) => {
         const element = document.createElement('h3');
@@ -6607,6 +6608,7 @@ class RouteScene extends Phaser.Scene {
       paintCharacter: (canvas, id) => this.drawCharacter(canvas, id),
       onSelectTeam: (id) => { this.selectedTeamPokemonId = id; this.renderInventoryTab(); },
       onReorderTeam: (sourceId, targetId) => this.moveTeamPokemon(sourceId, targetId),
+      onOpenStatus: () => { this.teamSubTab = 'status'; this.renderInventoryTab(); },
       teamReorderNotice: this.teamReorderNotice,
       onCloseInventory: () => this.closeInventory(),
       onUseBagItem: async (itemId, pokemonId) => {
@@ -6730,6 +6732,148 @@ class RouteScene extends Phaser.Scene {
         container.append(badge);
       }
     };
+
+    if (this.teamSubTab === 'status') {
+      const statusScreen = document.createElement('section');
+      statusScreen.className = 'team-status-screen';
+
+      const statusHeader = document.createElement('header');
+      statusHeader.className = 'team-status-header';
+      const statusTitle = document.createElement('h3');
+      statusTitle.textContent = 'STATUS DO POKÉMON';
+      const backToTeam = document.createElement('button');
+      backToTeam.type = 'button';
+      backToTeam.className = 'moves-detail-back team-status-back';
+      backToTeam.textContent = '← VOLTAR AO TIME';
+      backToTeam.addEventListener('click', () => {
+        this.playButtonClick();
+        this.teamSubTab = 'summary';
+        this.renderInventoryTab();
+      });
+      statusHeader.append(statusTitle, backToTeam);
+
+      const statusContent = document.createElement('div');
+      statusContent.className = 'team-status-content';
+
+      const hero = document.createElement('section');
+      hero.className = 'team-status-hero';
+      const heroSprite = document.createElement('img');
+      heroSprite.src = getCachedOrPrimaryDisplaySprite(selected.species.pokedex_number, {
+        back: false,
+        preferAnimated: true,
+        fallbackUrl: selected.species.sprite_front_url,
+      });
+      heroSprite.alt = selected.nickname;
+      heroSprite.onerror = () => {
+        if (heroSprite.src !== selected.species.sprite_front_url) heroSprite.src = selected.species.sprite_front_url;
+      };
+      const heroInfo = document.createElement('div');
+      heroInfo.className = 'team-status-hero-info';
+      const heroName = document.createElement('h2');
+      heroName.textContent = `${selected.nickname} · Nv. ${selected.level}`;
+      const speciesName = document.createElement('p');
+      speciesName.textContent = `Espécie: ${selected.species.name}`;
+      const heroTypes = document.createElement('div');
+      heroTypes.className = 'team-summary-types';
+      appendTypeBadges(heroTypes, selected.species.type_primary, selected.species.type_secondary);
+      heroInfo.append(heroName, speciesName, heroTypes);
+      hero.append(heroSprite, heroInfo);
+
+      const hpValue = Math.max(0, Math.min(selected.max_hp, selected.current_hp));
+      const hpPercent = Math.round(hpValue / Math.max(1, selected.max_hp) * 100);
+      const hpSection = document.createElement('div');
+      hpSection.className = 'team-status-hp';
+      const hpLabel = document.createElement('span');
+      hpLabel.textContent = 'HP';
+      const hpTrack = document.createElement('div');
+      hpTrack.className = 'team-status-hp-track';
+      const hpFill = document.createElement('i');
+      hpFill.style.width = `${hpPercent}%`;
+      hpTrack.append(hpFill);
+      const hpAmount = document.createElement('strong');
+      hpAmount.textContent = `${hpValue}/${selected.max_hp}`;
+      hpSection.append(hpLabel, hpTrack, hpAmount);
+
+      const statsSection = document.createElement('section');
+      statsSection.className = 'team-status-section';
+      const statsHeading = document.createElement('h4');
+      statsHeading.textContent = 'ATRIBUTOS';
+      const statusStats = document.createElement('div');
+      statusStats.className = 'team-status-stats';
+      const statusEntries: Array<{ label: string; key: string; value: number }> = [
+        { label: 'ATQ', key: 'attack', value: selected.attack },
+        { label: 'DEF', key: 'defense', value: selected.defense },
+        { label: 'ATQ ESP', key: 'sp_attack', value: selected.sp_attack ?? selected.attack },
+        { label: 'DEF ESP', key: 'sp_defense', value: selected.sp_defense ?? selected.defense },
+        { label: 'VEL', key: 'speed', value: selected.speed },
+      ];
+      for (const entry of statusEntries) {
+        const stat = document.createElement('div');
+        stat.className = 'team-status-stat';
+        const label = document.createElement('span');
+        label.textContent = entry.label;
+        const value = document.createElement('strong');
+        value.textContent = String(entry.value);
+        if (entry.key === selected.nature_up) value.classList.add('is-nature-up');
+        if (entry.key === selected.nature_down) value.classList.add('is-nature-down');
+        stat.append(label, value);
+        statusStats.append(stat);
+      }
+      statsSection.append(statsHeading, statusStats);
+
+      const natureCard = document.createElement('section');
+      natureCard.className = 'team-status-nature';
+      const natureHeading = document.createElement('h4');
+      natureHeading.textContent = 'NATURE';
+      const natureName = document.createElement('strong');
+      natureName.className = 'team-status-nature-name';
+      natureName.textContent = selected.nature || 'Hardy';
+      natureCard.append(natureHeading, natureName);
+
+      const geneticsSection = document.createElement('section');
+      geneticsSection.className = 'team-status-genetics';
+      const geneticsHeading = document.createElement('h4');
+      geneticsHeading.textContent = 'IVs E EVs';
+      const geneticsTable = document.createElement('table');
+      const geneticsHead = document.createElement('thead');
+      const geneticsHeadRow = document.createElement('tr');
+      for (const label of ['ATRIBUTO', 'IV', 'EV']) {
+        const cell = document.createElement('th');
+        cell.scope = 'col';
+        cell.textContent = label;
+        geneticsHeadRow.append(cell);
+      }
+      geneticsHead.append(geneticsHeadRow);
+      const geneticsBody = document.createElement('tbody');
+      const geneticsEntries: Array<[string, number | undefined, number | undefined]> = [
+        ['HP', selected.iv_hp, selected.ev_hp],
+        ['ATQ', selected.iv_attack, selected.ev_attack],
+        ['DEF', selected.iv_defense, selected.ev_defense],
+        ['ATQ ESP', selected.iv_sp_attack, selected.ev_sp_attack],
+        ['DEF ESP', selected.iv_sp_defense, selected.ev_sp_defense],
+        ['VEL', selected.iv_speed, selected.ev_speed],
+      ];
+      for (const [label, iv, ev] of geneticsEntries) {
+        const row = document.createElement('tr');
+        const statLabel = document.createElement('th');
+        statLabel.scope = 'row';
+        statLabel.textContent = label;
+        row.append(statLabel);
+        for (const amount of [iv, ev]) {
+          const cell = document.createElement('td');
+          cell.textContent = String(amount ?? 0);
+          row.append(cell);
+        }
+        geneticsBody.append(row);
+      }
+      geneticsTable.append(geneticsHead, geneticsBody);
+      geneticsSection.append(geneticsHeading, geneticsTable);
+
+      statusContent.append(hero, natureCard, hpSection, statsSection, geneticsSection);
+      statusScreen.append(statusHeader, statusContent);
+      content.append(statusScreen);
+      return;
+    }
 
     if (this.teamSubTab === 'summary') {
       const teamGrid = document.createElement('div');
@@ -6974,7 +7118,10 @@ class RouteScene extends Phaser.Scene {
     const equippedHeading = document.createElement('h3');
     equippedHeading.className = 'moves-handheld-heading';
     equippedHeading.textContent = `ATAQUES · ${equippedCount} / ${MAX_ACTIVE_MOVES}`;
-    equippedPanel.append(equippedHeading);
+    const dragHint = document.createElement('p');
+    dragHint.className = 'moves-drag-hint';
+    dragHint.textContent = 'Arraste um golpe para outro botão para trocar as posições.';
+    equippedPanel.append(equippedHeading, dragHint);
 
     const pokemonPanel = document.createElement('section');
     pokemonPanel.className = 'moves-handheld-panel moves-pokemon-panel';
@@ -6985,65 +7132,6 @@ class RouteScene extends Phaser.Scene {
     pokemonContent.className = 'moves-pokemon-content';
     pokemonContent.append(focusBar);
     pokemonPanel.append(pokemonHeading, pokemonContent);
-    const selectedHp = Math.max(0, Math.min(selected.max_hp, selected.current_hp));
-    const hpPercent = Math.round(selectedHp / Math.max(1, selected.max_hp) * 100);
-    const hpInfo = document.createElement('div');
-    hpInfo.className = 'moves-pokemon-hp';
-    hpInfo.innerHTML = `<span>HP</span><div class="moves-pokemon-hp-track"><i style="width:${hpPercent}%"></i></div><strong>${selectedHp}/${selected.max_hp}</strong>`;
-    const stats = document.createElement('dl');
-    stats.className = 'moves-pokemon-stats';
-    for (const [label, value] of [
-      ['ATQ', selected.attack], ['DEF', selected.defense],
-      ['ATQ ESP', selected.sp_attack ?? selected.attack], ['DEF ESP', selected.sp_defense ?? selected.defense],
-      ['VEL', selected.speed],
-    ] as Array<[string, number]>) {
-      const cell = document.createElement('div');
-      cell.innerHTML = `<dt>${label}</dt><dd>${value}</dd>`;
-      stats.append(cell);
-    }
-    pokemonContent.append(hpInfo, stats);
-
-    const geneticsSection = document.createElement('section');
-    geneticsSection.className = 'moves-pokemon-genetics';
-    geneticsSection.setAttribute('aria-label', 'Valores individuais e de treinamento');
-    const geneticsHeading = document.createElement('h4');
-    geneticsHeading.textContent = 'IVs E EVs';
-    const geneticsTable = document.createElement('table');
-    geneticsTable.className = 'moves-pokemon-genetics-table';
-    const geneticsHead = document.createElement('thead');
-    const geneticsHeadRow = document.createElement('tr');
-    for (const label of ['ATRIBUTO', 'IV', 'EV']) {
-      const cell = document.createElement('th');
-      cell.scope = 'col';
-      cell.textContent = label;
-      geneticsHeadRow.append(cell);
-    }
-    geneticsHead.append(geneticsHeadRow);
-    const geneticsBody = document.createElement('tbody');
-    const geneticsEntries: Array<[string, number | undefined, number | undefined]> = [
-      ['HP', selected.iv_hp, selected.ev_hp],
-      ['ATQ', selected.iv_attack, selected.ev_attack],
-      ['DEF', selected.iv_defense, selected.ev_defense],
-      ['ATQ ESP', selected.iv_sp_attack, selected.ev_sp_attack],
-      ['DEF ESP', selected.iv_sp_defense, selected.ev_sp_defense],
-      ['VEL', selected.iv_speed, selected.ev_speed],
-    ];
-    for (const [label, iv, ev] of geneticsEntries) {
-      const row = document.createElement('tr');
-      const statCell = document.createElement('th');
-      statCell.scope = 'row';
-      statCell.textContent = label;
-      row.append(statCell);
-      for (const value of [iv, ev]) {
-        const cell = document.createElement('td');
-        cell.textContent = String(value ?? 0);
-        row.append(cell);
-      }
-      geneticsBody.append(row);
-    }
-    geneticsTable.append(geneticsHead, geneticsBody);
-    geneticsSection.append(geneticsHeading, geneticsTable);
-    pokemonContent.append(geneticsSection);
 
     const backToSummary = document.createElement('button');
     backToSummary.type = 'button';
@@ -7058,6 +7146,54 @@ class RouteScene extends Phaser.Scene {
 
     const activeGrid = document.createElement('div');
     activeGrid.className = 'moves-active-grid';
+    let draggedMoveId: string | null = null;
+    activeGrid.addEventListener('dragstart', (event) => {
+      const card = (event.target as HTMLElement).closest<HTMLElement>('.move-slot-card[data-move-slot-index]');
+      const slotIndex = Number(card?.dataset.moveSlotIndex);
+      const slot = Number.isInteger(slotIndex) ? moveState.equipped[slotIndex] : null;
+      if (!card || !slot) {
+        event.preventDefault();
+        return;
+      }
+      draggedMoveId = slot.moveId;
+      card.classList.add('is-dragging');
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', slot.moveId);
+      }
+    });
+    activeGrid.addEventListener('dragend', () => {
+      draggedMoveId = null;
+      activeGrid.querySelectorAll('.is-dragging, .is-drop-target').forEach((card) => {
+        card.classList.remove('is-dragging', 'is-drop-target');
+      });
+    });
+    activeGrid.addEventListener('dragover', (event) => {
+      const card = (event.target as HTMLElement).closest<HTMLElement>('.move-slot-card[data-move-slot-index]');
+      if (!draggedMoveId || !card) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      card.classList.add('is-drop-target');
+    });
+    activeGrid.addEventListener('dragleave', (event) => {
+      const card = (event.target as HTMLElement).closest<HTMLElement>('.move-slot-card[data-move-slot-index]');
+      if (card && (!(event.relatedTarget instanceof Node) || !card.contains(event.relatedTarget))) {
+        card.classList.remove('is-drop-target');
+      }
+    });
+    activeGrid.addEventListener('drop', (event) => {
+      const card = (event.target as HTMLElement).closest<HTMLElement>('.move-slot-card[data-move-slot-index]');
+      if (!draggedMoveId || !card) return;
+      event.preventDefault();
+      const targetSlotIndex = Number(card.dataset.moveSlotIndex);
+      const sourceSlotIndex = moveState.equipped.findIndex((slot) => slot?.moveId === draggedMoveId);
+      if (!Number.isInteger(targetSlotIndex) || targetSlotIndex < 0 || targetSlotIndex >= COMBAT_SLOTS.length
+        || sourceSlotIndex < 0 || sourceSlotIndex === targetSlotIndex) return;
+      assignMoveToSlot(selected, draggedMoveId, targetSlotIndex as CombatSlotIndex);
+      draggedMoveId = null;
+      this.playButtonClick();
+      this.renderInventoryTab();
+    });
 
     for (const slotDesc of COMBAT_SLOTS) {
       const slot = moveState.equipped[slotDesc.index];
@@ -7076,6 +7212,8 @@ class RouteScene extends Phaser.Scene {
       if (!slot || !def) {
         const emptyCard = document.createElement('div');
         emptyCard.className = 'move-slot-card is-empty';
+        emptyCard.dataset.moveSlotIndex = String(slotDesc.index);
+        emptyCard.setAttribute('aria-label', `${slotDesc.label}, vazio. Arraste um ataque para cá.`);
         const emptyLabel = document.createElement('span');
         emptyLabel.className = 'move-empty-text';
         emptyLabel.textContent = 'Vazio · Atribua um golpe desbloqueado abaixo';
@@ -7086,6 +7224,9 @@ class RouteScene extends Phaser.Scene {
 
       const card = document.createElement('article');
       card.className = 'move-slot-card';
+      card.dataset.moveSlotIndex = String(slotDesc.index);
+      card.draggable = true;
+      card.setAttribute('aria-label', `${def.name}, equipado em ${slotDesc.label}. Arraste para trocar a posição.`);
       const palette = getTypePalette(def.type);
       card.style.setProperty('--move-accent', palette.accent);
 
