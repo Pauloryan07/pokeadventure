@@ -38,7 +38,8 @@ function playSynthTone(
   durationSec: number,
   gainValue: number,
   type: OscillatorType = 'square',
-  delaySec = 0
+  delaySec = 0,
+  output?: AudioNode | null,
 ): void {
   if (!ctx) return;
   try {
@@ -51,7 +52,7 @@ function playSynthTone(
     gain.gain.linearRampToValueAtTime(gainValue, start + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + durationSec);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(output ?? ctx.destination);
     osc.start(start);
     osc.stop(start + durationSec + 0.02);
   } catch {
@@ -81,6 +82,8 @@ export class EvolutionOverlay {
   private spawnAccum = 0;
 
   private audioCtx: AudioContext | null = null;
+  private audioOutput: GainNode | null = null;
+  private audioMuted = false;
   private canCancel = true;
   private cancelled = false;
   private canContinue = false;
@@ -142,6 +145,9 @@ export class EvolutionOverlay {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (AudioCtor) {
         this.audioCtx = new AudioCtor();
+        this.audioOutput = this.audioCtx.createGain();
+        this.audioOutput.gain.value = this.audioMuted ? 0 : 1;
+        this.audioOutput.connect(this.audioCtx.destination);
       }
     } catch {
       this.audioCtx = null;
@@ -154,6 +160,17 @@ export class EvolutionOverlay {
       window.addEventListener('keydown', this.handleKeyDown, true);
       this.runSequence(pending);
     });
+  }
+
+  setAudioMuted(value: boolean) {
+    this.audioMuted = value;
+    if (this.audioCtx && this.audioOutput) {
+      this.audioOutput.gain.setTargetAtTime(value ? 0 : 1, this.audioCtx.currentTime, 0.02);
+    }
+  }
+
+  private playTone(freq: number, durationSec: number, gainValue: number, type: OscillatorType = 'square', delaySec = 0) {
+    playSynthTone(this.audioCtx, freq, durationSec, gainValue, type, delaySec, this.audioOutput);
   }
 
   private mountDom(
@@ -297,8 +314,8 @@ export class EvolutionOverlay {
     const newImg = this.root?.querySelector<HTMLImageElement>('[data-evo-new]');
 
     // FASE 1 (0ms -> 1500ms): "O quê? {nomeAtual} está evoluindo!" + partículas convergindo
-    playSynthTone(this.audioCtx, 392, 0.14, 0.05, 'square', 0.02);
-    playSynthTone(this.audioCtx, 523.25, 0.22, 0.05, 'square', 0.18);
+    this.playTone(392, 0.14, 0.05, 'square', 0.02);
+    this.playTone(523.25, 0.22, 0.05, 'square', 0.18);
 
     // FASE 2 (1500ms -> 2500ms): Silhueta branca brilhante (brightness(10)) + aura pulsante
     this.schedule(() => {
@@ -307,7 +324,7 @@ export class EvolutionOverlay {
       pedestal?.classList.add('is-charging');
       aura?.classList.add('is-active');
       oldImg?.classList.add('is-silhouette');
-      playSynthTone(this.audioCtx, 440, 0.28, 0.055, 'triangle', 0);
+      this.playTone(440, 0.28, 0.055, 'triangle', 0);
     }, 1500);
 
     // FASE 3 (2500ms+): Alternância acelerada entre silhueta branca antiga e nova
@@ -346,8 +363,7 @@ export class EvolutionOverlay {
 
             // Tom ascendente rítmico estilo GBA
             const baseFreq = 330 + Math.min(480, stepIndex * 14);
-            playSynthTone(
-              this.audioCtx,
+            this.playTone(
               showingNew ? baseFreq * 1.12 : baseFreq,
               Math.min(0.11, stage.intervalMs / 1000),
               0.032,
@@ -418,7 +434,7 @@ export class EvolutionOverlay {
       // Fanfarra clássica de evolução concluída (Web Audio)
       const notes = [523.25, 659.25, 783.99, 1046.5];
       notes.forEach((n, idx) => {
-        playSynthTone(this.audioCtx, n, idx === notes.length - 1 ? 0.45 : 0.14, 0.055, 'square', idx * 0.11);
+        this.playTone(n, idx === notes.length - 1 ? 0.45 : 0.14, 0.055, 'square', idx * 0.11);
       });
     }, 220);
 
@@ -470,8 +486,8 @@ export class EvolutionOverlay {
       frame.classList.add('is-emerald-idle');
     }
 
-    playSynthTone(this.audioCtx, 311.13, 0.16, 0.05, 'triangle', 0);
-    playSynthTone(this.audioCtx, 233.08, 0.25, 0.05, 'triangle', 0.13);
+    this.playTone(311.13, 0.16, 0.05, 'triangle', 0);
+    this.playTone(233.08, 0.25, 0.05, 'triangle', 0.13);
 
     if (msgEl) {
       msgEl.textContent = `Hã? ${this.currentPending.currentName} parou de evoluir!`;

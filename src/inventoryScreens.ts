@@ -800,7 +800,7 @@ function buildSettings(root: HTMLElement, ctx: InventoryViewContext) {
     return row;
   };
   rows.append(
-    toggle('Música de fundo', 'Trilha tocando em volume baixo durante a aventura.', !ctx.musicMuted, ctx.onToggleMusic),
+    toggle('Silenciar jogo', 'Desativa toda a música e os efeitos sonoros.', ctx.musicMuted, ctx.onToggleMusic),
     toggle('Tela cheia', 'Ocupa toda a tela para jogar sem distrações.', ctx.fullscreen, ctx.onToggleFullscreen),
   );
   const keys = el('section', 'set-keys');
