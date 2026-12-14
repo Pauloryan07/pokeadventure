@@ -52,6 +52,63 @@ function drawPixelMatrix(
   }
 }
 
+type GrassClumpPalette = { k: string; h: string; l: string; m: string; d: string };
+
+function drawSpikyGrassClump(ctx: OffscreenCtx2D, palette: GrassClumpPalette): void {
+  const blades = [
+    { tipX: 1, tipY: 7, baseX: 5, body: 'm', highlight: 'l' },
+    { tipX: 4, tipY: 4, baseX: 6, body: 'l', highlight: 'h' },
+    { tipX: 7, tipY: 2, baseX: 8, body: 'm', highlight: 'l' },
+    { tipX: 9, tipY: 0, baseX: 9, body: 'l', highlight: 'h' },
+    { tipX: 11, tipY: 3, baseX: 10, body: 'm', highlight: 'l' },
+    { tipX: 14, tipY: 5, baseX: 12, body: 'l', highlight: 'h' },
+    { tipX: 16, tipY: 7, baseX: 12, body: 'm', highlight: 'l' },
+  ] as const;
+
+  for (const blade of blades) {
+    const height = 13 - blade.tipY;
+    for (let step = 0; step <= height; step++) {
+      const t = step / height;
+      const y = blade.tipY + step;
+      const center = Math.round(blade.tipX + (blade.baseX - blade.tipX) * t);
+      const halfWidth = Math.min(2, Math.floor(t * 2.8));
+
+      ctx.fillStyle = palette.k;
+      ctx.fillRect(center - halfWidth - 1, y, halfWidth * 2 + 3, 1);
+      ctx.fillStyle = palette[blade.body];
+      ctx.fillRect(center - halfWidth, y, halfWidth * 2 + 1, 1);
+
+      if (t < 0.8) {
+        ctx.fillStyle = palette[blade.highlight];
+        ctx.fillRect(center - halfWidth, y, 1, 1);
+      }
+      if (halfWidth > 0) {
+        ctx.fillStyle = palette.d;
+        ctx.fillRect(center + halfWidth, y, 1, 1);
+      }
+    }
+  }
+
+  // Base compacta e irregular conecta as folhas sem formar uma caixa fechada.
+  const baseRows = [
+    { x: 6, width: 6, color: palette.m },
+    { x: 4, width: 10, color: palette.m },
+    { x: 2, width: 14, color: palette.d },
+    { x: 3, width: 12, color: palette.d },
+    { x: 6, width: 6, color: palette.d },
+  ];
+  baseRows.forEach((row, index) => {
+    const y = 11 + index;
+    ctx.fillStyle = palette.k;
+    ctx.fillRect(row.x, y, row.width, 1);
+    ctx.fillStyle = row.color;
+    ctx.fillRect(row.x + 1, y, row.width - 2, 1);
+  });
+  ctx.fillStyle = palette.h;
+  ctx.fillRect(6, 12, 1, 1);
+  ctx.fillRect(11, 13, 1, 1);
+}
+
 // Paletas coesas estilo Pokémon FireRed / Emerald + GBA RPG (contorno escuro definido)
 const FOLIAGE_PALETTES = {
   emerald: {
@@ -327,18 +384,19 @@ const ROCK_BOULDER_WIDE = [
 ];
 
 const ROCK_OUTCROP_LOW = [
-  '.............kkkkkkk........',
-  '...........kkhhlllllk.......',
-  '.....kkkk.khhllllllmmk......',
-  '...kkhhllkkhllllmmmmddk.....',
-  '..khhllllmkkllmmmmmmdddk....',
-  '.khhllllmmmkmmmmmmmddddmk...',
-  'khllllmmmmmmmmmmmmdddddddk..',
-  'klllmmmmddddmmmmddddddddsk..',
-  'kmmmmddddddddddddddssssddsk.',
-  'kgddddssssddddddssssssddggk.',
-  '.kggssssssssssssssssssgggk..',
-  '..kkkkkkkkkkkkkkkkkkkkkkk...',
+  '...........kkkkkkk..........',
+  '.........kkkhhlllmmk........',
+  '....kkkk..khhllllmmmkk......',
+  '..kkhhllkkkhhlllmmmdddk.....',
+  '.khhllllmkhhllmmmmmmdddk....',
+  'khhllllmmkhhmmmmmmddddddsk..',
+  'klllmmmlllmmmmmmmmdddddddsk.',
+  'kllmmmmmmmmmmmmmdddddddddsk.',
+  '.kllmmmmddddmmmmmmdddddddsk.',
+  '..kmmddddddddddddddsssssddk.',
+  '...kgddsssddddddssssssgk....',
+  '....kggsssssssssssddgggk....',
+  '.....kkkkkkkkkkkkkkkkk......',
 ];
 
 const ROCK_SPLIT_LARGE = [
@@ -426,18 +484,6 @@ const BUSH_FLOWER = [
   '.kmmmmmmmmmffmdddddsk.',
   '..kkmmmdddddddddddkk..',
   '....kkkkkkkkkkkkkk....',
-];
-
-const TALL_GRASS_CLUMP = [
-  '....k.....k.....',
-  '...khk...khk..k.',
-  '.k.klk.k.klk.khk',
-  'khkklkkhkklk.klk',
-  'klkklmklkklmkklk',
-  'klmmlmklmmlmmklk',
-  'kmmmmmmkmmmmmmmk',
-  '.kddmmddddmmddk.',
-  '..kkkkkkkkkkkk..',
 ];
 
 const PILLAR_INTACT = [
@@ -625,12 +671,12 @@ export class NatureSpriteBank {
     const cached = this.grassClumpCache.get(tone);
     if (cached) return cached;
 
-    const [c, ctx] = createOffscreenSurface(TALL_GRASS_CLUMP[0].length, TALL_GRASS_CLUMP.length);
     const pal =
       tone === 'bright'
-        ? { k: '#16301b', h: '#9ce05d', l: '#5ab846', m: '#348736', d: '#1e5727' }
-        : { k: '#112416', h: '#73bf4b', l: '#42943b', m: '#276b30', d: '#174522' };
-    drawPixelMatrix(ctx, TALL_GRASS_CLUMP, pal);
+        ? { k: '#18391f', h: '#b4df68', l: '#80ca4d', m: '#4a9f3b', d: '#2c6a31' }
+        : { k: '#142f1b', h: '#91c957', l: '#65ad43', m: '#397f35', d: '#234f2b' };
+    const [c, ctx] = createOffscreenSurface(18, 16);
+    drawSpikyGrassClump(ctx, pal);
     this.grassClumpCache.set(tone, c);
     return c;
   }

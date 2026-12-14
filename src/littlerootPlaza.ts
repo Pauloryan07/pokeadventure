@@ -11,6 +11,7 @@ import {
   paintOrganicBaseGround,
   paintOrganicDirtMask,
   pickVariedTreeStyle,
+  valueNoise,
 } from './overworldArt';
 
 type Cell = { x: number; y: number };
@@ -46,11 +47,20 @@ const TOWN_PROPS: Prop[] = [
 ];
 const ROUTE_PROPS: Prop[] = [
   { x: 6, y: 3, kind: 'sign' }, { x: 14, y: 3, kind: 'rock' },
-  { x: 4, y: 8, kind: 'rock' }, { x: 15, y: 12, kind: 'rock' },
+  { x: 4, y: 7, kind: 'rock' }, { x: 15, y: 13, kind: 'rock' },
   { x: 6, y: 15, kind: 'rock' }, { x: 13, y: 17, kind: 'sign' },
-  { x: 10, y: 3, kind: 'flowers' }, { x: 5, y: 12, kind: 'flowers' },
-  { x: 13, y: 10, kind: 'flowers' }, { x: 15, y: 16, kind: 'flowers' },
+  { x: 10, y: 3, kind: 'flowers' }, { x: 5, y: 13, kind: 'flowers' },
+  { x: 13, y: 7, kind: 'flowers' }, { x: 15, y: 16, kind: 'flowers' },
 ];
+
+const RIVER_TOP = 8;
+const RIVER_BOTTOM = 13;
+const BRIDGE_LEFT = 7;
+const BRIDGE_WIDTH = 5;
+const BRIDGE_TOP = 7;
+const BRIDGE_BOTTOM = 14;
+
+const isRiverCell = (y: number) => y >= RIVER_TOP && y < RIVER_BOTTOM;
 
 function groupFenceRuns(props: Prop[]): { x: number; y: number; length: number }[] {
   const rows = new Map<number, number[]>();
@@ -164,13 +174,27 @@ export function prepareStartingMap(
   }
   for (const { x, y, kind } of props) if (kind !== 'flowers') block(x, y);
 
+  if (!isTown) {
+    for (let y = RIVER_TOP; y < RIVER_BOTTOM; y++) {
+      for (let x = 0; x < width; x++) {
+        const tile = collision.getTileAt(x, y);
+        const onBridge = x >= BRIDGE_LEFT && x < BRIDGE_LEFT + BRIDGE_WIDTH;
+        if (onBridge) {
+          if (tile?.index === 2) collision.removeTileAt(x, y, true, false);
+        } else if (tile?.index !== 1) {
+          collision.putTileAt(2, x, y, false);
+        }
+      }
+    }
+  }
+
   // Coleta as células de grama alta da Rota 101 para encontros e renderização orgânica da arena
   const tallGrassCells = new Set<string>();
   if (!isTown) {
     for (const area of ROUTE_GRASS) {
       for (let y = area.y; y < area.y + area.height; y++) {
         for (let x = area.x; x < area.x + area.width; x++) {
-          if (collision.getTileAt(x, y)?.index !== 1) {
+          if (!isRiverCell(y) && collision.getTileAt(x, y)?.index !== 1) {
             tallGrassCells.add(`${x},${y}`);
           }
         }
@@ -207,6 +231,7 @@ export function prepareStartingMap(
     // Trilhas e praça de terra com bordas arredondadas e dithering orgânico
     if (isTown) drawTownPaths(ctx, theme, seed);
     else drawTrail(ctx, [[0, 9.5], [4, 9.5], [8, 8.5], [11, 8.5], [16, 11.5], [20, 11.5]], 24, theme, seed);
+    if (!isTown) drawRouteRiver(ctx, width, seed);
 
     // Sombras de contato suaves sob casas e laboratório
     for (const area of buildings) {
@@ -259,6 +284,11 @@ export function prepareStartingMap(
       }
     }
   });
+
+  if (!isTown) {
+    art.push(pixelImage(scene, 'ow-route101-river-bridge', BRIDGE_LEFT * tileSize, BRIDGE_TOP * tileSize,
+      BRIDGE_WIDTH * 16, (BRIDGE_BOTTOM - BRIDGE_TOP) * 16, scale, 2.5, drawRouteBridge));
+  }
 
   if (isTown && details) {
     addLayer('buildings', 1, (ctx) => {
@@ -418,6 +448,106 @@ function drawTownPaths(ctx: CanvasRenderingContext2D, theme: ArenaTheme, seed: n
   for (let y = 270; y < 289; y++) fillRow(y, 112, 154);
   for (let y = 137; y < 153; y++) fillRow(y, 80, 249);
   paintOrganicDirtMask(ctx, mask, width, height, theme, seed + 29, false);
+}
+
+function drawRouteRiver(ctx: CanvasRenderingContext2D, width: number, seed: number) {
+  const waterTop = RIVER_TOP * 16;
+  const waterBottom = RIVER_BOTTOM * 16;
+  const colors = {
+    shore: '#a68b52',
+    sand: '#d6b678',
+    deep: '#206d9e',
+    mid: '#2b87bc',
+    light: '#3ca3d6',
+    foam: '#7ad5f5',
+  };
+
+  for (let x = 0; x < width; x++) {
+    const top = waterTop + Math.round((valueNoise(x * 0.045, 0.31, seed + 107) - 0.5) * 8);
+    const bottom = waterBottom + Math.round((valueNoise(x * 0.045, 8.73, seed + 211) - 0.5) * 8);
+
+    ctx.fillStyle = colors.shore;
+    ctx.fillRect(x, top - 2, 1, 1);
+    ctx.fillRect(x, bottom + 1, 1, 1);
+    ctx.fillStyle = colors.sand;
+    ctx.fillRect(x, top - 1, 1, 1);
+    ctx.fillRect(x, bottom, 1, 1);
+
+    for (let y = top; y < bottom; y++) {
+      const edge = Math.min(y - top, bottom - y - 1);
+      const current = Math.sin(x * 0.13 + Math.sin(y * 0.07 + seed) * 1.6) * 0.5 + 0.5;
+      const grain = hash2d(x >> 1, y >> 1, seed + 307);
+      ctx.fillStyle = edge < 3
+        ? current > 0.55 ? colors.light : colors.mid
+        : current > 0.82 && grain > 0.52 ? colors.foam
+        : current > 0.57 || grain > 0.78 ? colors.light
+        : current > 0.28 ? colors.mid
+        : colors.deep;
+      ctx.fillRect(x, y, 1, 1);
+    }
+  }
+
+  // Riscas curtas e quebradas dão direção à corrente sem deixar a água listrada.
+  for (let x = 8; x < width - 6; x += 13) {
+    if (hash2d(x, 3, seed + 401) < 0.36) continue;
+    const y = waterTop + 9 + Math.floor(hash2d(x, 7, seed + 419) * (waterBottom - waterTop - 18));
+    ctx.fillStyle = colors.foam;
+    ctx.fillRect(x, y, 2 + Math.floor(hash2d(x, 9, seed + 431) * 3), 1);
+  }
+}
+
+function drawRouteBridge(ctx: CanvasRenderingContext2D) {
+  const width = ctx.canvas.width;
+  const height = ctx.canvas.height;
+
+  // Vigas de apoio e tábuas largas formam um tabuleiro legível por cima da água.
+  ctx.fillStyle = '#493321';
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = '#95613a';
+  ctx.fillRect(5, 0, width - 10, height);
+
+  for (let y = 4, row = 0; y < height - 4; y += 6, row++) {
+    ctx.fillStyle = '#68442b';
+    ctx.fillRect(5, y, width - 10, 5);
+    ctx.fillStyle = row % 2 === 0 ? '#bd8248' : '#ad7340';
+    ctx.fillRect(6, y, width - 12, 4);
+    ctx.fillStyle = '#e0b16e';
+    ctx.fillRect(6, y, width - 12, 1);
+    ctx.fillStyle = '#805334';
+    ctx.fillRect(6, y + 3, width - 12, 1);
+    ctx.fillStyle = '#e8c58a';
+    ctx.fillRect(8, y + 1, 1, 1);
+    ctx.fillRect(width - 9, y + 1, 1, 1);
+  }
+
+  // Guardas laterais contínuas com postes espaçados ao longo da travessia.
+  for (const x of [0, width - 5]) {
+    ctx.fillStyle = '#503724';
+    ctx.fillRect(x, 0, 5, height);
+    ctx.fillStyle = '#a36b3d';
+    ctx.fillRect(x + 1, 0, 3, height);
+    ctx.fillStyle = '#d7a565';
+    ctx.fillRect(x + 1, 0, 1, height);
+    for (let y = 5; y < height - 3; y += 16) {
+      ctx.fillStyle = '#503724';
+      ctx.fillRect(x - 1, y, 7, 5);
+      ctx.fillStyle = '#bd8248';
+      ctx.fillRect(x, y + 1, 5, 2);
+      ctx.fillStyle = '#e0b16e';
+      ctx.fillRect(x, y + 1, 1, 1);
+    }
+  }
+
+  // Travessas de pedra e madeira amarram as duas margens.
+  ctx.fillStyle = '#493321';
+  ctx.fillRect(0, 0, width, 4);
+  ctx.fillRect(0, height - 4, width, 4);
+  ctx.fillStyle = '#c29b63';
+  ctx.fillRect(5, 1, width - 10, 2);
+  ctx.fillRect(5, height - 3, width - 10, 2);
+  ctx.fillStyle = '#e0b16e';
+  ctx.fillRect(6, 1, width - 12, 1);
+  ctx.fillRect(6, height - 2, width - 12, 1);
 }
 
 function drawBench(ctx: CanvasRenderingContext2D, north: boolean) {
