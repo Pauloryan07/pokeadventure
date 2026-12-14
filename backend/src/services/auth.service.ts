@@ -1,5 +1,6 @@
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { env } from '../config/env.js';
 import {
   AccountRow,
   accountRepository,
@@ -51,34 +52,80 @@ export function hashSessionToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
+const SCRYPT_KEY_LENGTH = 64;
+const HEX_HASH_REGEX = /^[0-9a-f]+$/i;
+
+type PasswordVerificationResult =
+  | { ok: true }
+  | { ok: false; reason: 'missing_hash_or_salt' | 'invalid_hash_format' | 'password_mismatch' };
+
 async function hashPassword(password: string, salt = randomBytes(16).toString('hex')) {
-  const derived = await scrypt(password, salt, 64) as Buffer;
+  const derived = await scrypt(password, salt, SCRYPT_KEY_LENGTH) as Buffer;
   return { salt, hash: derived.toString('hex') };
 }
 
-async function verifyPassword(password: string, salt: string, expectedHash: string) {
-  const derived = await scrypt(password, salt, 64) as Buffer;
+async function verifyPasswordDetailed(
+  password: string,
+  salt: string | null | undefined,
+  expectedHash: string | null | undefined
+): Promise<PasswordVerificationResult> {
+  if (typeof salt !== 'string' || salt.length === 0 || typeof expectedHash !== 'string' || expectedHash.length === 0) {
+    return { ok: false, reason: 'missing_hash_or_salt' };
+  }
+  if (expectedHash.length !== SCRYPT_KEY_LENGTH * 2 || !HEX_HASH_REGEX.test(expectedHash)) {
+    return { ok: false, reason: 'invalid_hash_format' };
+  }
+  const derived = await scrypt(password, salt, SCRYPT_KEY_LENGTH) as Buffer;
   const expected = Buffer.from(expectedHash, 'hex');
-  return expected.length === derived.length && timingSafeEqual(expected, derived);
+  if (expected.length !== derived.length || !timingSafeEqual(expected, derived)) {
+    return { ok: false, reason: 'password_mismatch' };
+  }
+  return { ok: true };
+}
+
+async function verifyPassword(
+  password: string,
+  salt: string | null | undefined,
+  expectedHash: string | null | undefined
+) {
+  const result = await verifyPasswordDetailed(password, salt, expectedHash);
+  return result.ok;
 }
 
 export class AuthService {
   async register(email: string, password: string) {
     const credentials = await hashPassword(password);
     const trainerId = await accountRepository.create(email, credentials.hash, credentials.salt);
-    const starterItems = await inventoryRepository.findByTrainer(1);
-    for (const item of starterItems) {
-      await inventoryRepository.upsert({ ...item, trainer_id: trainerId });
-    }
+    await inventoryRepository.copyStarterInventory(1, trainerId);
     return this.createSession(trainerId);
   }
 
   async login(email: string, password: string) {
-    const account = await accountRepository.findByEmail(email);
-    if (!account || !(await verifyPassword(password, account.password_salt, account.password_hash))) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const dbTarget = env.databaseUrl ? 'postgres' : `sqlite (${env.dbPath})`;
+    const account = await accountRepository.findByEmail(normalizedEmail);
+    if (!account) {
+      console.warn('[Auth][Login] Falha na autenticação:', {
+        reason: 'user_not_found',
+        email: normalizedEmail,
+        db: dbTarget,
+      });
       throw new AppError('E-mail ou senha incorretos.', 401);
     }
-    return this.createSession(Number(account.trainer_id));
+    const verification = await verifyPasswordDetailed(password, account.password_salt, account.password_hash);
+    if (!verification.ok) {
+      console.warn('[Auth][Login] Falha na autenticação:', {
+        reason: verification.reason,
+        email: normalizedEmail,
+        trainerId: Number(account.trainer_id),
+        db: dbTarget,
+        hasSalt: Boolean(account.password_salt),
+        hashLength: typeof account.password_hash === 'string' ? account.password_hash.length : 0,
+      });
+      throw new AppError('E-mail ou senha incorretos.', 401);
+    }
+
+    return this.createSession(Number(account.trainer_id), account);
   }
 
   async authenticate(token: string): Promise<{ account: AccountPublic; tokenHash: string }> {
@@ -86,6 +133,18 @@ export class AuthService {
     const account = await accountRepository.findBySession(tokenHash, new Date().toISOString());
     if (!account) throw new AppError('Sua sessão expirou. Entre novamente.', 401);
     return { account: toPublic(account), tokenHash };
+  }
+
+  async authenticatePrincipal(token: string) {
+    const tokenHash = hashSessionToken(token);
+    const principal = await accountRepository.findSessionPrincipal(tokenHash, new Date().toISOString());
+    if (!principal) throw new AppError('Sua sessão expirou. Entre novamente.', 401);
+    return {
+      trainerId: Number(principal.trainer_id),
+      trainerName: principal.trainer_name,
+      character: principal.character_id,
+      tokenHash,
+    };
   }
 
   async updateAccount(
@@ -186,12 +245,12 @@ export class AuthService {
     await accountRepository.deleteSession(tokenHash);
   }
 
-  private async createSession(trainerId: number) {
+  private async createSession(trainerId: number, knownAccount?: AccountRow) {
     const token = randomBytes(32).toString('base64url');
     const tokenHash = hashSessionToken(token);
     const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
     await accountRepository.createSession(trainerId, tokenHash, expiresAt);
-    const account = await accountRepository.findByTrainerId(trainerId);
+    const account = knownAccount ?? await accountRepository.findByTrainerId(trainerId);
     if (!account) throw new AppError('Não foi possível criar sua conta.', 500);
     return { token, account: toPublic(account) };
   }

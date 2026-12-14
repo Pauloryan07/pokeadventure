@@ -29,9 +29,6 @@ export async function playMoveAnimation(
     atkEl.classList.add('is-attacking');
     await waitMs(140);
     atkEl.classList.remove('is-attacking');
-  } else {
-    // Placeholder leve para combate em tempo real no mapa (não trava a movimentação)
-    await waitMs(120);
   }
 
   if (defEl && defEl !== atkEl) {

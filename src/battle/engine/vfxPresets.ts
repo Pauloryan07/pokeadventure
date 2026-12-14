@@ -523,12 +523,18 @@ export function getElementalVfxPreset(rawType: string | null | undefined): Eleme
   return ELEMENTAL_VFX_PRESETS[normalized] ?? ELEMENTAL_VFX_PRESETS.Normal;
 }
 
+const resolvedMoveVfxCache = new Map<string, ResolvedMoveVfx>();
+
 /**
  * Resolve automaticamente o pacote completo de VFX para qualquer golpe,
  * combinando o preset elemental do tipo, a categoria, o poder (`power`) e
  * overrides opcionais em `MOVE_VFX_OVERRIDES`.
+ * Cacheado por `move.id` para evitar alocações a cada frame no loop de batalha.
  */
 export function resolveMoveVfx(move: MoveDefinition): ResolvedMoveVfx {
+  const cached = resolvedMoveVfxCache.get(move.id);
+  if (cached) return cached;
+
   const preset = getElementalVfxPreset(move.type);
   const override = MOVE_VFX_OVERRIDES[move.id];
 
@@ -578,7 +584,7 @@ export function resolveMoveVfx(move: MoveDefinition): ResolvedMoveVfx {
       ? 0.16
       : Math.min(0.92, 0.2 + intensity * 0.62);
 
-  return {
+  const resolved: ResolvedMoveVfx = {
     moveId: move.id,
     moveName: move.name,
     type: preset.type,
@@ -598,4 +604,6 @@ export function resolveMoveVfx(move: MoveDefinition): ResolvedMoveVfx {
     spawnSpeedAfterimages,
     hitShake,
   };
+  resolvedMoveVfxCache.set(move.id, resolved);
+  return resolved;
 }

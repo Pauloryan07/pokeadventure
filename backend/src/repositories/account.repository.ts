@@ -7,6 +7,12 @@ export interface PublicTrainerRow {
   trainer_name: string;
 }
 
+export interface SessionPrincipalRow {
+  trainer_id: number;
+  trainer_name: string | null;
+  character_id: string | null;
+}
+
 export interface AccountRow {
   trainer_id: number;
   email: string;
@@ -23,20 +29,22 @@ export interface AccountRow {
 
 export class AccountRepository {
   async create(email: string, passwordHash: string, passwordSalt: string): Promise<number> {
+    const normalizedEmail = email.trim().toLowerCase();
     const inserted = await execute(
       `INSERT INTO game_accounts (email, password_hash, password_salt)
        VALUES (?, ?, ?)`,
-      [email, passwordHash, passwordSalt]
+      [normalizedEmail, passwordHash, passwordSalt]
     );
     return inserted.insertId;
   }
 
   findByEmail(email: string): Promise<AccountRow | null> {
+    const normalizedEmail = email.trim().toLowerCase();
     return queryOne<AccountRow>(
       `SELECT trainer_id, email, password_hash, password_salt, trainer_name,
               character_id, gender, profile_image, money, discovered_pokemon, world_state
-       FROM game_accounts WHERE email = ?`,
-      [email]
+       FROM game_accounts WHERE LOWER(TRIM(email)) = ?`,
+      [normalizedEmail]
     );
   }
 
@@ -106,6 +114,15 @@ export class AccountRepository {
     return queryOne<AccountRow>(
       `SELECT a.trainer_id, a.email, a.password_hash, a.password_salt, a.trainer_name,
               a.character_id, a.gender, a.profile_image, a.money, a.discovered_pokemon, a.world_state
+       FROM auth_sessions s JOIN game_accounts a ON a.trainer_id = s.trainer_id
+       WHERE s.token_hash = ? AND s.expires_at > ?`,
+      [tokenHash, nowIso]
+    );
+  }
+
+  findSessionPrincipal(tokenHash: string, nowIso: string): Promise<SessionPrincipalRow | null> {
+    return queryOne<SessionPrincipalRow>(
+      `SELECT a.trainer_id, a.trainer_name, a.character_id
        FROM auth_sessions s JOIN game_accounts a ON a.trainer_id = s.trainer_id
        WHERE s.token_hash = ? AND s.expires_at > ?`,
       [tokenHash, nowIso]

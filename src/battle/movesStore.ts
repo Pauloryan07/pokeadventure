@@ -126,13 +126,24 @@ function firstEmptySlotIndex(equipped: Array<PokemonMoveSlot | null>): number {
 export function ensurePokemonMoves(pokemon: PlayerPokemon): PokemonMovesState {
   const store = readStore();
   const key = String(pokemon.id);
+  const existing = store[key];
+
+  // Fast-path: já inicializado e sincronizado para este Pokémon e nível — zero alocações e zero I/O em localStorage
+  if (
+    existing &&
+    existing.pokedexNumber === pokemon.species.pokedex_number &&
+    existing.lastSyncedLevel >= pokemon.level &&
+    existing.equipped.some((s) => s !== null)
+  ) {
+    return existing;
+  }
+
   const learnset = getLearnsetForSpecies(
     pokemon.species.pokedex_number,
     pokemon.species.type_primary,
     pokemon.species.type_secondary
   );
 
-  const existing = store[key];
   if (!existing) {
     const unlocked = getUniqueLearnsetMoveIdsUpTo(learnset, pokemon.level);
     const initialIds = unlocked.slice(-MAX_ACTIVE_MOVES);

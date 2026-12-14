@@ -1,7 +1,7 @@
 export type Gender = 'M' | 'F' | 'N';
 export type MoveCategory = 'PHYSICAL' | 'SPECIAL' | 'STATUS';
 export type ItemCategory = 'POTION' | 'POKEBALL' | 'STATUS';
-export type OpponentType = 'WILD' | 'TRAINER';
+export type OpponentType = 'WILD' | 'TRAINER' | 'PVP';
 export type BattleStatus = 'ONGOING' | 'PLAYER_WON' | 'OPPONENT_WON' | 'ESCAPED';
 export type LogActor = 'PLAYER' | 'OPPONENT' | 'SYSTEM';
 export type LogActionType = 'FIGHT' | 'SWITCH' | 'ITEM' | 'RUN' | 'SYSTEM';

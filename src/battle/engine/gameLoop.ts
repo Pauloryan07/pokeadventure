@@ -69,16 +69,28 @@ import { ArenaRenderer } from './renderer';
 import {
   ArenaHudSnapshot,
   ArenaState,
+  ArenaTheme,
   BattleMoveBarSlot,
+  FacingDir,
   Fighter,
   SwitchTransition,
   TeamSide,
 } from './types';
 import { BattleVfxManager } from './vfxManager';
 import { resolveMoveVfx } from './vfxPresets';
+import type {
+  PvpAttackPayload,
+  PvpBattleEndPayload,
+  PvpDamagePayload,
+  PvpDashPayload,
+  PvpStateUpdatePayload,
+  PvpSwitchPayload,
+} from '../../pvp/pvpTypes';
 
 const DASH_COOLDOWN = 2.0; // Interno (sem barra ou indicador visual)
 const DASH_DURATION = 0.19;
+const INPUT_BUFFER_WINDOW = 0.135; // 135ms de input buffer para Espaço/Dash e ataques
+const PVP_STATE_SEND_INTERVAL = 0.04; // 25 ticks/s de sincronização de posição/estado
 
 // Parâmetros configuráveis de troca de Pokémon, efeito de Pokébola e invulnerabilidade (i-frames)
 const PLAYER_SWITCH_COOLDOWN = 6.0;
@@ -136,6 +148,35 @@ function createFighter(side: TeamSide, rawPokemon: PlayerPokemon, x: number, y: 
   };
 }
 
+export interface PvpLoopConfig {
+  roomCode: string;
+  localSide: 'HOST' | 'GUEST';
+  localPlayerId: number;
+  opponentPlayerId: number;
+  opponentUsername: string;
+  arenaTheme: ArenaTheme;
+  isConnected?: () => boolean;
+  emitStateUpdate: (payload: PvpStateUpdatePayload) => void;
+  emitDash: (payload: PvpDashPayload) => void;
+  emitAttack: (payload: PvpAttackPayload) => void;
+  emitDamage: (payload: PvpDamagePayload) => void;
+  emitSwitch: (payload: PvpSwitchPayload) => void;
+  emitForfeit: (roomCode: string) => void;
+}
+
+interface RemoteOpponentTarget {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  z: number;
+  facingAngle: number;
+  visualAngle: number;
+  facingDir: FacingDir;
+  flipX: boolean;
+  lastSeq: number;
+}
+
 export interface GameLoopCallbacks {
   onHudUpdate: (snapshot: ArenaHudSnapshot) => void;
   onBattleEnd: (payload: {
@@ -156,11 +197,19 @@ export class ArenaGameLoop {
   private vfx = new BattleVfxManager();
   private state: ArenaState;
   private callbacks: GameLoopCallbacks;
+  private pvp: PvpLoopConfig | null = null;
+  private pvpRemoteTarget: RemoteOpponentTarget | null = null;
+  private pvpStateEmitAccum = 0;
+  private pvpSeq = 0;
+  private pvpRemoteDashAfterimageAccum = 0;
   private keysDown = new Set<string>();
   private rafId: number | null = null;
   private lastTime = 0;
   private hudEmitAccum = 0;
+  private hudDirty = false;
   private dashAfterimageAccum = 0;
+  private dashBufferTimer = 0;
+  private bufferedMove: { slotIndex: number; aimAtOpponent: boolean; timer: number } | null = null;
   private endEmitted = false;
   private hpLevelBonusByPokemonId = new Map<number, number>();
   private newlyUnlockedMovesByPokemonId = new Map<number, string[]>();
@@ -171,19 +220,21 @@ export class ArenaGameLoop {
     initialData: BattleStateDTO,
     location: string | undefined,
     trainerName: string | undefined,
-    callbacks: GameLoopCallbacks
+    callbacks: GameLoopCallbacks,
+    pvpConfig?: PvpLoopConfig
   ) {
     this.canvas = canvas;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Contexto 2D do Canvas indisponível.');
     this.ctx = context;
     this.callbacks = callbacks;
+    this.pvp = pvpConfig ?? null;
 
     const worldWidth = Math.max(640, window.innerWidth);
     const worldHeight = Math.max(420, window.innerHeight);
     const bounds = computeArenaBounds(worldWidth, worldHeight);
 
-    const theme = resolveArenaTheme(location);
+    const theme = pvpConfig ? pvpConfig.arenaTheme : resolveArenaTheme(location);
     const obstacles = generateObstacles(theme, bounds);
 
     const normalizedPlayerTeam = initialData.playerTeam.map(normalizePokemonStats);
@@ -210,24 +261,48 @@ export class ArenaGameLoop {
       normalizedOpponentTeam.find((o) => o.id === initialData.activeOpponentPokemon.id) ??
       normalizePokemonStats(initialData.activeOpponentPokemon);
 
-    const playerFighter = createFighter(
-      'PLAYER',
-      activePlayerStart,
-      bounds.left + 96,
-      bounds.top + bounds.height * 0.52
-    );
+    const playerOnRight = pvpConfig?.localSide === 'GUEST';
+    const playerSpawnX = playerOnRight ? bounds.right - 96 : bounds.left + 96;
+    const playerSpawnY = bounds.top + bounds.height * (playerOnRight ? 0.48 : 0.52);
+    const oppSpawnX = playerOnRight ? bounds.left + 96 : bounds.right - 96;
+    const oppSpawnY = bounds.top + bounds.height * (playerOnRight ? 0.52 : 0.48);
 
-    const oppFighter = createFighter(
-      'OPPONENT',
-      activeOppStart,
-      bounds.right - 96,
-      bounds.top + bounds.height * 0.48
-    );
+    const playerFighter = createFighter('PLAYER', activePlayerStart, playerSpawnX, playerSpawnY);
+    const oppFighter = createFighter('OPPONENT', activeOppStart, oppSpawnX, oppSpawnY);
+
+    if (playerOnRight) {
+      playerFighter.facingAngle = Math.PI;
+      playerFighter.visualAngle = Math.PI;
+      playerFighter.facingDir = 'left';
+      playerFighter.flipX = true;
+      playerFighter.dashDirX = -1;
+
+      oppFighter.facingAngle = 0;
+      oppFighter.visualAngle = 0;
+      oppFighter.facingDir = 'right';
+      oppFighter.flipX = false;
+      oppFighter.dashDirX = 1;
+    }
+
+    if (pvpConfig) {
+      this.pvpRemoteTarget = {
+        x: oppFighter.x,
+        y: oppFighter.y,
+        vx: 0,
+        vy: 0,
+        z: 0,
+        facingAngle: oppFighter.facingAngle,
+        visualAngle: oppFighter.visualAngle,
+        facingDir: oppFighter.facingDir,
+        flipX: oppFighter.flipX,
+        lastSeq: -1,
+      };
+    }
 
     this.state = {
       battleId: initialData.battle.id,
       opponentType: initialData.battle.opponent_type,
-      trainerName: trainerName || 'Treinador Rival',
+      trainerName: pvpConfig?.opponentUsername || trainerName || 'Treinador Rival',
       theme,
       worldWidth,
       worldHeight,
@@ -277,6 +352,8 @@ export class ArenaGameLoop {
       defeatedOpponents: [],
       expRewards: [],
       pendingEvolutions: [],
+      pvpLocalSide: pvpConfig?.localSide,
+      pvpOpponentName: pvpConfig?.opponentUsername,
       nextEntityId: 1,
     };
   }
@@ -300,6 +377,7 @@ export class ArenaGameLoop {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown, true);
     window.addEventListener('keyup', this.handleKeyUp, true);
+    window.addEventListener('blur', this.handleWindowBlur);
     window.addEventListener('contextmenu', this.handleContextMenu, true);
     this.canvas.addEventListener('mousemove', this.handleMouseMove);
     this.canvas.addEventListener('mousedown', this.handleMouseDown);
@@ -319,6 +397,7 @@ export class ArenaGameLoop {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown, true);
     window.removeEventListener('keyup', this.handleKeyUp, true);
+    window.removeEventListener('blur', this.handleWindowBlur);
     window.removeEventListener('contextmenu', this.handleContextMenu, true);
     this.canvas.removeEventListener('mousemove', this.handleMouseMove);
     this.canvas.removeEventListener('mousedown', this.handleMouseDown);
@@ -408,6 +487,18 @@ export class ArenaGameLoop {
     this.state.playerTeamHp.set(this.state.player.pokemon.id, Math.round(this.state.player.hp));
     this.state.cooldowns.switch = PLAYER_SWITCH_COOLDOWN;
     this.startSwitchTransition('PLAYER', target, false);
+
+    if (this.pvp) {
+      const norm = this.toNormalizedPos(this.state.player.x, this.state.player.y);
+      this.pvp.emitSwitch({
+        roomCode: this.pvp.roomCode,
+        pokemonId: target.id,
+        fromKnockout: false,
+        nx: norm.nx,
+        ny: norm.ny,
+        ts: Date.now(),
+      });
+    }
   }
 
   private startOpponentTacticalSwitch(targetPokemonId: number, reason: TrainerSwitchReason): void {
@@ -616,11 +707,292 @@ export class ArenaGameLoop {
 
   public attemptFlee(): void {
     if (this.state.status !== 'ONGOING') return;
+    if (this.pvp) {
+      if (this.pvp.isConnected && !this.pvp.isConnected()) {
+        this.state.pvpEndReason = 'DISCONNECT';
+        this.finish('OPPONENT_WON');
+        return;
+      }
+      this.pvp.emitForfeit(this.pvp.roomCode);
+      this.callbacks.onNotice('Você desistiu da batalha PvP.');
+      return;
+    }
     if (this.state.opponentType === 'TRAINER') {
       this.callbacks.onNotice('Não é possível fugir de uma batalha contra treinador!');
       return;
     }
     this.finish('ESCAPED');
+  }
+
+  private toNormalizedPos(x: number, y: number): { nx: number; ny: number } {
+    const b = this.state.bounds;
+    return {
+      nx: clamp((x - b.left) / Math.max(1, b.width), 0, 1),
+      ny: clamp((y - b.top) / Math.max(1, b.height), 0, 1),
+    };
+  }
+
+  private fromNormalizedPos(nx: number, ny: number): { x: number; y: number } {
+    const b = this.state.bounds;
+    return {
+      x: b.left + clamp(nx, 0, 1) * b.width,
+      y: b.top + clamp(ny, 0, 1) * b.height,
+    };
+  }
+
+  private sendLocalStateUpdate(): void {
+    if (!this.pvp || this.state.status !== 'ONGOING') return;
+    const p = this.state.player;
+    const norm = this.toNormalizedPos(p.x, p.y);
+    this.pvp.emitStateUpdate({
+      roomCode: this.pvp.roomCode,
+      nx: norm.nx,
+      ny: norm.ny,
+      vx: p.vx,
+      vy: p.vy,
+      z: p.z,
+      facingAngle: p.facingAngle,
+      visualAngle: p.visualAngle,
+      facingDir: p.facingDir,
+      flipX: p.flipX,
+      animState: p.anim.state,
+      hp: Math.round(p.hp),
+      maxHp: p.maxHp,
+      activePokemonId: p.pokemon.id,
+      seq: ++this.pvpSeq,
+      ts: Date.now(),
+    });
+  }
+
+  public applyRemoteStateUpdate(payload: PvpStateUpdatePayload): void {
+    if (!this.pvp || !this.pvpRemoteTarget || payload.roomCode !== this.pvp.roomCode) return;
+    if (payload.seq <= this.pvpRemoteTarget.lastSeq) return;
+
+    const pos = this.fromNormalizedPos(payload.nx, payload.ny);
+    this.pvpRemoteTarget.x = pos.x;
+    this.pvpRemoteTarget.y = pos.y;
+    this.pvpRemoteTarget.vx = payload.vx;
+    this.pvpRemoteTarget.vy = payload.vy;
+    this.pvpRemoteTarget.z = payload.z;
+    this.pvpRemoteTarget.facingAngle = payload.facingAngle;
+    this.pvpRemoteTarget.visualAngle = payload.visualAngle;
+    this.pvpRemoteTarget.facingDir = payload.facingDir;
+    this.pvpRemoteTarget.flipX = payload.flipX;
+    this.pvpRemoteTarget.lastSeq = payload.seq;
+  }
+
+  public applyRemoteDash(payload: PvpDashPayload): void {
+    if (!this.pvp || payload.roomCode !== this.pvp.roomCode || this.state.status !== 'ONGOING') return;
+    const opp = this.state.opponent;
+    const pos = this.fromNormalizedPos(payload.nx, payload.ny);
+    if (this.pvpRemoteTarget) {
+      this.pvpRemoteTarget.x = pos.x;
+      this.pvpRemoteTarget.y = pos.y;
+    }
+    opp.anim.attackTimer = 0;
+    opp.anim.hurtTimer = 0;
+    opp.dashDirX = payload.dirX;
+    opp.dashDirY = payload.dirY;
+    opp.dashTimer = Math.max(0.08, payload.duration || DASH_DURATION);
+    opp.invulnTimer = Math.max(opp.invulnTimer, opp.dashTimer + 0.08);
+    opp.visualAngle = Math.atan2(payload.dirY, payload.dirX);
+    this.pvpRemoteDashAfterimageAccum = 0;
+    spawnDashBurst(this.state, opp.x, opp.y, getTypeColor(opp.pokemon.species.type_primary));
+    spawnGroundDecal(this.state, opp.x, opp.y + 4, 18, 'DUST_RING');
+  }
+
+  public applyRemoteAttack(payload: PvpAttackPayload): void {
+    if (!this.pvp || payload.roomCode !== this.pvp.roomCode || this.state.status !== 'ONGOING') return;
+    const opp = this.state.opponent;
+    const move = getMoveById(payload.moveId);
+    if (!move) return;
+
+    const pos = this.fromNormalizedPos(payload.nx, payload.ny);
+    const angle = payload.aimAngle;
+    const palette = getTypePalette(move.type);
+    const moveVfx = resolveMoveVfx(move);
+    const rangeSpec = getMoveRangeSpec(move);
+
+    const animRecoil =
+      move.category === 'physical'
+        ? 0.95 + moveVfx.intensity * 0.45
+        : move.category === 'special'
+        ? -(0.55 + moveVfx.intensity * 0.35)
+        : 0.35;
+
+    triggerAttackAnim(opp, angle, animRecoil);
+    this.state.opponentTrainerReact = { state: 'COMMAND', timer: 0.28 };
+    this.state.opponentMoveBanner = `${opp.pokemon.nickname.toUpperCase()}: ${move.name.toUpperCase()}`;
+    this.state.opponentMoveBannerTimer = 1.9;
+    spawnStatusText(this.state, opp.x, opp.y - 46, move.name.toUpperCase(), palette.accent, 0.8);
+
+    if (move.category !== 'physical') {
+      this.vfx.spawnCastCharge(opp, move, angle);
+    }
+
+    if (move.category === 'status' || move.power <= 0) {
+      if (rangeSpec.kind === 'SELF') {
+        this.vfx.spawnStatusSelf(opp, move, this.state.player);
+        if (payload.healAmount && payload.healAmount > 0 && opp.hp > 0) {
+          opp.hp = Math.min(opp.maxHp, opp.hp + payload.healAmount);
+          opp.trailHp = Math.max(opp.trailHp, opp.hp);
+          this.state.opponentTeamHp.set(opp.pokemon.id, Math.round(opp.hp));
+          spawnStatusText(this.state, opp.x, opp.y - 44, `+${payload.healAmount} HP`, '#4ade80', 0.95);
+        }
+      } else {
+        const radius = rangeSpec.range > 0 ? rangeSpec.range : 210;
+        const spread = rangeSpec.spread > 0 ? rangeSpec.spread : Math.PI * 0.56;
+        this.vfx.spawnStatusWave(pos.x, pos.y, angle, radius, spread, move);
+      }
+      return;
+    }
+
+    if (rangeSpec.kind === 'MELEE') {
+      if (rangeSpec.lungeImpulse > 0) {
+        spawnDashBurst(this.state, opp.x, opp.y, moveVfx.palette.primary);
+      }
+      this.vfx.spawnMeleeAttack(opp, move, pos.x, pos.y, angle, rangeSpec.range, rangeSpec.spread);
+      return;
+    }
+
+    // Projétil remoto visual (dano confirmado autoritativamente por `pvp:damage`)
+    const isHeavy = move.power >= 80;
+    const isPriority = (move.priority ?? 0) > 0;
+    const speed = isPriority ? 780 : isHeavy ? 520 : 640;
+    const radius = isHeavy ? 15 : move.power >= 60 ? 11 : 8;
+    const maxLife = Math.max(0.55, rangeSpec.range / speed);
+    const ox = pos.x + Math.cos(angle) * (opp.radius + 11);
+    const oy = pos.y + Math.sin(angle) * (opp.radius + 11);
+
+    this.state.projectiles.push({
+      id: this.state.nextEntityId++,
+      owner: 'OPPONENT',
+      x: ox,
+      y: oy,
+      z: 17,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      radius,
+      damage: 0,
+      isCrit: payload.isCrit,
+      color: moveVfx.palette.primary,
+      glowColor: moveVfx.palette.bright,
+      knockback: 0,
+      slowDuration: 0,
+      life: maxLife,
+      maxLife,
+      ultGain: 0,
+      heavy: isHeavy,
+      moveId: move.id,
+      moveType: move.type,
+      movePower: move.power,
+      vfxStyle: moveVfx.projectileStyle,
+      vfxScale: moveVfx.scale,
+      age: 0,
+      trailAccum: 0,
+      visualOnly: true,
+    });
+    this.vfx.spawnProjectileLaunch(ox, oy, angle, move);
+  }
+
+  public applyRemoteDamage(payload: PvpDamagePayload): void {
+    if (!this.pvp || payload.roomCode !== this.pvp.roomCode || this.state.status !== 'ONGOING') return;
+
+    const isLocalTarget = payload.targetPlayerId === this.pvp.localPlayerId;
+    const target = isLocalTarget ? this.state.player : this.state.opponent;
+    const authoritativeHp =
+      typeof payload.remainingHp === 'number'
+        ? Math.max(0, Math.min(target.maxHp, payload.remainingHp))
+        : Math.max(0, target.hp - payload.damage);
+
+    if (isLocalTarget) {
+      this.state.playerTeamHp.set(payload.targetPokemonId, Math.round(authoritativeHp));
+      // Dano recebido pelo jogador local (confirmado pelo servidor) apenas se o Pokémon alvo ainda estiver em campo
+      if (target.pokemon.id === payload.targetPokemonId) {
+        this.applyDamageInternal(
+          target,
+          payload.damage,
+          payload.hitAngle,
+          payload.knockback,
+          {
+            slowDuration: payload.slowDuration,
+            isCrit: payload.isCrit,
+            heavy: payload.heavy,
+            decal: payload.decal,
+            typeMultiplier: payload.typeMultiplier,
+            moveType: payload.moveType,
+            movePower: payload.movePower,
+            hitShake: payload.hitShake,
+          },
+          authoritativeHp,
+          true
+        );
+      }
+      if (
+        payload.attackerHealAmount &&
+        payload.attackerHealAmount > 0 &&
+        this.state.opponent.hp > 0
+      ) {
+        const opp = this.state.opponent;
+        const nextOppHp =
+          typeof payload.attackerRemainingHp === 'number'
+            ? Math.min(opp.maxHp, payload.attackerRemainingHp)
+            : Math.min(opp.maxHp, opp.hp + payload.attackerHealAmount);
+        opp.hp = nextOppHp;
+        opp.trailHp = Math.max(opp.trailHp, opp.hp);
+        this.state.opponentTeamHp.set(opp.pokemon.id, Math.round(opp.hp));
+        spawnStatusText(this.state, opp.x, opp.y - 40, `+${payload.attackerHealAmount} HP`, '#4ade80', 0.82);
+      }
+      this.hudDirty = true;
+    } else {
+      // Confirmação autoritativa de HP no oponente (feedback visual já foi exibido no acerto)
+      this.state.opponentTeamHp.set(payload.targetPokemonId, Math.round(authoritativeHp));
+      if (target.pokemon.id === payload.targetPokemonId) {
+        target.hp = authoritativeHp;
+        if (target.hp <= 0 && target.anim.state !== 'FAINT') {
+          triggerFaintAnim(target);
+          spawnFaintSmoke(this.state, target.x, target.y);
+        }
+      }
+      if (typeof payload.attackerRemainingHp === 'number' && this.state.player.hp > 0) {
+        this.state.player.hp = Math.min(this.state.player.maxHp, payload.attackerRemainingHp);
+        this.state.player.trailHp = Math.max(this.state.player.trailHp, this.state.player.hp);
+        this.state.playerTeamHp.set(this.state.player.pokemon.id, Math.round(this.state.player.hp));
+      }
+      this.hudDirty = true;
+    }
+  }
+
+  public applyRemoteSwitch(payload: PvpSwitchPayload): void {
+    if (!this.pvp || payload.roomCode !== this.pvp.roomCode || this.state.status !== 'ONGOING') return;
+    const target = this.state.opponentTeam.find((m) => m.id === payload.pokemonId);
+    if (!target) return;
+
+    if (this.state.pendingKnockoutSide === 'OPPONENT') {
+      this.state.pendingKnockoutSide = null;
+    }
+
+    const pos = this.fromNormalizedPos(payload.nx, payload.ny);
+    if (this.pvpRemoteTarget) {
+      this.pvpRemoteTarget.x = pos.x;
+      this.pvpRemoteTarget.y = pos.y;
+      this.pvpRemoteTarget.vx = 0;
+      this.pvpRemoteTarget.vy = 0;
+    }
+
+    if (!payload.fromKnockout) {
+      this.state.opponentTeamHp.set(this.state.opponent.pokemon.id, Math.round(this.state.opponent.hp));
+    }
+    this.startSwitchTransition('OPPONENT', target, payload.fromKnockout, pos);
+  }
+
+  public applyRemoteBattleEnd(payload: PvpBattleEndPayload): void {
+    if (!this.pvp || payload.roomCode !== this.pvp.roomCode) return;
+    this.state.pvpEndReason = payload.reason;
+    this.state.pendingKnockoutSide = null;
+    const status: BattleStatus =
+      payload.winnerPlayerId === this.pvp.localPlayerId ? 'PLAYER_WON' : 'OPPONENT_WON';
+    this.finish(status);
   }
 
   private handleResize = (): void => {
@@ -659,6 +1031,18 @@ export class ArenaGameLoop {
           this.state.bounds.bottom - fighter.radius
         );
       }
+      if (this.pvpRemoteTarget) {
+        this.pvpRemoteTarget.x = clamp(
+          this.pvpRemoteTarget.x * rx,
+          this.state.bounds.left + this.state.opponent.radius,
+          this.state.bounds.right - this.state.opponent.radius
+        );
+        this.pvpRemoteTarget.y = clamp(
+          this.pvpRemoteTarget.y * ry,
+          this.state.bounds.top + this.state.opponent.radius,
+          this.state.bounds.bottom - this.state.opponent.radius
+        );
+      }
       this.state.ambientParticles = createAmbientParticles(this.state.theme, w, h);
     }
   };
@@ -686,9 +1070,8 @@ export class ArenaGameLoop {
   private handleMouseDown = (e: MouseEvent): void => {
     if (
       this.state.status !== 'ONGOING' ||
-      this.state.countdownTimer > 0.6 ||
-      this.state.pendingKnockoutSide ||
-      this.state.playerSwitchAnim
+      this.state.countdownTimer > 0.78 ||
+      this.state.pendingKnockoutSide
     ) {
       return;
     }
@@ -705,11 +1088,13 @@ export class ArenaGameLoop {
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     const key = e.key.toLowerCase();
+    const isSpace = e.code === 'Space' || key === ' ';
 
     // Impede vazamento de controles para o Phaser atrás do overlay
     if (
+      isSpace ||
       [
-        'w', 'a', 's', 'd', 'q', 'e', ' ', 'escape', 'shift', 'tab',
+        'w', 'a', 's', 'd', 'q', 'e', 'escape', 'shift', 'tab',
         'arrowup', 'arrowdown', 'arrowleft', 'arrowright',
       ].includes(key)
     ) {
@@ -719,7 +1104,7 @@ export class ArenaGameLoop {
 
     if (this.state.status !== 'ONGOING') return;
 
-    this.keysDown.add(key);
+    this.keysDown.add(isSpace ? ' ' : key);
 
     if (e.repeat) return;
 
@@ -728,10 +1113,10 @@ export class ArenaGameLoop {
       return;
     }
 
-    if (this.state.countdownTimer > 0.6 || this.state.pendingKnockoutSide || this.state.playerSwitchAnim) return;
+    if (this.state.countdownTimer > 0.78 || this.state.pendingKnockoutSide) return;
 
-    // Slot 2 = Tecla Q, Slot 3 = Tecla E, Espaço = Dash
-    if (key === ' ') {
+    // Slot 2 = Tecla Q, Slot 3 = Tecla E, Espaço = Dash (captura imediata no keydown + buffer curto)
+    if (isSpace) {
       this.castDash();
     } else if (key === 'q') {
       this.triggerEquippedMove(2, false);
@@ -741,7 +1126,15 @@ export class ArenaGameLoop {
   };
 
   private handleKeyUp = (e: KeyboardEvent): void => {
-    this.keysDown.delete(e.key.toLowerCase());
+    const key = e.key.toLowerCase();
+    const isSpace = e.code === 'Space' || key === ' ';
+    this.keysDown.delete(isSpace ? ' ' : key);
+  };
+
+  private handleWindowBlur = (): void => {
+    this.keysDown.clear();
+    this.dashBufferTimer = 0;
+    this.bufferedMove = null;
   };
 
   private getAimAngle(aimAtOpponent = false): number {
@@ -757,19 +1150,48 @@ export class ArenaGameLoop {
     );
   }
 
+  private canExecuteDashNow(): boolean {
+    const p = this.state.player;
+    return (
+      this.state.status === 'ONGOING' &&
+      this.state.countdownTimer <= 0.6 &&
+      !this.state.pendingKnockoutSide &&
+      !this.state.playerSwitchAnim &&
+      this.state.hitstopTimer <= 0 &&
+      this.state.cooldowns.dash <= 0.001 &&
+      p.dashTimer <= 0 &&
+      p.anim.state !== 'FAINT'
+    );
+  }
+
   public castDash(): void {
     const p = this.state.player;
     if (
       this.state.status !== 'ONGOING' ||
-      this.state.countdownTimer > 0.6 ||
+      this.state.countdownTimer > 0.78 ||
       this.state.pendingKnockoutSide ||
-      this.state.playerSwitchAnim ||
-      this.state.cooldowns.dash > 0 ||
-      p.dashTimer > 0 ||
       p.anim.state === 'FAINT'
     ) {
       return;
     }
+
+    if (!this.canExecuteDashNow()) {
+      this.dashBufferTimer = INPUT_BUFFER_WINDOW;
+      return;
+    }
+
+    this.executeDashNow();
+  }
+
+  private executeDashNow(): void {
+    const p = this.state.player;
+    this.dashBufferTimer = 0;
+
+    // Cancela imediatamente travas residuais do fim de ataque/recuo ou knockback para resposta instantânea
+    p.anim.attackTimer = 0;
+    p.anim.hurtTimer = 0;
+    p.knockVx = 0;
+    p.knockVy = 0;
 
     let dx = 0;
     let dy = 0;
@@ -788,102 +1210,166 @@ export class ArenaGameLoop {
       dy /= len;
     }
 
+    const dashSpeed = computeDashSpeed(p.moveSpeed);
     p.dashDirX = dx;
     p.dashDirY = dy;
     p.dashTimer = DASH_DURATION;
-    p.invulnTimer = DASH_DURATION + 0.08;
+    p.invulnTimer = Math.max(p.invulnTimer, DASH_DURATION + 0.08);
+    p.vx = dx * dashSpeed;
+    p.vy = dy * dashSpeed;
+    p.visualAngle = Math.atan2(dy, dx);
     this.state.cooldowns.dash = DASH_COOLDOWN;
     this.dashAfterimageAccum = 0;
+    this.hudDirty = true;
     spawnDashBurst(this.state, p.x, p.y, getTypeColor(p.pokemon.species.type_primary));
     spawnGroundDecal(this.state, p.x, p.y + 4, 18, 'DUST_RING');
+
+    if (this.pvp) {
+      const norm = this.toNormalizedPos(p.x, p.y);
+      this.pvp.emitDash({
+        roomCode: this.pvp.roomCode,
+        nx: norm.nx,
+        ny: norm.ny,
+        dirX: dx,
+        dirY: dy,
+        duration: DASH_DURATION,
+        ts: Date.now(),
+      });
+    }
   }
 
   public triggerEquippedMove(slotIndex: number, aimAtOpponent = false): void {
     const p = this.state.player;
     if (
       this.state.status !== 'ONGOING' ||
-      this.state.countdownTimer > 0.6 ||
+      this.state.countdownTimer > 0.78 ||
       this.state.pendingKnockoutSide ||
-      this.state.playerSwitchAnim ||
       p.anim.state === 'FAINT'
     ) {
       return;
     }
     if (slotIndex < 0 || slotIndex > 3) return;
-    if (this.state.moveCooldowns[slotIndex] > 0.01) return;
 
     const moveState = ensurePokemonMoves(p.pokemon);
     const slot = moveState.equipped[slotIndex];
     if (!slot) {
-      const desc = COMBAT_SLOTS[slotIndex];
-      if (desc) this.callbacks.onNotice(`Slot ${desc.label} está vazio! Configure na aba Moves.`);
+      if (this.state.countdownTimer <= 0.6) {
+        const desc = COMBAT_SLOTS[slotIndex];
+        if (desc) this.callbacks.onNotice(`Slot ${desc.label} está vazio! Configure na aba Moves.`);
+      }
       return;
     }
 
     const move = getMoveById(slot.moveId);
     if (!move) return;
 
+    const blockedByState =
+      this.state.countdownTimer > 0.6 ||
+      Boolean(this.state.playerSwitchAnim) ||
+      this.state.hitstopTimer > 0 ||
+      this.state.moveCooldowns[slotIndex] > 0.01;
+
+    if (blockedByState) {
+      this.bufferedMove = { slotIndex, aimAtOpponent, timer: INPUT_BUFFER_WINDOW };
+      return;
+    }
+
+    this.bufferedMove = null;
+    this.executeMoveImmediate(slotIndex, move, aimAtOpponent);
+  }
+
+  private flushBufferedInputs(): void {
+    if (this.dashBufferTimer > 0 && this.canExecuteDashNow()) {
+      this.executeDashNow();
+    }
+
+    if (this.bufferedMove) {
+      const bm = this.bufferedMove;
+      const p = this.state.player;
+      if (
+        this.state.status === 'ONGOING' &&
+        this.state.countdownTimer <= 0.6 &&
+        !this.state.pendingKnockoutSide &&
+        !this.state.playerSwitchAnim &&
+        this.state.hitstopTimer <= 0 &&
+        p.anim.state !== 'FAINT' &&
+        this.state.moveCooldowns[bm.slotIndex] <= 0.01
+      ) {
+        this.bufferedMove = null;
+        const moveState = ensurePokemonMoves(p.pokemon);
+        const slot = moveState.equipped[bm.slotIndex];
+        const move = slot ? getMoveById(slot.moveId) : undefined;
+        if (move) {
+          this.executeMoveImmediate(bm.slotIndex, move, bm.aimAtOpponent);
+        }
+      }
+    }
+  }
+
+  private executeMoveImmediate(
+    slotIndex: number,
+    move: MoveDefinition,
+    aimAtOpponent: boolean
+  ): void {
     // Inicia o cooldown individual apenas deste slot (proporcional à força do golpe)
     const cd = getMoveCooldown(move);
     this.state.moveCooldowns[slotIndex] = cd;
     this.state.moveMaxCooldowns[slotIndex] = cd;
-    this.emitHud();
+    this.hudDirty = true;
 
-    void this.executeMoveWithAnimationHook(move, aimAtOpponent);
-  }
-
-  private async executeMoveWithAnimationHook(
-    move: MoveDefinition,
-    aimAtOpponent: boolean
-  ): Promise<void> {
     const p = this.state.player;
     const opp = this.state.opponent;
-    const angle = this.getAimAngle(aimAtOpponent);
+    const fireAngle = this.getAimAngle(aimAtOpponent);
     const palette = getTypePalette(move.type);
     const moveVfx = resolveMoveVfx(move);
 
-    // Feedback imediato no mapa + avanço/recuo (lunge) proporcional à força do golpe
+    // Feedback imediato + execução instantânea no mesmo frame (sem timer bloqueante)
     const animRecoil =
       move.category === 'physical'
         ? 0.95 + moveVfx.intensity * 0.45
         : move.category === 'special'
         ? -(0.55 + moveVfx.intensity * 0.35)
         : 0.35;
-    triggerAttackAnim(p, angle, animRecoil);
+    triggerAttackAnim(p, fireAngle, animRecoil);
     if (move.category !== 'physical') {
-      this.vfx.spawnCastCharge(p, move, angle);
+      this.vfx.spawnCastCharge(p, move, fireAngle);
     }
     this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.28 };
     this.callbacks.onNotice(`${p.pokemon.nickname} usou ${move.name}!`);
     spawnStatusText(this.state, p.x, p.y - 46, move.name.toUpperCase(), palette.accent, 0.8);
 
-    // 2. Hook assíncrono isolado para animações visuais futuras no mapa
-    await playMoveAnimation(
+    void playMoveAnimation(
       move.id,
       { side: 'PLAYER', pokemon: p.pokemon, element: null },
       { side: 'OPPONENT', pokemon: opp.pokemon, element: null }
     );
 
-    if (
-      this.destroyed ||
-      this.state.status !== 'ONGOING' ||
-      this.state.pendingKnockoutSide ||
-      this.state.playerSwitchAnim ||
-      this.state.player.pokemon.id !== p.pokemon.id ||
-      this.state.player.hp <= 0 ||
-      this.state.opponent.hp <= 0
-    ) {
+    if (this.destroyed || this.state.player.hp <= 0 || this.state.opponent.hp <= 0) {
       return;
     }
 
     const activePlayer = this.state.player;
     const activeOpp = this.state.opponent;
-    const fireAngle = this.getAimAngle(aimAtOpponent);
     const rangeSpec = getMoveRangeSpec(move);
 
     // 3A. Golpes de status (cura, buff no usuário ou onda direcional)
     if (move.category === 'status' || move.power <= 0) {
+      const hpBefore = activePlayer.hp;
       this.applyRealTimeStatusMove(move, activePlayer, activeOpp, fireAngle, palette.accent, rangeSpec.range, rangeSpec.spread);
+      const healed = Math.max(0, Math.round(activePlayer.hp - hpBefore));
+      if (this.pvp) {
+        const norm = this.toNormalizedPos(activePlayer.x, activePlayer.y);
+        this.pvp.emitAttack({
+          roomCode: this.pvp.roomCode,
+          moveId: move.id,
+          nx: norm.nx,
+          ny: norm.ny,
+          aimAngle: fireAngle,
+          isCrit: false,
+          healAmount: healed > 0 ? healed : undefined,
+          ts: Date.now(),
+        });
+      }
       return;
     }
 
@@ -923,6 +1409,19 @@ export class ArenaGameLoop {
 
     // 3C. ATAQUES FÍSICOS (MELEE): curto alcance corpo a corpo mirado no cursor
     if (rangeSpec.kind === 'MELEE') {
+      if (this.pvp) {
+        const norm = this.toNormalizedPos(activePlayer.x, activePlayer.y);
+        this.pvp.emitAttack({
+          roomCode: this.pvp.roomCode,
+          moveId: move.id,
+          nx: norm.nx,
+          ny: norm.ny,
+          aimAngle: fireAngle,
+          isCrit,
+          ts: Date.now(),
+        });
+      }
+
       if (rangeSpec.lungeImpulse > 0) {
         activePlayer.knockVx += Math.cos(fireAngle) * rangeSpec.lungeImpulse;
         activePlayer.knockVy += Math.sin(fireAngle) * rangeSpec.lungeImpulse;
@@ -952,6 +1451,10 @@ export class ArenaGameLoop {
         }) || distToOpp <= activePlayer.radius + activeOpp.radius + 14;
 
       if (inMeleeArc) {
+        const drainHealAmt =
+          healAttackerPct && healAttackerPct > 0 && activePlayer.hp > 0
+            ? Math.max(1, Math.round(finalDamage * healAttackerPct))
+            : undefined;
         this.applyDamage(activeOpp, finalDamage, fireAngle, knockback, {
           slowDuration,
           isCrit,
@@ -961,13 +1464,13 @@ export class ArenaGameLoop {
           moveType: move.type,
           movePower: move.power,
           hitShake: moveVfx.hitShake,
+          attackerHealAmount: drainHealAmt,
         });
-        if (healAttackerPct && healAttackerPct > 0 && activePlayer.hp > 0) {
-          const healAmt = Math.max(1, Math.round(finalDamage * healAttackerPct));
-          activePlayer.hp = Math.min(activePlayer.maxHp, activePlayer.hp + healAmt);
+        if (drainHealAmt && activePlayer.hp > 0) {
+          activePlayer.hp = Math.min(activePlayer.maxHp, activePlayer.hp + drainHealAmt);
           activePlayer.trailHp = Math.max(activePlayer.trailHp, activePlayer.hp);
           this.state.playerTeamHp.set(activePlayer.pokemon.id, Math.round(activePlayer.hp));
-          spawnStatusText(this.state, activePlayer.x, activePlayer.y - 40, `+${healAmt} HP`, '#4ade80', 0.82);
+          spawnStatusText(this.state, activePlayer.x, activePlayer.y - 40, `+${drainHealAmt} HP`, '#4ade80', 0.82);
         }
       }
       return;
@@ -1015,6 +1518,19 @@ export class ArenaGameLoop {
     this.vfx.spawnProjectileLaunch(ox, oy, fireAngle, move);
     if (isHeavy) {
       this.state.screenShake = Math.max(this.state.screenShake, Math.min(0.45, moveVfx.hitShake * 0.55));
+    }
+
+    if (this.pvp) {
+      const norm = this.toNormalizedPos(activePlayer.x, activePlayer.y);
+      this.pvp.emitAttack({
+        roomCode: this.pvp.roomCode,
+        moveId: move.id,
+        nx: norm.nx,
+        ny: norm.ny,
+        aimAngle: fireAngle,
+        isCrit,
+        ts: Date.now(),
+      });
     }
   }
 
@@ -1129,13 +1645,61 @@ export class ArenaGameLoop {
       moveType?: string;
       movePower?: number;
       hitShake?: number;
+      attackerHealAmount?: number;
     }
   ): void {
-    if (target.hp <= 0 || target.invulnTimer > 0 || target.anim.state === 'FAINT') return;
+    if (this.pvp) {
+      // Em PvP, dano contra o jogador local só é aplicado via `pvp:damage` autoritativo do servidor
+      if (target.side === 'PLAYER') return;
+      if (target.hp <= 0 || target.invulnTimer > 0 || target.anim.state === 'FAINT') return;
+
+      this.pvp.emitDamage({
+        roomCode: this.pvp.roomCode,
+        targetPlayerId: this.pvp.opponentPlayerId,
+        targetPokemonId: target.pokemon.id,
+        damage: Math.max(1, Math.round(damage)),
+        hitAngle,
+        knockback,
+        slowDuration: opts?.slowDuration,
+        isCrit: opts?.isCrit,
+        heavy: opts?.heavy,
+        typeMultiplier: opts?.typeMultiplier,
+        moveType: opts?.moveType,
+        movePower: opts?.movePower,
+        hitShake: opts?.hitShake,
+        decal: opts?.decal,
+        attackerHealAmount: opts?.attackerHealAmount,
+      });
+    }
+
+    this.applyDamageInternal(target, damage, hitAngle, knockback, opts);
+  }
+
+  private applyDamageInternal(
+    target: Fighter,
+    damage: number,
+    hitAngle: number,
+    knockback: number,
+    opts?: {
+      slowDuration?: number;
+      isCrit?: boolean;
+      heavy?: boolean;
+      decal?: 'SCORCH' | 'CRATER' | 'DUST_RING';
+      typeMultiplier?: number;
+      moveType?: string;
+      movePower?: number;
+      hitShake?: number;
+    },
+    authoritativeHpOverride?: number,
+    bypassInvuln = false
+  ): void {
+    if (target.hp <= 0 || (!bypassInvuln && target.invulnTimer > 0) || target.anim.state === 'FAINT') return;
 
     const mult = opts?.typeMultiplier ?? 1;
     const adjustedDamage =
-      target.side === 'PLAYER'
+      authoritativeHpOverride !== undefined
+        ? Math.max(1, Math.round(damage))
+        : target.side === 'PLAYER'
         ? Math.max(
             1,
             Math.round(
@@ -1143,7 +1707,10 @@ export class ArenaGameLoop {
             )
           )
         : damage;
-    target.hp = Math.max(0, target.hp - adjustedDamage);
+    target.hp =
+      authoritativeHpOverride !== undefined
+        ? Math.max(0, Math.min(target.maxHp, authoritativeHpOverride))
+        : Math.max(0, target.hp - adjustedDamage);
     target.knockVx += Math.cos(hitAngle) * knockback;
     target.knockVy += Math.sin(hitAngle) * knockback;
     if (opts?.slowDuration && opts.slowDuration > 0) {
@@ -1220,7 +1787,10 @@ export class ArenaGameLoop {
     if (target.hp <= 0) {
       triggerFaintAnim(target);
       spawnFaintSmoke(this.state, target.x, target.y);
-      this.state.pendingKnockoutSide = target.side;
+      // Em PvP, apenas o desmaio do Pokémon local aciona a fila local de substituição (não congela o jogador ao nocautear o oponente)
+      if (!this.pvp || target.side === 'PLAYER') {
+        this.state.pendingKnockoutSide = target.side;
+      }
       this.emitHud();
     }
   }
@@ -1308,6 +1878,38 @@ export class ArenaGameLoop {
     this.state.pendingKnockoutSide = null;
     const knocked = side === 'PLAYER' ? this.state.player : this.state.opponent;
 
+    if (this.pvp) {
+      if (side === 'OPPONENT') {
+        // Em PvP, o oponente remoto decide a troca (`pvp:switch`) ou o servidor encerra via `pvp:battle_end`
+        return;
+      }
+
+      const nextPlayer = this.state.playerTeam.find(
+        (m) => m.id !== knocked.pokemon.id && (this.state.playerTeamHp.get(m.id) ?? m.current_hp) > 0
+      );
+
+      if (nextPlayer) {
+        this.state.cooldowns.switch = 0;
+        const onRight = this.pvp.localSide === 'GUEST';
+        const spawnPos = {
+          x: onRight ? this.state.bounds.right - 110 : this.state.bounds.left + 110,
+          y: this.state.bounds.top + this.state.bounds.height * (onRight ? 0.48 : 0.52),
+        };
+        this.startSwitchTransition('PLAYER', nextPlayer, true, spawnPos);
+        const norm = this.toNormalizedPos(spawnPos.x, spawnPos.y);
+        this.pvp.emitSwitch({
+          roomCode: this.pvp.roomCode,
+          pokemonId: nextPlayer.id,
+          fromKnockout: true,
+          nx: norm.nx,
+          ny: norm.ny,
+          ts: Date.now(),
+        });
+      }
+      // Se não há Pokémon vivo restante, o servidor já emitiu `pvp:battle_end`
+      return;
+    }
+
     if (side === 'OPPONENT') {
       this.grantKnockoutExp(knocked);
 
@@ -1378,8 +1980,9 @@ export class ArenaGameLoop {
     this.renderer.render(this.ctx, this.state, this.vfx);
 
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.05) {
+    if (this.hudDirty || this.hudEmitAccum >= 0.05) {
       this.hudEmitAccum = 0;
+      this.hudDirty = false;
       this.emitHud();
     }
 
@@ -1389,7 +1992,18 @@ export class ArenaGameLoop {
   private update(dt: number): void {
     const s = this.state;
 
-    // Hitstop micro-pausa de impacto (mantém screen shake e partículas respirando!)
+    // Atualiza timers do input buffer mesmo durante hitstop curto
+    if (this.dashBufferTimer > 0) {
+      this.dashBufferTimer = Math.max(0, this.dashBufferTimer - dt);
+    }
+    if (this.bufferedMove) {
+      this.bufferedMove.timer -= dt;
+      if (this.bufferedMove.timer <= 0) {
+        this.bufferedMove = null;
+      }
+    }
+
+    // Hitstop micro-pausa de impacto (mantém screen shake respirando!)
     if (s.hitstopTimer > 0) {
       s.hitstopTimer = Math.max(0, s.hitstopTimer - dt);
       s.screenShake = Math.max(0, s.screenShake - dt * 1.4);
@@ -1426,6 +2040,11 @@ export class ArenaGameLoop {
       if (s.pendingKnockoutSide) {
         const fainted = s.pendingKnockoutSide === 'PLAYER' ? s.player : s.opponent;
         updateFighterAnimation(fainted, dt, () => {});
+        if (this.pvp && s.pendingKnockoutSide === 'PLAYER') {
+          this.updateSwitchTransitions(dt);
+          this.updateRemoteOpponent(dt);
+          this.integrateRemoteOpponentTimers(s.opponent, dt);
+        }
         updateParticlesAndDecals(s, dt);
         this.vfx.update(dt);
         if (fainted.anim.faintTimer <= 0) {
@@ -1444,121 +2063,139 @@ export class ArenaGameLoop {
       }
 
       this.updateSwitchTransitions(dt);
+      this.flushBufferedInputs();
       this.updatePlayerMovement(dt);
 
-      updateEnemyAi(s, dt, {
-        spawnProjectile: (opts) => {
-          const moveVfx = resolveMoveVfx(opts.move);
-          s.projectiles.push({
-            id: s.nextEntityId++,
-            owner: opts.owner,
-            x: opts.x,
-            y: opts.y,
-            z: 18,
-            vx: Math.cos(opts.angle) * opts.speed,
-            vy: Math.sin(opts.angle) * opts.speed,
-            radius: opts.radius,
-            damage: opts.damage,
-            typeMultiplier: opts.typeMultiplier,
-            color: moveVfx.palette.primary,
-            glowColor: moveVfx.palette.bright,
-            knockback: opts.knockback,
-            slowDuration: opts.slowDuration,
-            life: opts.life,
-            maxLife: opts.life,
-            ultGain: 0,
-            heavy: opts.heavy,
-            moveId: opts.move.id,
-            moveType: opts.move.type,
-            movePower: opts.move.power,
-            vfxStyle: moveVfx.projectileStyle,
-            vfxScale: moveVfx.scale,
-            age: 0,
-            trailAccum: 0,
-          });
-          this.vfx.spawnProjectileLaunch(opts.x, opts.y, opts.angle, opts.move);
-        },
-        executeConeAttack: (opts) => {
-          const moveVfx = resolveMoveVfx(opts.move);
-          if (opts.move.category === 'status') {
-            this.vfx.spawnStatusWave(opts.x, opts.y, opts.angle, opts.radius, opts.spread, opts.move);
-          } else {
-            this.vfx.spawnMeleeAttack(
-              s.opponent,
-              opts.move,
-              opts.x,
-              opts.y,
-              opts.angle,
-              opts.radius,
-              opts.spread
-            );
-          }
-
-          spawnGroundDecal(
-            s,
-            opts.x,
-            opts.y + 4,
-            Math.min(44, opts.radius * 0.5),
-            opts.heavy ? 'CRATER' : moveVfx.decalKind
-          );
-
-          const hit = isTargetInCone({
-            originX: opts.x,
-            originY: opts.y,
-            angle: opts.angle,
-            radius: opts.radius,
-            spread: opts.spread,
-            target: s.player,
-          });
-
-          if (hit) {
-            if (opts.move.category === 'status') {
-              this.vfx.spawnStatusDebuffOnTarget(s.player, opts.move);
-            }
-            const hitAngle = Math.atan2(s.player.y - opts.y, s.player.x - opts.x);
-            this.applyDamage(s.player, opts.damage, hitAngle, opts.knockback, {
-              slowDuration: opts.slowDuration,
-              heavy: opts.heavy,
+      if (this.pvp) {
+        // Modo PvP: IA desativada; oponente remoto controlado via eventos WebSocket com interpolação suave
+        this.updateRemoteOpponent(dt);
+      } else {
+        updateEnemyAi(s, dt, {
+          spawnProjectile: (opts) => {
+            const moveVfx = resolveMoveVfx(opts.move);
+            s.projectiles.push({
+              id: s.nextEntityId++,
+              owner: opts.owner,
+              x: opts.x,
+              y: opts.y,
+              z: 18,
+              vx: Math.cos(opts.angle) * opts.speed,
+              vy: Math.sin(opts.angle) * opts.speed,
+              radius: opts.radius,
+              damage: opts.damage,
               typeMultiplier: opts.typeMultiplier,
+              color: moveVfx.palette.primary,
+              glowColor: moveVfx.palette.bright,
+              knockback: opts.knockback,
+              slowDuration: opts.slowDuration,
+              life: opts.life,
+              maxLife: opts.life,
+              ultGain: 0,
+              heavy: opts.heavy,
+              moveId: opts.move.id,
               moveType: opts.move.type,
               movePower: opts.move.power,
-              hitShake: moveVfx.hitShake,
+              vfxStyle: moveVfx.projectileStyle,
+              vfxScale: moveVfx.scale,
+              age: 0,
+              trailAccum: 0,
             });
-          }
-        },
-        onSelfMove: (opts) => {
-          this.vfx.spawnStatusSelf(s.opponent, opts.move, s.player);
-          const fxColor = opts.healedAmount > 0 ? '#4ade80' : opts.color;
-          spawnStatusText(s, opts.x, opts.y - 44, opts.label, fxColor, 0.9);
-        },
-        onDashStart: (opts) => {
-          spawnDashBurst(s, opts.x, opts.y, opts.color);
-          spawnGroundDecal(s, opts.x, opts.y + 4, 18, 'DUST_RING');
-        },
-        onAttackWindup: (move, angle) => {
-          if (move.category !== 'physical') {
-            this.vfx.spawnCastCharge(s.opponent, move, angle);
-          }
-        },
-        onAttackStart: (angle, recoil) => {
-          triggerAttackAnim(s.opponent, angle, recoil);
-          s.opponentTrainerReact = { state: 'COMMAND', timer: 0.28 };
-        },
-        requestSwitch: (targetPokemonId, reason) => {
-          this.startOpponentTacticalSwitch(targetPokemonId, reason);
-        },
-        announceMove: (moveName) => {
-          s.opponentMoveBanner = moveName;
-          s.opponentMoveBannerTimer = 1.9;
-        },
-      });
+            this.vfx.spawnProjectileLaunch(opts.x, opts.y, opts.angle, opts.move);
+          },
+          executeConeAttack: (opts) => {
+            const moveVfx = resolveMoveVfx(opts.move);
+            if (opts.move.category === 'status') {
+              this.vfx.spawnStatusWave(opts.x, opts.y, opts.angle, opts.radius, opts.spread, opts.move);
+            } else {
+              this.vfx.spawnMeleeAttack(
+                s.opponent,
+                opts.move,
+                opts.x,
+                opts.y,
+                opts.angle,
+                opts.radius,
+                opts.spread
+              );
+            }
+
+            spawnGroundDecal(
+              s,
+              opts.x,
+              opts.y + 4,
+              Math.min(44, opts.radius * 0.5),
+              opts.heavy ? 'CRATER' : moveVfx.decalKind
+            );
+
+            const hit = isTargetInCone({
+              originX: opts.x,
+              originY: opts.y,
+              angle: opts.angle,
+              radius: opts.radius,
+              spread: opts.spread,
+              target: s.player,
+            });
+
+            if (hit) {
+              if (opts.move.category === 'status') {
+                this.vfx.spawnStatusDebuffOnTarget(s.player, opts.move);
+              }
+              const hitAngle = Math.atan2(s.player.y - opts.y, s.player.x - opts.x);
+              this.applyDamage(s.player, opts.damage, hitAngle, opts.knockback, {
+                slowDuration: opts.slowDuration,
+                heavy: opts.heavy,
+                typeMultiplier: opts.typeMultiplier,
+                moveType: opts.move.type,
+                movePower: opts.move.power,
+                hitShake: moveVfx.hitShake,
+              });
+            }
+          },
+          onSelfMove: (opts) => {
+            this.vfx.spawnStatusSelf(s.opponent, opts.move, s.player);
+            const fxColor = opts.healedAmount > 0 ? '#4ade80' : opts.color;
+            spawnStatusText(s, opts.x, opts.y - 44, opts.label, fxColor, 0.9);
+          },
+          onDashStart: (opts) => {
+            spawnDashBurst(s, opts.x, opts.y, opts.color);
+            spawnGroundDecal(s, opts.x, opts.y + 4, 18, 'DUST_RING');
+          },
+          onAttackWindup: (move, angle) => {
+            if (move.category !== 'physical') {
+              this.vfx.spawnCastCharge(s.opponent, move, angle);
+            }
+          },
+          onAttackStart: (angle, recoil) => {
+            triggerAttackAnim(s.opponent, angle, recoil);
+            s.opponentTrainerReact = { state: 'COMMAND', timer: 0.28 };
+          },
+          requestSwitch: (targetPokemonId, reason) => {
+            this.startOpponentTacticalSwitch(targetPokemonId, reason);
+          },
+          announceMove: (moveName) => {
+            s.opponentMoveBanner = moveName;
+            s.opponentMoveBannerTimer = 1.9;
+          },
+        });
+      }
 
       this.integrateFighter(s.player, dt);
-      this.updateOpponentVisualFacing(dt);
-      this.integrateFighter(s.opponent, dt);
+      if (this.pvp) {
+        this.integrateRemoteOpponentTimers(s.opponent, dt);
+      } else {
+        this.updateOpponentVisualFacing(dt);
+        this.integrateFighter(s.opponent, dt);
+      }
       resolveFighterSeparation(s.player, s.opponent);
       resolveFighterCollisions(s.player, s.obstacles, s.bounds);
       resolveFighterCollisions(s.opponent, s.obstacles, s.bounds);
+
+      if (this.pvp) {
+        this.pvpStateEmitAccum += dt;
+        if (this.pvpStateEmitAccum >= PVP_STATE_SEND_INTERVAL) {
+          this.pvpStateEmitAccum = 0;
+          this.sendLocalStateUpdate();
+        }
+      }
 
       this.updateTelegraphs(dt);
       this.updateProjectiles(dt);
@@ -1692,6 +2329,73 @@ export class ArenaGameLoop {
     );
   }
 
+  private updateRemoteOpponent(dt: number): void {
+    const opp = this.state.opponent;
+    const target = this.pvpRemoteTarget;
+    if (!target || this.state.opponentSwitchAnim || opp.anim.state === 'FAINT') return;
+
+    if (opp.dashTimer > 0) {
+      opp.dashTimer = Math.max(0, opp.dashTimer - dt);
+      this.pvpRemoteDashAfterimageAccum += dt;
+      if (this.pvpRemoteDashAfterimageAccum >= 0.036) {
+        this.pvpRemoteDashAfterimageAccum = 0;
+        opp.afterimages.push({
+          x: opp.x,
+          y: opp.y,
+          z: opp.z,
+          alpha: 0.88,
+          flipX: opp.flipX,
+          facingDir: opp.facingDir,
+          facingAngle: opp.visualAngle,
+          animState: 'DASH',
+          pokedexNumber: opp.pokemon.species.pokedex_number,
+          tintColor: getTypeColor(opp.pokemon.species.type_primary),
+          frameIdx: Math.floor(opp.animTime * 14),
+        });
+      }
+    }
+
+    // Interpolação exponencial suave (lerp independente de FPS) para compensar latência de rede
+    const distToTarget = Math.hypot(target.x - opp.x, target.y - opp.y);
+    if (distToTarget > 240) {
+      opp.x = target.x;
+      opp.y = target.y;
+      opp.z = target.z;
+    } else {
+      const rate = opp.dashTimer > 0 ? 26 : 18;
+      const alpha = 1 - Math.exp(-rate * dt);
+      opp.x += (target.x - opp.x) * alpha;
+      opp.y += (target.y - opp.y) * alpha;
+      opp.z += (target.z - opp.z) * alpha;
+    }
+
+    opp.vx = target.vx;
+    opp.vy = target.vy;
+    opp.facingAngle = target.facingAngle;
+    opp.facingDir = target.facingDir;
+    opp.flipX = target.flipX;
+    opp.visualAngle = normalizeAngle(
+      opp.visualAngle + normalizeAngle(target.visualAngle - opp.visualAngle) * Math.min(1, dt * 18)
+    );
+  }
+
+  private integrateRemoteOpponentTimers(f: Fighter, dt: number): void {
+    f.invulnTimer = Math.max(0, f.invulnTimer - dt);
+    f.slowTimer = Math.max(0, f.slowTimer - dt);
+    f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dt);
+
+    const damp = Math.pow(0.04, dt);
+    f.knockVx *= damp;
+    f.knockVy *= damp;
+
+    updateFighterAnimation(f, dt, (dx, dy) => spawnFootstepDust(this.state, dx, dy));
+
+    for (let i = f.afterimages.length - 1; i >= 0; i--) {
+      f.afterimages[i].alpha -= dt * 4.2;
+      if (f.afterimages[i].alpha <= 0) f.afterimages.splice(i, 1);
+    }
+  }
+
   private integrateFighter(f: Fighter, dt: number): void {
     f.invulnTimer = Math.max(0, f.invulnTimer - dt);
     f.slowTimer = Math.max(0, f.slowTimer - dt);
@@ -1793,8 +2497,17 @@ export class ArenaGameLoop {
 
       // Colisão com alvo
       const target = proj.owner === 'PLAYER' ? s.opponent : s.player;
-      if (hitTestProjectileFighter(proj, target)) {
+      if (target.hp > 0 && target.anim.state !== 'FAINT' && hitTestProjectileFighter(proj, target)) {
+        if (proj.visualOnly) {
+          this.vfx.spawnProjectileImpact(proj, 'HIT_FIGHTER');
+          s.projectiles.splice(i, 1);
+          continue;
+        }
         const hitAngle = Math.atan2(proj.vy, proj.vx);
+        const drainHealAmt =
+          proj.owner === 'PLAYER' && proj.healAttackerPct && proj.healAttackerPct > 0 && s.player.hp > 0
+            ? Math.max(1, Math.round(proj.damage * proj.healAttackerPct))
+            : undefined;
         this.applyDamage(target, proj.damage, hitAngle, proj.knockback, {
           slowDuration: proj.slowDuration,
           isCrit: proj.isCrit,
@@ -1804,13 +2517,13 @@ export class ArenaGameLoop {
           moveType: proj.moveType,
           movePower: proj.movePower,
           hitShake: proj.movePower ? Math.min(0.92, 0.2 + Math.max(0, (proj.movePower - 25) / 90) * 0.62) : undefined,
+          attackerHealAmount: drainHealAmt,
         });
-        if (proj.owner === 'PLAYER' && proj.healAttackerPct && proj.healAttackerPct > 0 && s.player.hp > 0) {
-          const healAmt = Math.max(1, Math.round(proj.damage * proj.healAttackerPct));
-          s.player.hp = Math.min(s.player.maxHp, s.player.hp + healAmt);
+        if (drainHealAmt && s.player.hp > 0) {
+          s.player.hp = Math.min(s.player.maxHp, s.player.hp + drainHealAmt);
           s.player.trailHp = Math.max(s.player.trailHp, s.player.hp);
           s.playerTeamHp.set(s.player.pokemon.id, Math.round(s.player.hp));
-          spawnStatusText(s, s.player.x, s.player.y - 40, `+${healAmt} HP`, '#4ade80', 0.82);
+          spawnStatusText(s, s.player.x, s.player.y - 40, `+${drainHealAmt} HP`, '#4ade80', 0.82);
         }
         s.projectiles.splice(i, 1);
       }
@@ -1908,6 +2621,8 @@ export class ArenaGameLoop {
       expRewards: s.expRewards.length > 0 ? s.expRewards : undefined,
       newlyUnlockedMoves: Object.keys(newlyUnlockedMoves).length > 0 ? newlyUnlockedMoves : undefined,
       pendingEvolutions: s.pendingEvolutions.length > 0 ? s.pendingEvolutions : undefined,
+      pvpOpponentName: s.pvpOpponentName,
+      pvpEndReason: s.pvpEndReason,
     });
   }
 }

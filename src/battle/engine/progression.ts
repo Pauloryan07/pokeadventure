@@ -80,6 +80,7 @@ export function calculateExpGained(
   opponentSpecies: PokemonSpecies,
   opponentLevel: number
 ): number {
+  if (opponentType === 'PVP') return 0;
   const multiplier = opponentType === 'TRAINER' ? 1.5 : 1;
   const baseExp =
     opponentSpecies.base_exp && opponentSpecies.base_exp > 0

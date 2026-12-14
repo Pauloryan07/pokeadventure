@@ -270,6 +270,17 @@
 #inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-stats div { display: flex; justify-content: space-between; gap: 8px; padding: 8px; border: 1px solid #393232; background: #1b1717; }
 #inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-stats dt { color: #d6bd70; font: 800 10px Arial, sans-serif; }
 #inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-stats dd { margin: 0; color: #fff; font: 900 12px Arial, sans-serif; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics { margin: 0 0 12px; padding: 8px 10px; border: 1px solid #393232; background: #171414; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics h4 { margin: 0 0 5px; color: #d6bd70; font: 900 11px 'Courier New', monospace; letter-spacing: .08em; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table th,
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table td { padding: 4px 7px; border-bottom: 1px solid #302929; font: 800 10px Arial, sans-serif; text-align: right; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table thead th { color: #a99b83; font-size: 9px; letter-spacing: .06em; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table th:first-child { width: 52%; text-align: left; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table tbody th { color: #d6bd70; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table td { color: #fff; font-weight: 900; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table tbody tr:last-child th,
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table tbody tr:last-child td { border-bottom: 0; }
 #inventory-screen .inv-content[data-sub="moves"] .moves-active-grid { grid-template-columns: 1fr; gap: 8px; max-height: 455px; overflow: auto; margin: 0; padding: 2px 4px 5px 2px; scrollbar-color: #8c2b30 #1b1717; }
 #inventory-screen .inv-content[data-sub="moves"] .move-slot-card { min-height: 76px; padding: 10px; border: 1px solid #50393a; border-left: 5px solid var(--move-accent, #c3262d); border-radius: 4px; background: #1b1717; color: #f1eee8; cursor: pointer; text-align: left; }
 #inventory-screen .inv-content[data-sub="moves"] .move-slot-card:hover { border-color: #d6bd70; background: #291d1e; transform: translateX(2px); }
@@ -1039,8 +1050,12 @@ button.storage-box-slot { cursor: pointer; }
   width: 100%;
   max-width: none;
   min-width: 0;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
   box-sizing: border-box;
   grid-template-columns: minmax(0, 1.12fr) minmax(280px, .88fr);
+  grid-template-rows: minmax(0, 1fr);
   align-items: stretch;
   gap: 14px;
 }
@@ -1061,9 +1076,35 @@ button.storage-box-slot { cursor: pointer; }
   max-height: none;
 }
 #inventory-screen .inv-content[data-sub="moves"] .moves-attack-panel .moves-open-learnset { flex: 0 0 auto; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-panel {
+  align-self: stretch;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #8c2b30 #1b1717;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-summary-back {
+  flex: 0 0 auto;
+  width: 100%;
+  margin: 0 0 10px;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-attack-panel > .moves-open-learnset { margin: 0 0 10px; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table th,
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table td { padding-top: 3px; padding-bottom: 3px; }
 
 @media (max-width: 720px) {
-  #inventory-screen .inv-content[data-sub="moves"] .moves-redesign-screen { grid-template-columns: minmax(0, 1fr); }
+  #inventory-screen .inv-content[data-sub="moves"] .moves-redesign-screen { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+  #inventory-screen .inv-content[data-sub="moves"] .moves-handheld-panel { height: auto; max-height: none; overflow: visible; }
+  #inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-panel { height: auto; max-height: none; overflow: visible; }
+  #inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-content { overflow: visible; }
+  #inventory-screen .inv-content[data-sub="moves"] .moves-attack-panel .moves-active-grid { overflow: visible; }
 }
 
 /* Ações da mochila no estilo dos menus pixelados dos jogos Pokémon. */
@@ -3203,4 +3244,64 @@ body:has(#inventory-screen:not([hidden])) {
     width: clamp(30px, 10vw, 42px);
     height: clamp(30px, 10vw, 42px);
   }
+}
+
+/* PokéMart: balcão de compras dentro da loja do mapa. */
+#game .pokemart-screen { background: rgb(7 20 36 / 78%); }
+#game .pokemart-panel { width: min(94vw, 1180px); height: min(88dvh, 800px); }
+#game .pokemart-main { min-height: 0; }
+#game .pokemart-toolbar { flex-wrap: nowrap; border-color: #7892a9; background: rgba(226, 238, 246, .96); }
+#game .pokemart-screen .pookpe-wallet { border-color: #304f6b; background: #eff7fc; }
+#game .pokemart-screen .pookpe-wallet strong { color: #163c5b; }
+#game .pokemart-screen .pookpe-tabs { min-width: 0; flex: 1 1 0; flex-wrap: nowrap; }
+#game .pokemart-screen .pookpe-tabs button { min-width: 0; flex: 1 1 0; justify-content: center; padding-inline: 7px; }
+#game .pokemart-screen .pookpe-tabs button > span:nth-child(2) { white-space: nowrap; }
+#game .pokemart-screen .pookpe-tabs button[aria-pressed="true"] { border-color: #147eaa; background: #e0f5ff; color: #123c56; }
+#game .pokemart-screen .pookpe-tabs button:hover,
+#game .pokemart-screen .pookpe-tabs button:focus-visible { border-color: #1685b4; outline-color: #1685b433; }
+#game .pokemart-content { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr)); align-content: start; gap: 10px; }
+#game .pokemart-product {
+  display: grid;
+  min-width: 0;
+  min-height: 168px;
+  align-content: start;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px 8px;
+  border: 1px solid #becbd5;
+  border-radius: 6px;
+  background: rgba(250, 253, 255, .96);
+  color: #243746;
+  cursor: pointer;
+  text-align: center;
+}
+#game .pokemart-product:hover,
+#game .pokemart-product:focus-visible { border-color: #1381ad; outline: 2px solid #1381ad33; transform: translateY(-2px); }
+#game .pokemart-product.is-selected { border: 2px solid #1485b3; background: #eaf8ff; box-shadow: 0 2px 0 #286b8644; }
+#game .pokemart-product img { width: 56px; height: 56px; object-fit: contain; image-rendering: pixelated; }
+#game .pokemart-product strong { font: 900 12px/1.2 Arial, sans-serif; overflow-wrap: anywhere; }
+#game .pokemart-product small { min-height: 24px; color: #607383; font: 700 9px/1.3 Arial, sans-serif; }
+#game .pokemart-product em { padding: 3px 9px; border-radius: 99px; background: #22536f; color: #fff; font: 900 11px Arial, sans-serif; font-style: normal; }
+#game .pokemart-detail-art { display: grid; min-height: 160px; margin: 24px 0 16px; place-items: center; border: 1px solid #cbd7df; border-radius: 7px; background: #f6fbff; }
+#game .pokemart-detail-art img { width: 112px; height: 112px; object-fit: contain; image-rendering: pixelated; }
+#game .pokemart-detail > strong { display: block; margin-bottom: 8px; color: #173e5b; font: 900 20px Arial, sans-serif; }
+#game .pokemart-detail > p { color: #4a5c6b; font: 600 12px/1.5 Arial, sans-serif; }
+#game .pokemart-price { margin: 12px 0; color: #174d6c; font: 900 21px 'Courier New', monospace; }
+#game .pokemart-quantity { display: grid; gap: 6px; margin: 14px 0; color: #536a7b; font: 900 9px Arial, sans-serif; letter-spacing: .08em; }
+#game .pokemart-quantity input { min-height: 38px; padding: 0 10px; border: 1px solid #9fb0bd; border-radius: 5px; background: #fff; color: #253746; font: 800 14px Arial, sans-serif; }
+#game .pokemart-buy { width: 100%; min-height: 44px; border: 1px solid #126b91; border-radius: 5px; background: #167fa8; box-shadow: 0 3px 0 #0d5271; color: #fff; cursor: pointer; font: 900 11px Arial, sans-serif; letter-spacing: .06em; }
+#game .pokemart-buy:hover:not(:disabled), #game .pokemart-buy:focus-visible { background: #1995c2; outline: 2px solid #1685b433; }
+#game .pokemart-buy:disabled { opacity: .55; cursor: not-allowed; }
+#game .pokemart-hint { margin-top: 10px; color: #647787; font: 700 10px/1.4 Arial, sans-serif; }
+#game .pokemart-empty { grid-column: 1 / -1; padding: 22px; color: #566c7c; text-align: center; font: 700 12px Arial, sans-serif; }
+#game .pokemart-close { border-color: #7892a9; color: #173e5b; }
+@media (max-width: 760px) {
+  #game .pokemart-panel { width: 96vw; height: min(92dvh, 900px); }
+  #game .pokemart-toolbar { flex-wrap: wrap; }
+  #game .pokemart-screen .pookpe-tabs { flex: 1 1 100%; }
+  #game .pokemart-screen .pookpe-tabs button { min-width: 0; flex: 1 1 calc(50% - 4px); }
+  #game .pokemart-product { min-height: 140px; }
+  #game .pokemart-detail-art { display: none; }
+  #game .pokemart-detail > strong { font-size: 15px; }
+  #game .pokemart-price { display: inline-block; margin: 4px 8px 0 0; font-size: 16px; }
 }

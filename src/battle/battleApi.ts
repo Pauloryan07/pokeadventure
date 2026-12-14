@@ -10,6 +10,18 @@ import {
 const CONFIGURED_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 const DIRECT_BACKEND_FALLBACK = 'http://localhost:3001';
 const AUTH_TOKEN_KEY = 'pokeadventure:session-token';
+const REQUEST_TIMEOUT_MS = 20_000;
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly endpoint: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
 
 export type AccountProfile = {
   trainerId: number;
@@ -117,9 +129,25 @@ export type PookpeListing = {
 
 export interface CaptureAttemptResult {
   success: boolean;
-  chancePercent: number;
   fled: boolean;
   pokemon?: PlayerPokemon;
+}
+
+export interface ShopProduct {
+  key: string;
+  name: string;
+  category: InventoryItem['category'];
+  effectValue: number;
+  price: number;
+  description: string;
+}
+
+export interface ShopPurchaseResult {
+  item: InventoryItem;
+  money: number;
+  total: number;
+  product: ShopProduct;
+  message: string;
 }
 
 export interface PokemonStorageState {
@@ -174,9 +202,16 @@ async function parseErrorDetail(res: Response): Promise<{ isJson: boolean; messa
 }
 
 async function doFetch(url: string, options?: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const externalSignal = options?.signal;
+  const abortFromCaller = () => controller.abort();
+  if (externalSignal?.aborted) controller.abort();
+  externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
   try {
     return await fetch(url, {
       ...options,
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}),
@@ -184,10 +219,27 @@ async function doFetch(url: string, options?: RequestInit): Promise<Response> {
       },
     });
   } catch {
+    if (controller.signal.aborted && !externalSignal?.aborted) {
+      throw new Error('A solicitação demorou mais de 20 segundos. Tente novamente.');
+    }
     throw new Error(
-      `Não foi possível conectar ao backend em ${url}. Verifique se o servidor está rodando em http://localhost:3001 (cd backend && npm run dev).`
+      `Não foi possível conectar ao servidor (${url}). Confira se o backend está ativo e tente novamente.`
     );
+  } finally {
+    window.clearTimeout(timeoutId);
+    externalSignal?.removeEventListener('abort', abortFromCaller);
   }
+}
+
+function fallbackErrorMessage(status: number): string {
+  if (status === 400) return 'Confira os dados enviados e tente novamente.';
+  if (status === 401) return 'Sua sessão expirou ou os dados de acesso estão incorretos.';
+  if (status === 403) return 'Você não tem permissão para essa ação.';
+  if (status === 404) return 'O recurso solicitado não foi encontrado.';
+  if (status === 409) return 'Os dados mudaram. Atualize a tela e tente novamente.';
+  if (status === 429) return 'Muitas tentativas em pouco tempo. Aguarde e tente novamente.';
+  if (status >= 500) return 'O servidor encontrou um problema. Tente novamente em instantes.';
+  return 'Não foi possível concluir a solicitação.';
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -206,8 +258,8 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const { message } = await parseErrorDetail(res);
-    const detail = message ? ` — ${message}` : '';
-    throw new Error(`Erro na API de batalha (${res.status}) em ${activeUrl}${detail}`);
+    const explanation = message || fallbackErrorMessage(res.status);
+    throw new ApiError(`${explanation} (HTTP ${res.status} · ${path})`, res.status, path);
   }
 
   return (await res.json()) as T;
@@ -218,10 +270,21 @@ export const battleApi = {
     return request<InventoryItem[]>('/inventory');
   },
 
-  useInventoryItem(itemId: number, pokemonId: number): Promise<{ message: string }> {
+  getShopCatalog(): Promise<{ products: ShopProduct[] }> {
+    return request<{ products: ShopProduct[] }>('/inventory/shop');
+  },
+
+  purchaseShopItem(productKey: string, quantity: number): Promise<ShopPurchaseResult> {
+    return request<ShopPurchaseResult>('/inventory/shop/purchase', {
+      method: 'POST',
+      body: JSON.stringify({ productKey, quantity }),
+    });
+  },
+
+  useInventoryItem(itemId: number, pokemonId?: number): Promise<{ message: string; repelSteps?: number }> {
     return request(`/inventory/${itemId}/use`, {
       method: 'POST',
-      body: JSON.stringify({ pokemonId }),
+      body: JSON.stringify(pokemonId ? { pokemonId } : {}),
     });
   },
 

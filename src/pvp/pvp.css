@@ -1,0 +1,649 @@
+/* ============================================================================
+   POKEADVENTURE — MODAL DE LOBBY PVP & TOAST DE CONVITE EM TEMPO REAL
+   Estética tática harmonizada com a arena 2D (#101b19, #34d399, #e5c158, #38bdf8)
+   ============================================================================ */
+
+/* Botão de acesso rápido no HUD superior (posicionado ao lado do card do treinador) */
+.pvp-hud-launcher {
+  position: absolute;
+  top: var(--hud-inset, 12px);
+  left: calc(var(--hud-inset, 12px) + var(--hud-card-width, 250px) + 12px);
+  z-index: 30;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 2px solid #e5c158;
+  border-radius: 10px;
+  background: linear-gradient(155deg, rgba(16, 36, 33, 0.94) 0%, rgba(12, 23, 22, 0.96) 100%);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  transition: transform 0.12s ease, border-color 0.14s ease, filter 0.14s ease;
+}
+
+.game-quick-menu button[data-pvp-open] > span {
+  background: linear-gradient(135deg, #e11d48 0%, #f59e0b 100%);
+  color: #ffffff;
+}
+
+@media (max-width: 700px) {
+  .pvp-hud-launcher {
+    left: calc(var(--hud-inset, 8px) + var(--hud-card-width, 150px) + 8px);
+    padding: 5px 8px;
+    gap: 5px;
+    font-size: 11px;
+  }
+
+  .pvp-hud-launcher-badge {
+    display: none;
+  }
+}
+
+.pvp-hud-launcher:hover {
+  transform: translateY(-1px);
+  border-color: #34d399;
+  filter: brightness(1.08);
+}
+
+.pvp-hud-launcher-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #e11d48 0%, #f59e0b 100%);
+  color: #ffffff;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.pvp-hud-launcher-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.pvp-hud-launcher-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+}
+
+.pvp-hud-launcher.is-offline .pvp-hud-launcher-badge {
+  background: rgba(148, 163, 184, 0.15);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+}
+
+.pvp-hud-launcher.is-offline .pvp-hud-launcher-badge::before {
+  background: #94a3b8;
+}
+
+/* Backdrop & modal principal */
+.pvp-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9400;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(4, 10, 14, 0.72);
+  backdrop-filter: blur(4px);
+  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+}
+
+.pvp-modal-backdrop[hidden] {
+  display: none;
+}
+
+.pvp-modal {
+  width: min(470px, 100%);
+  max-height: min(620px, 90dvh);
+  display: flex;
+  flex-direction: column;
+  background: #0f1b1a;
+  border: 2px solid #2f574f;
+  border-top-color: #e5c158;
+  border-radius: 14px;
+  color: #f1f5f9;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.pvp-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  background: linear-gradient(180deg, #162b28 0%, #101f1e 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pvp-modal-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pvp-modal-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #e5c158;
+}
+
+.pvp-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 900;
+  color: #f8fafc;
+}
+
+.pvp-modal-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pvp-conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+}
+
+.pvp-conn-pill::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.pvp-conn-pill.is-connected {
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #6ee7b7;
+}
+.pvp-conn-pill.is-connected::before {
+  background: #34d399;
+}
+
+.pvp-conn-pill.is-connecting {
+  border-color: rgba(250, 204, 21, 0.55);
+  color: #fde047;
+}
+.pvp-conn-pill.is-connecting::before {
+  background: #facc15;
+}
+
+.pvp-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid #334e49;
+  background: #142523;
+  color: #cbd5e1;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pvp-close-btn:hover {
+  border-color: #fb7185;
+  color: #ffffff;
+  background: #4c1d24;
+}
+
+/* Abas */
+.pvp-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 10px 14px 0;
+  background: #0f1b1a;
+}
+
+.pvp-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid #26403b;
+  border-bottom: 2px solid transparent;
+  border-radius: 9px 9px 0 0;
+  background: #132220;
+  color: #94a3b8;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.pvp-tab-btn.is-active {
+  background: #172e2b;
+  color: #f8fafc;
+  border-color: #38655c;
+  border-bottom-color: #34d399;
+}
+
+.pvp-tab-count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+/* Conteúdo */
+.pvp-modal-body {
+  padding: 14px 16px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pvp-status-banner {
+  padding: 9px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+}
+
+.pvp-status-banner.is-error {
+  background: rgba(225, 29, 72, 0.18);
+  border-color: rgba(251, 113, 133, 0.55);
+  color: #fecdd3;
+}
+
+.pvp-status-banner.is-success {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.5);
+  color: #bbf7d0;
+}
+
+.pvp-card {
+  padding: 13px;
+  border-radius: 10px;
+  background: #142523;
+  border: 1px solid #284540;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pvp-card-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #e5c158;
+}
+
+.pvp-card-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+
+.pvp-room-code-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #0a1413;
+  border: 2px dashed #34d399;
+}
+
+.pvp-room-code-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: 0.24em;
+  color: #ffffff;
+}
+
+.pvp-waiting-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #6ee7b7;
+}
+
+.pvp-pulse-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #34d399;
+  animation: pvp-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pvp-pulse {
+  0%, 100% { transform: scale(0.9); opacity: 0.6; }
+  50% { transform: scale(1.25); opacity: 1; }
+}
+
+.pvp-join-form {
+  display: flex;
+  gap: 8px;
+}
+
+.pvp-code-input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 2px solid #2b4a44;
+  background: #0a1413;
+  color: #f8fafc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.pvp-code-input:focus {
+  outline: none;
+  border-color: #38bdf8;
+}
+
+.pvp-theme-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pvp-theme-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #94a3b8;
+  margin-right: 4px;
+}
+
+.pvp-theme-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid #2f4f49;
+  background: #0d1918;
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pvp-theme-chip.is-selected {
+  border-color: #34d399;
+  background: rgba(52, 211, 153, 0.2);
+  color: #ecfdf5;
+}
+
+.pvp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.12s ease, opacity 0.12s ease;
+}
+
+.pvp-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.pvp-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.pvp-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.pvp-btn--primary {
+  background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+  border-color: #34d399;
+  color: #ffffff;
+}
+
+.pvp-btn--accent {
+  background: linear-gradient(180deg, #0284c7 0%, #0369a1 100%);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.pvp-btn--secondary {
+  background: #1c312e;
+  border-color: #365750;
+  color: #e2e8f0;
+}
+
+.pvp-btn--danger {
+  background: #7f1d1d;
+  border-color: #f87171;
+  color: #fee2e2;
+}
+
+.pvp-btn--sm {
+  padding: 6px 10px;
+  font-size: 11.5px;
+}
+
+/* Lista de jogadores online */
+.pvp-player-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.pvp-player-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: #142523;
+  border: 1px solid #26413c;
+}
+
+.pvp-player-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pvp-player-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pvp-player-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.pvp-player-status::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.pvp-player-status.is-idle { color: #6ee7b7; }
+.pvp-player-status.is-idle::before { background: #34d399; }
+.pvp-player-status.is-in_lobby { color: #fde047; }
+.pvp-player-status.is-in_lobby::before { background: #facc15; }
+.pvp-player-status.is-in_battle { color: #fda4af; }
+.pvp-player-status.is-in_battle::before { background: #fb7185; }
+
+.pvp-empty-state {
+  padding: 24px 14px;
+  text-align: center;
+  border-radius: 10px;
+  background: #12211f;
+  border: 1px dashed #2a4540;
+  color: #94a3b8;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* ============================================================================
+   TOAST FLUTUANTE DE CONVITE RECEBIDO (COM TEMPORIZADOR 15s)
+   ============================================================================ */
+.pvp-invite-toast {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 9500;
+  width: min(350px, calc(100vw - 28px));
+  background: linear-gradient(160deg, #132826 0%, #0d1818 100%);
+  border: 2px solid #e5c158;
+  border-radius: 12px;
+  color: #f8fafc;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+  animation: pvp-toast-in 0.2s ease-out;
+}
+
+.pvp-invite-toast[hidden] {
+  display: none;
+}
+
+@keyframes pvp-toast-in {
+  from { opacity: 0; transform: translateY(-10px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.pvp-invite-toast-body {
+  padding: 13px 14px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pvp-invite-toast-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pvp-invite-kicker {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #e5c158;
+}
+
+.pvp-invite-timer {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fde047;
+  font-size: 11px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.pvp-invite-copy {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f1f5f9;
+  line-height: 1.4;
+}
+
+.pvp-invite-copy strong {
+  color: #34d399;
+}
+
+.pvp-invite-error {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(244, 63, 94, 0.45);
+  color: #fecdd3;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.pvp-invite-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.pvp-invite-progress-track {
+  height: 4px;
+  width: 100%;
+  background: #0a1413;
+}
+
+.pvp-invite-progress-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #34d399 0%, #e5c158 100%);
+  transition: width 0.12s linear;
+}

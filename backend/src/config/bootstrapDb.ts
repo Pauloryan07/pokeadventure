@@ -291,14 +291,24 @@ export async function runSeed(): Promise<void> {
   console.log(`[Seed] Sincronizando ${INITIAL_POKEDEX_IDS.length} espécies da PokéAPI...`);
   let syncedCount = 0;
 
-  for (const id of INITIAL_POKEDEX_IDS) {
-    try {
-      const payload = await pokeApiService.fetchPokemon(id);
-      await speciesRepository.upsert(payload);
-      syncedCount++;
-    } catch {
-      // Continua mesmo se uma requisição falhar
-    }
+  // Lotes pequenos evitam que uma fonte externa lenta segure a inicialização
+  // por muitas chamadas sequenciais ou sobrecarregue a PokéAPI de uma vez.
+  for (let index = 0; index < INITIAL_POKEDEX_IDS.length; index += 5) {
+    const batch = INITIAL_POKEDEX_IDS.slice(index, index + 5);
+    const results = await Promise.all(batch.map(async (id) => {
+      try {
+        const payload = await pokeApiService.fetchPokemon(id);
+        await speciesRepository.upsert(payload);
+        return true;
+      } catch {
+        return false;
+      }
+    }));
+    syncedCount += results.filter(Boolean).length;
+  }
+
+  if (syncedCount < INITIAL_POKEDEX_IDS.length) {
+    console.warn(`[Seed] ${INITIAL_POKEDEX_IDS.length - syncedCount} espécies não foram sincronizadas agora.`);
   }
 
   if (syncedCount === 0) {

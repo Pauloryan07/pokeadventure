@@ -19,7 +19,7 @@ function getErrorCode(error: unknown): string | null {
 
 export function errorMiddleware(
   err: unknown,
-  _req: Request,
+  req: Request,
   res: Response,
   _next: NextFunction
 ): void {
@@ -47,6 +47,6 @@ export function errorMiddleware(
     return;
   }
 
-  console.error('[Unhandled Error]', err);
-  res.status(500).json({ error: 'Erro interno no servidor de batalha.' });
+  console.error('[Unhandled Error]', req.method, req.originalUrl, err);
+  res.status(500).json({ error: 'O servidor encontrou um problema ao processar a solicitação. Tente novamente em instantes.' });
 }

@@ -20,21 +20,21 @@ import {
  */
 export const DEFAULT_ENEMY_AI_CONFIG: EnemyAiConfig = {
   // 1. Sistema de Cooldown de Ataque (segundos)
-  attackCooldownMin: 2.0,
-  attackCooldownMax: 3.0,
-  initialAttackDelay: 1.0,
+  attackCooldownMin: 1.8,
+  attackCooldownMax: 2.7,
+  initialAttackDelay: 0.9,
 
   // Wind-up claro e janela de recuperação do estado ATTACKING
-  meleeWindupDuration: 0.42,
-  rangedWindupDuration: 0.40,
-  statusWindupDuration: 0.44,
-  attackRecoveryDuration: 0.28,
-  postAttackIdleDuration: 0.65,
+  meleeWindupDuration: 0.40,
+  rangedWindupDuration: 0.38,
+  statusWindupDuration: 0.42,
+  attackRecoveryDuration: 0.22,
+  postAttackIdleDuration: 0.45,
 
   // 2. Mecânica de Dash (cooldown funciona apenas internamente, sem barra visual)
   dashSpeed: 430,
-  dashDuration: 0.24,
-  dashCooldown: 4.5,
+  dashDuration: 0.22,
+  dashCooldown: 4.2,
   dashMinRange: 145,
   dashMaxRange: 340,
   dashAfterimageInterval: 0.036,
@@ -43,6 +43,13 @@ export const DEFAULT_ENEMY_AI_CONFIG: EnemyAiConfig = {
   switchCooldown: 8.0,
   switchLowHpThreshold: 0.28,
   switchEvalInterval: 0.55,
+
+  // 4. Esquiva reativa justa (tempo de reação realista + cooldown + margem de erro)
+  evadeReactionMin: 0.18,
+  evadeReactionMax: 0.28,
+  evadeCooldown: 2.8,
+  evadeErrorAngle: 0.42,
+  evadeDashChance: 0.72,
 };
 
 export function createEnemyAiState(
@@ -76,6 +83,14 @@ export function createEnemyAiState(
     dashTowardPlayer: true,
     strafeDir: Math.random() < 0.5 ? -1 : 1,
     strafeTimer: 1.3 + Math.random() * 1.1,
+    weavePhase: Math.random() * Math.PI * 2,
+    evadeCooldown: 0.6,
+    evadeReactionTimer: 0,
+    evadeThreatAngle: 0,
+    evadeTriggerDir: 1,
+    evadeThreatKind: 'NONE',
+    evadeSidestepTimer: 0,
+    evadeSidestepAngle: 0,
     activeMoveId: null,
     moveCooldowns: {},
     config,
@@ -318,14 +333,53 @@ function evaluateTrainerSwitchDecision(
   return null;
 }
 
+const opponentMovePoolCache = new Map<string, MoveDefinition[]>();
+
 function getOpponentMovePool(state: ArenaState): MoveDefinition[] {
-  const slots = buildOpponentMoves(state.opponent.pokemon);
+  const p = state.opponent.pokemon;
+  const key = `${p.id}:${p.species.pokedex_number}:${p.level}`;
+  const cached = opponentMovePoolCache.get(key);
+  if (cached) return cached;
+
+  const slots = buildOpponentMoves(p);
   const defs = slots
     .map((s) => getMoveById(s.moveId))
     .filter((m): m is MoveDefinition => Boolean(m));
-  if (defs.length > 0) return defs;
-  const fallback = getMoveById('tackle');
-  return fallback ? [fallback] : [];
+  if (defs.length === 0) {
+    const fallback = getMoveById('tackle');
+    if (fallback) defs.push(fallback);
+  }
+  if (opponentMovePoolCache.size > 48) {
+    const firstKey = opponentMovePoolCache.keys().next().value;
+    if (firstKey !== undefined) opponentMovePoolCache.delete(firstKey);
+  }
+  opponentMovePoolCache.set(key, defs);
+  return defs;
+}
+
+type EnemyStyle = 'MELEE' | 'RANGED' | 'WAVE';
+
+function resolveEnemyCombatStyle(
+  enemy: Fighter,
+  pool: MoveDefinition[],
+  activeKind: 'MELEE' | 'RANGED' | 'WAVE' | 'SELF' | null
+): EnemyStyle {
+  if (activeKind === 'MELEE' || activeKind === 'RANGED' || activeKind === 'WAVE') {
+    return activeKind;
+  }
+  let physicalWeight = 0;
+  let specialWeight = 0;
+  for (let i = 0; i < pool.length; i++) {
+    const m = pool[i];
+    if (m.category === 'physical') physicalWeight += 1;
+    else if (m.category === 'special') specialWeight += 1;
+  }
+  const atk = enemy.pokemon.attack;
+  const spAtk = enemy.pokemon.sp_attack ?? enemy.pokemon.attack;
+  if (specialWeight > physicalWeight || (specialWeight === physicalWeight && spAtk > atk * 1.12)) {
+    return 'RANGED';
+  }
+  return 'MELEE';
 }
 
 function isMoveUsableNow(move: MoveDefinition, enemy: Fighter): boolean {
@@ -393,14 +447,12 @@ function enterCooldownState(
 ): void {
   clearAttackTelegraphVisual(ai);
   enemy.dashTimer = 0;
-  enemy.vx = 0;
-  enemy.vy = 0;
 
   if (resetAttackCooldown) {
     ai.attackCooldown = randomRange(ai.config.attackCooldownMin, ai.config.attackCooldownMax);
   }
 
-  const clampedIdle = Math.max(0.12, idleDuration);
+  const clampedIdle = Math.max(0.14, idleDuration);
   ai.state = 'COOLDOWN';
   ai.stateTimer = clampedIdle;
   ai.stateDuration = clampedIdle;
@@ -449,6 +501,10 @@ export function finishEnemySwitchingState(ai: EnemyAiRuntimeState): void {
   ai.pendingMoveId = null;
   ai.activeMoveId = null;
   ai.moveCooldowns = {};
+  ai.evadeCooldown = 0.7;
+  ai.evadeReactionTimer = 0;
+  ai.evadeSidestepTimer = 0;
+  ai.evadeThreatKind = 'NONE';
   ai.attackExecuted = false;
 }
 
@@ -768,6 +824,237 @@ function tryTriggerTrainerSwitch(
   return true;
 }
 
+function applyTacticalMovement(
+  state: ArenaState,
+  ai: EnemyAiRuntimeState,
+  enemy: Fighter,
+  dx: number,
+  dy: number,
+  dist: number,
+  style: EnemyStyle,
+  targetRange: number,
+  canSeePlayer: boolean,
+  speedScale = 1.0
+): void {
+  const dirX = dx / dist;
+  const dirY = dy / dist;
+  const perpX = -dirY;
+  const perpY = dirX;
+  const weave = Math.sin(ai.weavePhase) * 0.24;
+
+  let moveX = 0;
+  let moveY = 0;
+
+  if (ai.evadeSidestepTimer > 0) {
+    moveX = Math.cos(ai.evadeSidestepAngle) * 1.15;
+    moveY = Math.sin(ai.evadeSidestepAngle) * 1.15;
+  } else if (style === 'MELEE') {
+    const engageDist = Math.max(46, targetRange - 12);
+    if (ai.attackCooldown > 0 && dist < engageDist + 52) {
+      // Entre golpes corpo a corpo: orbita lateralmente mantendo pressão sem ficar colado ou parado
+      const radialBias = dist < engageDist - 10 ? -0.35 : dist > engageDist + 24 ? 0.28 : 0;
+      moveX = perpX * ai.strafeDir * 0.94 + dirX * radialBias;
+      moveY = perpY * ai.strafeDir * 0.94 + dirY * radialBias;
+    } else if (dist > engageDist + 16) {
+      // Aproximação diagonal com leve desvio orgânico (nunca linha reta robótica)
+      const lateralFactor = ai.strafeDir * 0.42 + weave;
+      moveX = dirX * 0.9 + perpX * lateralFactor;
+      moveY = dirY * 0.9 + perpY * lateralFactor;
+    } else {
+      moveX = perpX * ai.strafeDir * 0.85 + dirX * 0.35;
+      moveY = perpY * ai.strafeDir * 0.85 + dirY * 0.35;
+    }
+  } else if (style === 'WAVE') {
+    const idealDist = Math.max(96, targetRange - 36);
+    if (dist < idealDist - 42) {
+      moveX = -dirX * 0.72 + perpX * ai.strafeDir * 0.72;
+      moveY = -dirY * 0.72 + perpY * ai.strafeDir * 0.72;
+    } else if (dist > idealDist + 28) {
+      moveX = dirX * 0.8 + perpX * ai.strafeDir * 0.55;
+      moveY = dirY * 0.8 + perpY * ai.strafeDir * 0.55;
+    } else {
+      moveX = perpX * ai.strafeDir + dirX * weave * 0.5;
+      moveY = perpY * ai.strafeDir + dirY * weave * 0.5;
+    }
+  } else {
+    // RANGED / Especial: mantém distância média/longa, recua diagonalmente se o jogador colar demais
+    const arenaMinSpan = Math.min(state.bounds.width, state.bounds.height);
+    const minSafeDist = Math.min(200, arenaMinSpan * 0.38);
+    const preferredDist = Math.min(295, arenaMinSpan * 0.56);
+
+    if (!canSeePlayer && dist <= 460) {
+      // Busca ângulo de visão contornando obstáculo
+      moveX = dirX * 0.45 + perpX * ai.strafeDir * 0.95;
+      moveY = dirY * 0.45 + perpY * ai.strafeDir * 0.95;
+    } else if (dist < minSafeDist) {
+      // Jogador colou demais: recua em diagonal (nunca reto para o canto)
+      const urgency = Math.min(1.15, (minSafeDist - dist) / Math.max(60, minSafeDist) + 0.65);
+      moveX = -dirX * urgency + perpX * ai.strafeDir * 0.78;
+      moveY = -dirY * urgency + perpY * ai.strafeDir * 0.78;
+    } else if (dist > preferredDist + 55) {
+      moveX = dirX * 0.82 + perpX * (ai.strafeDir * 0.52 + weave * 0.4);
+      moveY = dirY * 0.82 + perpY * (ai.strafeDir * 0.52 + weave * 0.4);
+    } else {
+      // Na faixa ideal: strafe contínuo com leve ajuste radial
+      const radialErr = (dist - preferredDist) / 140;
+      moveX = perpX * ai.strafeDir * 0.96 + dirX * radialErr * 0.42;
+      moveY = perpY * ai.strafeDir * 0.96 + dirY * radialErr * 0.42;
+    }
+  }
+
+  // Repulsão suave das bordas da arena (evita ficar preso em cantos ao recuar)
+  const b = state.bounds;
+  const wallMargin = 66;
+  let nearWall = false;
+  if (enemy.x < b.left + wallMargin) {
+    moveX += ((b.left + wallMargin - enemy.x) / wallMargin) * 1.45;
+    nearWall = true;
+  } else if (enemy.x > b.right - wallMargin) {
+    moveX -= ((enemy.x - (b.right - wallMargin)) / wallMargin) * 1.45;
+    nearWall = true;
+  }
+  if (enemy.y < b.top + wallMargin) {
+    moveY += ((b.top + wallMargin - enemy.y) / wallMargin) * 1.45;
+    nearWall = true;
+  } else if (enemy.y > b.bottom - wallMargin) {
+    moveY -= ((enemy.y - (b.bottom - wallMargin)) / wallMargin) * 1.45;
+    nearWall = true;
+  }
+  if (nearWall && style === 'RANGED' && dist < 210) {
+    // Escapa tangencialmente ao longo da parede para não encurralar
+    moveX += perpX * ai.strafeDir * 0.65;
+    moveY += perpY * ai.strafeDir * 0.65;
+  }
+
+  // Repulsão + deslize tangencial suave para contornar obstáculos sem travar
+  const obstacles = state.obstacles;
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    const odx = enemy.x - obs.x;
+    const ody = enemy.y - obs.y;
+    const avoidRange = obs.radius + enemy.radius + 46;
+    const oDistSq = odx * odx + ody * ody;
+    if (oDistSq < avoidRange * avoidRange) {
+      const oDist = Math.sqrt(oDistSq) || 1;
+      const nx = odx / oDist;
+      const ny = ody / oDist;
+      const weight = ((avoidRange - oDist) / avoidRange) * 2.1;
+      moveX += nx * weight + -ny * ai.strafeDir * weight * 0.55;
+      moveY += ny * weight + nx * ai.strafeDir * weight * 0.55;
+    }
+  }
+
+  const mLen = Math.hypot(moveX, moveY) || 1;
+  const slowFactor = enemy.slowTimer > 0 ? 0.55 : 1;
+  const baseFactor = style === 'MELEE' ? 0.94 : 0.87;
+  const sidestepBoost = ai.evadeSidestepTimer > 0 ? 1.24 : 1.0;
+  const aiSpeed = enemy.moveSpeed * baseFactor * slowFactor * speedScale * sidestepBoost;
+  enemy.vx = (moveX / mLen) * aiSpeed;
+  enemy.vy = (moveY / mLen) * aiSpeed;
+}
+
+function tryReactiveEvade(
+  state: ArenaState,
+  ai: EnemyAiRuntimeState,
+  dt: number,
+  dist: number,
+  angleToPlayer: number,
+  style: EnemyStyle,
+  cb: AiCallbacks
+): boolean {
+  const enemy = state.opponent;
+  const player = state.player;
+  const cfg = ai.config;
+
+  // Se já percebeu uma ameaça, aguarda o tempo de reação humano (180–280ms)
+  if (ai.evadeReactionTimer > 0) {
+    ai.evadeReactionTimer = Math.max(0, ai.evadeReactionTimer - dt);
+    if (ai.evadeReactionTimer > 0) return false;
+
+    if (ai.evadeCooldown > 0) {
+      ai.evadeThreatKind = 'NONE';
+      return false;
+    }
+
+    const baseAngle = ai.evadeThreatAngle + (Math.PI * 0.5) * ai.evadeTriggerDir;
+    const backBias = style === 'RANGED' ? 0.28 * ai.evadeTriggerDir : 0;
+    const errorOffset = randomRange(-cfg.evadeErrorAngle, cfg.evadeErrorAngle);
+    const dodgeAngle = baseAngle + backBias + errorOffset;
+    const dashDist = cfg.dashSpeed * cfg.dashDuration;
+
+    ai.evadeThreatKind = 'NONE';
+
+    if (ai.dashCooldown <= 0 && Math.random() < cfg.evadeDashChance) {
+      const candidates = [dodgeAngle, baseAngle - errorOffset, dodgeAngle + Math.PI];
+      for (let i = 0; i < candidates.length; i++) {
+        if (isDashPathClear(state, enemy.x, enemy.y, candidates[i], dashDist)) {
+          ai.evadeCooldown = cfg.evadeCooldown;
+          enterDashingState(ai, enemy, candidates[i], false, cb);
+          return true;
+        }
+      }
+    }
+
+    // Sem dash ou escolheu passo lateral: sidestep rápido porém previsível
+    ai.strafeDir = ai.evadeTriggerDir;
+    ai.evadeSidestepAngle = dodgeAngle;
+    ai.evadeSidestepTimer = 0.34;
+    ai.evadeCooldown = cfg.evadeCooldown * 0.78;
+    return false;
+  }
+
+  if (ai.evadeCooldown > 0) return false;
+
+  // 1. Detecta projétil do jogador em rota de colisão
+  const projectiles = state.projectiles;
+  for (let i = 0; i < projectiles.length; i++) {
+    const proj = projectiles[i];
+    if (proj.owner !== 'PLAYER') continue;
+    const px = enemy.x - proj.x;
+    const py = enemy.y - proj.y;
+    const pDistSq = px * px + py * py;
+    if (pDistSq > 265 * 265) continue;
+
+    const pSpd = Math.hypot(proj.vx, proj.vy) || 1;
+    const dirVx = proj.vx / pSpd;
+    const dirVy = proj.vy / pSpd;
+    const forwardDot = px * dirVx + py * dirVy;
+    if (forwardDot <= 0) continue;
+
+    const perpDist = Math.abs(px * -dirVy + py * dirVx);
+    if (perpDist <= enemy.radius + proj.radius + 26) {
+      const cross = dirVx * py - dirVy * px;
+      const idealDir = cross >= 0 ? 1 : -1;
+      // 18% de margem de erro na escolha do lado de esquiva
+      ai.evadeTriggerDir = Math.random() < 0.18 ? -idealDir : idealDir;
+      ai.evadeThreatAngle = Math.atan2(proj.vy, proj.vx);
+      ai.evadeThreatKind = 'PROJECTILE';
+      ai.evadeReactionTimer = randomRange(cfg.evadeReactionMin, cfg.evadeReactionMax);
+      return false;
+    }
+  }
+
+  // 2. Detecta aproximação rápida / dash do jogador
+  if (dist < 175) {
+    const pVx = player.vx + player.knockVx;
+    const pVy = player.vy + player.knockVy;
+    const pSpeed = Math.hypot(pVx, pVy);
+    const isFastApproach = player.dashTimer > 0 || pSpeed > player.moveSpeed * 1.18;
+    if (isFastApproach && pSpeed > 24) {
+      const towardDot = ((enemy.x - player.x) * pVx + (enemy.y - player.y) * pVy) / (dist * pSpeed);
+      if (towardDot > 0.48) {
+        const idealDir = Math.random() < 0.5 ? 1 : -1;
+        ai.evadeTriggerDir = idealDir;
+        ai.evadeThreatAngle = angleToPlayer + Math.PI;
+        ai.evadeThreatKind = 'RUSH';
+        ai.evadeReactionTimer = randomRange(cfg.evadeReactionMin, cfg.evadeReactionMax);
+      }
+    }
+  }
+
+  return false;
+}
+
 function updateChaseState(
   state: ArenaState,
   ai: EnemyAiRuntimeState,
@@ -820,10 +1107,16 @@ function updateChaseState(
     }, null);
 
   const rangeSpec = movementMove ? getMoveRangeSpec(movementMove) : null;
+  const style = resolveEnemyCombatStyle(enemy, pool, rangeSpec?.kind ?? null);
 
-  // 1. Checagem do Dash (faixa média + cooldown interno zerado; sem barra de carregamento)
+  // 0b. Esquiva reativa justa (projéteis ou aproximação rápida do jogador)
+  if (tryReactiveEvade(state, ai, dt, dist, angleToPlayer, style, cb)) {
+    return;
+  }
+
+  // 1. Checagem do Dash tático (faixa média + cooldown interno zerado; sem barra de carregamento)
   const inDashBand = dist >= cfg.dashMinRange && dist <= cfg.dashMaxRange;
-  if (ai.dashCooldown <= 0 && inDashBand) {
+  if (ai.dashCooldown <= 0 && inDashBand && ai.evadeReactionTimer <= 0) {
     const dashChoice = chooseDashAngle(
       state,
       ai,
@@ -853,71 +1146,9 @@ function updateChaseState(
     }
   }
 
-  // 3. Movimentação normal de perseguição / posicionamento tático (somente em CHASE)
-  let moveX = 0;
-  let moveY = 0;
-
-  if (rangeSpec?.kind === 'MELEE') {
-    const targetDist = Math.max(48, rangeSpec.range - 12);
-    if (ai.attackCooldown > 0 && dist < targetDist + 36) {
-      moveX = (-dy / dist) * ai.strafeDir * 0.85 - (dx / dist) * 0.25;
-      moveY = (dx / dist) * ai.strafeDir * 0.85 - (dy / dist) * 0.25;
-    } else if (dist > targetDist) {
-      moveX = dx / dist;
-      moveY = dy / dist;
-    } else {
-      moveX = (-dy / dist) * ai.strafeDir * 0.7;
-      moveY = (dx / dist) * ai.strafeDir * 0.7;
-    }
-  } else if (rangeSpec?.kind === 'WAVE') {
-    const targetDist = Math.max(92, rangeSpec.range - 34);
-    if (dist > targetDist) {
-      moveX = dx / dist;
-      moveY = dy / dist;
-    } else {
-      moveX = (-dy / dist) * ai.strafeDir;
-      moveY = (dx / dist) * ai.strafeDir;
-    }
-  } else {
-    const preferredDist = 285;
-    if (!canSeePlayer && dist <= 460) {
-      moveX = (dx / dist) * 0.55 + (-dy / dist) * ai.strafeDir * 0.95;
-      moveY = (dy / dist) * 0.55 + (dx / dist) * ai.strafeDir * 0.95;
-    } else if (dist > preferredDist + 55) {
-      moveX = dx / dist;
-      moveY = dy / dist;
-    } else if (dist < 170) {
-      moveX = -dx / dist;
-      moveY = -dy / dist;
-    } else {
-      moveX = (-dy / dist) * ai.strafeDir;
-      moveY = (dx / dist) * ai.strafeDir;
-    }
-  }
-
-  // Repulsão + deslize tangencial suave para contornar obstáculos sem travar
-  const obstacles = state.obstacles;
-  for (let i = 0; i < obstacles.length; i++) {
-    const obs = obstacles[i];
-    const odx = enemy.x - obs.x;
-    const ody = enemy.y - obs.y;
-    const avoidRange = obs.radius + enemy.radius + 46;
-    const oDistSq = odx * odx + ody * ody;
-    if (oDistSq < avoidRange * avoidRange) {
-      const oDist = Math.sqrt(oDistSq) || 1;
-      const nx = odx / oDist;
-      const ny = ody / oDist;
-      const weight = ((avoidRange - oDist) / avoidRange) * 2.1;
-      moveX += nx * weight + -ny * ai.strafeDir * weight * 0.55;
-      moveY += ny * weight + nx * ai.strafeDir * weight * 0.55;
-    }
-  }
-
-  const mLen = Math.hypot(moveX, moveY) || 1;
-  const slowFactor = enemy.slowTimer > 0 ? 0.55 : 1;
-  const aiSpeed = enemy.moveSpeed * (rangeSpec?.kind === 'MELEE' ? 0.92 : 0.84) * slowFactor;
-  enemy.vx = (moveX / mLen) * aiSpeed;
-  enemy.vy = (moveY / mLen) * aiSpeed;
+  // 3. Movimentação tática contínua (strafing, distância por estilo e contorno de obstáculos/bordas)
+  const targetRange = rangeSpec ? rangeSpec.range : 96;
+  applyTacticalMovement(state, ai, enemy, dx, dy, dist, style, targetRange, canSeePlayer, 1.0);
 }
 
 function updateDashingState(
@@ -1008,12 +1239,13 @@ function updateCooldownState(
   state: ArenaState,
   ai: EnemyAiRuntimeState,
   dt: number,
+  dx: number,
+  dy: number,
+  dist: number,
   angleToPlayer: number,
   cb: AiCallbacks
 ): void {
   const enemy = state.opponent;
-  enemy.vx = 0;
-  enemy.vy = 0;
   updateFacingFromAngle(enemy, angleToPlayer);
 
   // Permite avaliar troca tática durante a recarga se o cooldown de troca estiver zerado
@@ -1022,6 +1254,22 @@ function updateCooldownState(
   }
 
   ai.stateTimer = Math.max(0, ai.stateTimer - dt);
+  const elapsedInCooldown = ai.stateDuration - ai.stateTimer;
+
+  if (elapsedInCooldown < 0.12) {
+    // Breve acomodação pós-golpe para leitura visual clara antes de continuar reposicionando
+    enemy.vx *= Math.max(0, 1 - dt * 16);
+    enemy.vy *= Math.max(0, 1 - dt * 16);
+  } else {
+    const pool = getOpponentMovePool(state);
+    const style = resolveEnemyCombatStyle(enemy, pool, null);
+    if (tryReactiveEvade(state, ai, dt, dist, angleToPlayer, style, cb)) {
+      return;
+    }
+    const canSeePlayer = hasLineOfSight(enemy.x, enemy.y, state.player.x, state.player.y, state.obstacles);
+    applyTacticalMovement(state, ai, enemy, dx, dy, dist, style, 96, canSeePlayer, 0.82);
+  }
+
   if (ai.stateTimer <= 0) {
     // Retorna à perseguição; ai.attackCooldown continua impedindo novos ataques até zerar
     enterChaseState(ai);
@@ -1077,9 +1325,12 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
     return;
   }
 
-  // Atualiza timers internos (ataque, dash, golpes individuais e strafe)
+  // Atualiza timers internos (ataque, dash, esquiva, golpes individuais e strafe)
   ai.attackCooldown = Math.max(0, ai.attackCooldown - dt);
   ai.dashCooldown = Math.max(0, ai.dashCooldown - dt);
+  ai.evadeCooldown = Math.max(0, ai.evadeCooldown - dt);
+  ai.evadeSidestepTimer = Math.max(0, ai.evadeSidestepTimer - dt);
+  ai.weavePhase += dt * 3.1;
 
   for (const moveId of Object.keys(ai.moveCooldowns)) {
     const remaining = ai.moveCooldowns[moveId] - dt;
@@ -1093,7 +1344,7 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
   ai.strafeTimer -= dt;
   if (ai.strafeTimer <= 0) {
     ai.strafeDir = Math.random() < 0.5 ? -1 : 1;
-    ai.strafeTimer = 1.3 + Math.random() * 1.3;
+    ai.strafeTimer = 1.15 + Math.random() * 1.15;
   }
 
   const dx = player.x - enemy.x;
@@ -1113,7 +1364,7 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
       updateAttackingState(state, ai, dt, cb);
       break;
     case 'COOLDOWN':
-      updateCooldownState(state, ai, dt, angleToPlayer, cb);
+      updateCooldownState(state, ai, dt, dx, dy, dist, angleToPlayer, cb);
       break;
   }
 }

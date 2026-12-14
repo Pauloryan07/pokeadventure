@@ -36,6 +36,7 @@ export type InventoryViewContext = {
   teamReorderNotice: string;
   onCloseInventory(): void;
   onUseBagItem(itemId: number, pokemonId: number): Promise<string>;
+  onUseRepelItem(itemId: number): Promise<string>;
   onGiveBagItem(itemId: number, pokemonId: number): Promise<string>;
   onTrashBagItem(itemId: number, quantity: number): Promise<string>;
   onOpenMoves(): void;
@@ -512,10 +513,16 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
       el('strong', '', chosen.name),
       el('p', '', chosen.description || (chosen.effect_value ? `Efeito: ${chosen.effect_value}` : 'Guardado na mochila.')),
     );
-    const canUse = chosen.category === 'POTION' && chosen.quantity > 0
-      && ctx.team.some((pokemon) => pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp);
+    const normalizedItemName = chosen.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const isRepel = chosen.category === 'STATUS' && normalizedItemName.includes('repel');
+    const isRevive = chosen.category === 'STATUS' && normalizedItemName.includes('reviv');
+    const canUse = chosen.quantity > 0 && (
+      (chosen.category === 'POTION' && ctx.team.some((pokemon) => pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp))
+      || (isRevive && ctx.team.some((pokemon) => pokemon.current_hp <= 0))
+      || isRepel
+    );
     const eligiblePokemon = ctx.team.filter((pokemon) => bagActionMode === 'use'
-      ? pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp
+      ? isRevive ? pokemon.current_hp <= 0 : pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp
       : !pokemon.held_item);
 
     if (bagActionMode) {
@@ -562,12 +569,29 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
       detail.append(cancel);
     } else {
       const actions = el('div', 'bag-actions');
-      if (canUse) {
+      if (canUse && isRepel) {
+        const use = button('bag-action-button is-primary', 'USAR');
+        use.addEventListener('click', () => {
+          ctx.onClick();
+          bagFeedback = '';
+          bagFeedbackIsError = false;
+          void ctx.onUseRepelItem(chosen.id).then((message) => {
+            bagFeedback = message;
+            bagFeedbackIsError = false;
+            rerender();
+          }).catch((error: unknown) => {
+            bagFeedback = error instanceof Error ? error.message : 'Não foi possível usar este repelente.';
+            bagFeedbackIsError = true;
+            rerender();
+          });
+        });
+        actions.append(use);
+      } else if (canUse) {
         const use = button('bag-action-button is-primary', 'USAR');
         use.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'use'; rerender(); });
         actions.append(use);
       }
-      if (pocket.id !== 'tmhm' && chosen.category !== 'POKEBALL' && chosen.quantity > 0) {
+      if (pocket.id !== 'tmhm' && chosen.category !== 'POKEBALL' && !isRepel && !isRevive && chosen.quantity > 0) {
         const give = button('bag-action-button', 'DAR');
         give.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'give'; rerender(); });
         actions.append(give);
@@ -776,7 +800,7 @@ function buildSettings(root: HTMLElement, ctx: InventoryViewContext) {
     return row;
   };
   rows.append(
-    toggle('Música de fundo', 'Trilha tocando em volume baixo durante a aventura.', !ctx.musicMuted, ctx.onToggleMusic),
+    toggle('Silenciar jogo', 'Desativa toda a música e os efeitos sonoros.', ctx.musicMuted, ctx.onToggleMusic),
     toggle('Tela cheia', 'Ocupa toda a tela para jogar sem distrações.', ctx.fullscreen, ctx.onToggleFullscreen),
   );
   const keys = el('section', 'set-keys');

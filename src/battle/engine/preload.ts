@@ -1,9 +1,12 @@
+import { getMoveById } from '../movesData';
+import { ensurePokemonMoves } from '../movesStore';
 import { preloadPokemonDisplaySprite } from '../spriteStandard';
 import { getTypePalette } from '../typeEffectiveness';
 import { BattleStateDTO } from '../types';
 import { sharedThemeRenderer } from './arenaTheme';
 import { computeArenaBounds, resolveArenaTheme } from './obstacles';
 import { sharedPixelAssets } from './pixelArt';
+import { resolveMoveVfx } from './vfxPresets';
 
 export function getTypeAccentColor(typeName: string): string {
   return getTypePalette(typeName).accent;
@@ -31,8 +34,8 @@ function withTimeout(promise: Promise<unknown>, ms: number): Promise<void> {
 
 /**
  * Pré-carrega e aquece todos os assets críticos (treinadores, Pokémon ativos em 8 direções,
- * silhueta de dash, sprites naturais e cenário estático OffscreenCanvas) ANTES de liberar
- * o início da batalha e a contagem regressiva 3-2-1.
+ * silhueta de dash, tintes de golpes, sprites naturais e cenário estático OffscreenCanvas)
+ * ANTES de liberar o início da batalha e a contagem regressiva 3-2-1.
  */
 export async function preloadBattleAssets(
   battleData: BattleStateDTO,
@@ -60,8 +63,8 @@ export async function preloadBattleAssets(
     // Dispara carregamento e decodificação paralela de treinadores + lutadores ativos + retratos FireRed/Emerald
     const assetLoads = Promise.all([
       sharedPixelAssets.preloadTrainerSheets(),
-      sharedPixelAssets.preloadPokemonAsync(playerDex, playerColor),
-      sharedPixelAssets.preloadPokemonAsync(oppDex, oppColor),
+      sharedPixelAssets.preloadPokemonAsync(playerDex, playerColor, activePlayer.species.sprite_front_url),
+      sharedPixelAssets.preloadPokemonAsync(oppDex, oppColor, activeOpp.species.sprite_front_url),
       preloadPokemonDisplaySprite(playerDex, {
         preferAnimated: false,
         fallbackUrl: activePlayer.species.sprite_front_url,
@@ -79,6 +82,19 @@ export async function preloadBattleAssets(
     // Timeout de segurança (2.5s) para nunca travar a entrada caso a rede esteja offline/lenta
     await withTimeout(assetLoads, 2500);
   }
+
+  // Pré-aquece os tintes de golpes com afterimage do Pokémon ativo (evita criar OffscreenCanvas no meio da luta)
+  const moveColors: string[] = [playerColor];
+  const moveState = ensurePokemonMoves(activePlayer);
+  for (const slot of moveState.equipped) {
+    if (!slot) continue;
+    const def = getMoveById(slot.moveId);
+    if (def) {
+      moveColors.push(resolveMoveVfx(def).palette.primary);
+    }
+  }
+  sharedPixelAssets.prewarmTints(playerDex, moveColors);
+  sharedPixelAssets.prewarmTints(oppDex, [oppColor]);
 
   // Reserva da equipe e oponentes adicionais carregam de forma escalonada e leve em segundo plano
   const benchEntries: Array<{ pokedexNumber: number; dashTintColor?: string }> = [];

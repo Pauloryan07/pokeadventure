@@ -10,6 +10,7 @@ import {
 import {
   AnimState,
   ArenaState,
+  ArenaTheme,
   AreaEffect,
   Fighter,
   GroundDecal,
@@ -28,7 +29,22 @@ const MAX_POKEMON_WIDTH = 58;
 const DECAL_DASH = [6, 5];
 const SLOW_DASH = [5, 4];
 const TELEGRAPH_DASH = [7, 5];
+const AIM_PHYS_DASH = [5, 4];
+const AIM_SPEC_DASH = [8, 6];
 const EMPTY_DASH: number[] = [];
+
+interface CrosshairPalette {
+  arm: string;
+  core: string;
+  outline: string;
+}
+
+// Paleta de alto contraste adaptada ao bioma da arena (sempre com contorno preto sólido 2px)
+const CROSSHAIR_PALETTE_BY_THEME: Record<ArenaTheme, CrosshairPalette> = {
+  GRASS: { arm: '#00E5FF', core: '#FFFFFF', outline: '#000000' },
+  ROUTE: { arm: '#00E5FF', core: '#FFFFFF', outline: '#000000' },
+  CAVE: { arm: '#FFFFFF', core: '#FFE600', outline: '#000000' },
+};
 
 type RenderSlotKind = 'TRAINER_PLAYER' | 'TRAINER_OPPONENT' | 'OBSTACLE' | 'FIGHTER_PLAYER' | 'FIGHTER_OPPONENT' | 'PROJECTILE';
 
@@ -155,13 +171,14 @@ export class ArenaRenderer {
     // 4. Y-Sorting 2.5D sem alocações por frame
     this.renderCount = 0;
 
-    const playerTrainerX = state.bounds.left - 44;
-    const playerTrainerY = state.bounds.top + state.bounds.height * 0.52;
+    const playerOnLeft = state.pvpLocalSide !== 'GUEST';
+    const playerTrainerX = playerOnLeft ? state.bounds.left - 44 : state.bounds.right + 56;
+    const playerTrainerY = state.bounds.top + state.bounds.height * (playerOnLeft ? 0.52 : 0.48);
     this.pushSlot('TRAINER_PLAYER', playerTrainerY, playerTrainerX, playerTrainerY, null, null, null);
 
-    if (state.opponentType === 'TRAINER') {
-      const oppTrainerX = state.bounds.right + 56;
-      const oppTrainerY = state.bounds.top + state.bounds.height * 0.48;
+    if (state.opponentType === 'TRAINER' || state.opponentType === 'PVP') {
+      const oppTrainerX = playerOnLeft ? state.bounds.right + 56 : state.bounds.left - 44;
+      const oppTrainerY = state.bounds.top + state.bounds.height * (playerOnLeft ? 0.48 : 0.52);
       this.pushSlot('TRAINER_OPPONENT', oppTrainerY, oppTrainerX, oppTrainerY, null, null, null);
     }
 
@@ -190,19 +207,19 @@ export class ArenaRenderer {
       const slot = this.renderPool[i];
       switch (slot.kind) {
         case 'TRAINER_PLAYER':
-          this.drawTrainer(ctx, slot.x, slot.y, 'PLAYER', state.elapsed, state.playerTrainerReact);
+          this.drawTrainer(ctx, slot.x, slot.y, 'PLAYER', playerOnLeft, state.elapsed, state.playerTrainerReact);
           break;
         case 'TRAINER_OPPONENT':
-          this.drawTrainer(ctx, slot.x, slot.y, 'OPPONENT', state.elapsed, state.opponentTrainerReact);
+          this.drawTrainer(ctx, slot.x, slot.y, 'OPPONENT', !playerOnLeft, state.elapsed, state.opponentTrainerReact);
           break;
         case 'OBSTACLE':
           this.drawObstacle(ctx, slot.obstacle!, state);
           break;
         case 'FIGHTER_PLAYER':
-          this.drawFighter(ctx, slot.fighter!, true, state.mouseWorld, state.playerSwitchAnim);
+          this.drawFighter(ctx, slot.fighter!, true, state.mouseWorld, state.playerSwitchAnim, playerOnLeft);
           break;
         case 'FIGHTER_OPPONENT':
-          this.drawFighter(ctx, slot.fighter!, false, state.mouseWorld, state.opponentSwitchAnim);
+          this.drawFighter(ctx, slot.fighter!, false, state.mouseWorld, state.opponentSwitchAnim, !playerOnLeft);
           break;
         case 'PROJECTILE':
           if (vfx) {
@@ -235,12 +252,13 @@ export class ArenaRenderer {
       this.drawCountdown(ctx, state.countdownTimer, w, h);
     }
 
-    if (state.status === 'ONGOING') {
-      this.drawCrosshair(ctx, state.mouseWorld.x, state.mouseWorld.y);
-    }
-
     if (hasShake) {
       ctx.restore();
+    }
+
+    // Última camada absoluta: cursor de alto contraste sempre acima de sprites, árvores, VFX e HUD do canvas
+    if (state.status === 'ONGOING') {
+      this.drawCrosshair(ctx, state.mouseWorld.x, state.mouseWorld.y, state.theme);
     }
   }
 
@@ -291,6 +309,7 @@ export class ArenaRenderer {
     x: number,
     y: number,
     side: 'PLAYER' | 'OPPONENT',
+    isLeftSide: boolean,
     elapsed: number,
     react: { state: TrainerReactState; timer: number }
   ): void {
@@ -318,12 +337,12 @@ export class ArenaRenderer {
 
     if (react.state === 'COMMAND' && react.timer > 0) {
       const p = Math.sin((react.timer / 0.32) * Math.PI);
-      rx = (side === 'PLAYER' ? 1 : -1) * p * 5;
+      rx = (isLeftSide ? 1 : -1) * p * 5;
       ry -= p * 4;
       scaleY = 1 + p * 0.06;
     } else if (react.state === 'FLINCH' && react.timer > 0) {
       const p = react.timer / 0.28;
-      rx = (side === 'PLAYER' ? -1 : 1) * p * 4 + Math.sin(elapsed * 65) * 2 * p;
+      rx = (isLeftSide ? -1 : 1) * p * 4 + Math.sin(elapsed * 65) * 2 * p;
       scaleY = 0.93;
       scaleX = 1.06;
     }
@@ -332,7 +351,7 @@ export class ArenaRenderer {
     const drawH = 56;
     ctx.save();
     ctx.translate(x + rx, y + 6 + ry);
-    ctx.scale((side === 'PLAYER' ? -1 : 1) * scaleX, scaleY);
+    ctx.scale((isLeftSide ? -1 : 1) * scaleX, scaleY);
     ctx.drawImage(sheet, 32, 0, 16, 32, -drawW * 0.5, -drawH, drawW, drawH);
     ctx.restore();
   }
@@ -453,7 +472,8 @@ export class ArenaRenderer {
     fighter: Fighter,
     isPlayer: boolean,
     mouseWorld: { x: number; y: number },
-    switchAnim: SwitchTransition | null
+    switchAnim: SwitchTransition | null,
+    isOnLeftSide: boolean
   ): void {
     const pokedexId = fighter.pokemon.species.pokedex_number;
     const dirPack = this.pixelAssets.getDirectionalPokemon(pokedexId);
@@ -718,7 +738,7 @@ export class ArenaRenderer {
 
     // 4b. Efeito visual de Pokébola (flash vermelho de recolhimento / Pokébola abrindo com flash branco/vermelho)
     if (switchAnim) {
-      this.drawSwitchPokeballFx(ctx, fighter, switchAnim);
+      this.drawSwitchPokeballFx(ctx, fighter, switchAnim, isOnLeftSide);
     }
 
     // 5. Mini barra de HP acima do Pokémon (com rastro de dano)
@@ -771,7 +791,8 @@ export class ArenaRenderer {
   private drawSwitchPokeballFx(
     ctx: CanvasRenderingContext2D,
     fighter: Fighter,
-    sw: SwitchTransition
+    sw: SwitchTransition,
+    isOnLeftSide: boolean
   ): void {
     const cx = fighter.x;
     const cy = fighter.y - 16;
@@ -801,7 +822,7 @@ export class ArenaRenderer {
       ctx.lineWidth = Math.max(2, (1 - p) * 9);
       ctx.beginPath();
       ctx.moveTo(cx, fighter.y + 4);
-      ctx.lineTo(cx + (sw.side === 'PLAYER' ? -24 : 24) * p, cy - 28 * p);
+      ctx.lineTo(cx + (isOnLeftSide ? -24 : 24) * p, cy - 28 * p);
       ctx.stroke();
 
       ctx.restore();
@@ -1039,7 +1060,7 @@ export class ArenaRenderer {
       ctx.globalAlpha = isHighlighted ? 0.72 : 0.34;
       ctx.strokeStyle = accent;
       ctx.lineWidth = isHighlighted ? 2.5 : 1.5;
-      ctx.setLineDash([5, 4]);
+      ctx.setLineDash(AIM_PHYS_DASH);
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, angle - spread * 0.5, angle + spread * 0.5);
       ctx.stroke();
@@ -1067,7 +1088,7 @@ export class ArenaRenderer {
       ctx.globalAlpha = isHighlighted ? 0.65 : 0.28;
       ctx.strokeStyle = accent;
       ctx.lineWidth = isHighlighted ? 2.2 : 1.5;
-      ctx.setLineDash([8, 6]);
+      ctx.setLineDash(AIM_SPEC_DASH);
       ctx.beginPath();
       ctx.moveTo(p.x + Math.cos(angle) * (p.radius + 8), p.y + Math.sin(angle) * (p.radius + 8));
       ctx.lineTo(endX, endY);
@@ -1271,21 +1292,39 @@ export class ArenaRenderer {
     ctx.restore();
   }
 
-  private drawCrosshair(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-    ctx.fillStyle = '#0e1715';
-    ctx.fillRect(x - 13, y - 2, 9, 4);
-    ctx.fillRect(x + 5, y - 2, 9, 4);
-    ctx.fillRect(x - 2, y - 13, 4, 9);
-    ctx.fillRect(x - 2, y + 5, 4, 9);
+  private drawCrosshair(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    theme: ArenaTheme
+  ): void {
+    const pal = CROSSHAIR_PALETTE_BY_THEME[theme] ?? CROSSHAIR_PALETTE_BY_THEME.GRASS;
+    const cx = Math.round(x);
+    const cy = Math.round(y);
 
-    ctx.fillStyle = '#e5c158';
-    ctx.fillRect(x - 12, y - 1, 7, 2);
-    ctx.fillRect(x + 6, y - 1, 7, 2);
-    ctx.fillRect(x - 1, y - 12, 2, 7);
-    ctx.fillRect(x - 1, y + 6, 2, 7);
+    ctx.save();
+    ctx.globalAlpha = 1;
 
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(x - 1, y - 1, 2, 2);
+    // Contorno preto sólido de 2px em torno de todas as hastes e do ponto central
+    ctx.fillStyle = pal.outline;
+    ctx.fillRect(cx - 16, cy - 3, 10, 6);
+    ctx.fillRect(cx + 6, cy - 3, 10, 6);
+    ctx.fillRect(cx - 3, cy - 16, 6, 10);
+    ctx.fillRect(cx - 3, cy + 6, 6, 10);
+    ctx.fillRect(cx - 3, cy - 3, 6, 6);
+
+    // Hastes externas de alto contraste adaptadas ao bioma (#00E5FF ou #FFFFFF)
+    ctx.fillStyle = pal.arm;
+    ctx.fillRect(cx - 14, cy - 1, 6, 2);
+    ctx.fillRect(cx + 8, cy - 1, 6, 2);
+    ctx.fillRect(cx - 1, cy - 14, 2, 6);
+    ctx.fillRect(cx - 1, cy + 8, 2, 6);
+
+    // Núcleo central de precisão (#FFFFFF ou #FFE600)
+    ctx.fillStyle = pal.core;
+    ctx.fillRect(cx - 1, cy - 1, 2, 2);
+
+    ctx.restore();
   }
 
   private roundRect(

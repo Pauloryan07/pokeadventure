@@ -338,7 +338,9 @@ export class PixelArtAssets {
   private directionalCache = new Map<number, DirectionalPokemonPack>();
   private directionalPromises = new Map<number, Promise<void>>();
   private animatedPokemonCache = new Map<number, SpriteAsset>();
+  private animatedPokemonPromises = new Map<number, Promise<void>>();
   private staticSpriteCache = new Map<string, SpriteAsset>();
+  private staticSpritePromises = new Map<string, Promise<void>>();
   private tintedAtlasCache = new WeakMap<DrawableImage, Map<string, OffscreenSurface>>();
 
   public preloadTrainerSheets(): Promise<void> {
@@ -418,16 +420,50 @@ export class PixelArtAssets {
 
   public hasReadyPokemon(pokedexNumber: number): boolean {
     const pack = this.directionalCache.get(pokedexNumber);
-    return Boolean(pack && pack.status !== 'loading');
+    if (!pack || pack.status === 'loading') return false;
+    if (pack.status === 'ready') return true;
+    const anim = this.animatedPokemonCache.get(pokedexNumber);
+    if (anim && anim.status === 'ready') return true;
+    if (anim && anim.status === 'loading') return false;
+    const frontUrl = this.getCleanPixelSpriteUrl(pokedexNumber, false, '');
+    const stat = frontUrl ? this.staticSpriteCache.get(frontUrl) : undefined;
+    return Boolean(stat && stat.status !== 'loading');
+  }
+
+  /**
+   * Pré-aquece os atlases tingidos (cor do Dash + flash vermelho de Pokébola + cores extras de golpes)
+   * em qualquer folha pronta (direcional ou fallback), evitando criação de OffscreenCanvas em combate.
+   */
+  public prewarmTints(pokedexNumber: number, colors: string[]): void {
+    const sheets: DrawableImage[] = [];
+    const pack = this.directionalCache.get(pokedexNumber);
+    if (pack?.status === 'ready') {
+      const walkSheet = pack.clips.walk?.sheet ?? pack.clips.idle?.sheet;
+      if (walkSheet) sheets.push(walkSheet);
+      if (pack.clips.idle?.sheet && pack.clips.idle.sheet !== walkSheet) sheets.push(pack.clips.idle.sheet);
+      if (pack.clips.attack?.sheet && pack.clips.attack.sheet !== walkSheet) sheets.push(pack.clips.attack.sheet);
+    } else {
+      const anim = this.animatedPokemonCache.get(pokedexNumber);
+      if (anim?.status === 'ready' && anim.sheet) sheets.push(anim.sheet);
+    }
+
+    for (const sheet of sheets) {
+      this.getTintedAtlas(sheet, '#ef4444');
+      for (const color of colors) {
+        if (color) this.getTintedAtlas(sheet, color);
+      }
+    }
   }
 
   /**
    * Pré-carrega e decodifica o pacote Top-Down 3/4 de um Pokémon antes de iniciar a luta.
-   * Também pré-aquece a silhueta tingida de Dash para eliminar travamento no primeiro Dash!
+   * Caso não haja pacote direcional, pré-carrega os fallbacks animado/estático.
+   * Também pré-aquece a silhueta tingida de Dash e flash de Pokébola para eliminar travamento no primeiro Dash!
    */
   public async preloadPokemonAsync(
     pokedexNumber: number,
-    dashTintColor?: string
+    dashTintColor?: string,
+    fallbackUrl?: string
   ): Promise<void> {
     if (pokedexNumber <= 0) return;
 
@@ -438,12 +474,27 @@ export class PixelArtAssets {
     }
 
     const pack = this.directionalCache.get(pokedexNumber);
-    if (pack?.status === 'ready' && dashTintColor) {
-      const walkSheet = pack.clips.walk?.sheet ?? pack.clips.idle?.sheet;
-      if (walkSheet) {
-        this.getTintedAtlas(walkSheet, dashTintColor);
+    if (pack?.status === 'missing') {
+      this.getAnimatedPokemon(pokedexNumber);
+      const animPending = this.animatedPokemonPromises.get(pokedexNumber);
+      if (animPending) await animPending;
+
+      const anim = this.animatedPokemonCache.get(pokedexNumber);
+      if (!anim || anim.status === 'missing') {
+        const cleanFront = this.getCleanPixelSpriteUrl(pokedexNumber, false, fallbackUrl ?? '');
+        const cleanBack = this.getCleanPixelSpriteUrl(pokedexNumber, true, fallbackUrl ?? '');
+        const promises: Promise<void>[] = [];
+        for (const url of [cleanFront, cleanBack]) {
+          if (!url) continue;
+          this.getTrimmedStaticSprite(url);
+          const p = this.staticSpritePromises.get(url);
+          if (p) promises.push(p);
+        }
+        if (promises.length > 0) await Promise.all(promises);
       }
     }
+
+    this.prewarmTints(pokedexNumber, dashTintColor ? [dashTintColor] : []);
   }
 
   /**
@@ -581,7 +632,7 @@ export class PixelArtAssets {
     asset = { status: 'loading', sheet: null, flashSheet: null, frames: [], aspectRatio: 1 };
     this.animatedPokemonCache.set(pokedexNumber, asset);
 
-    void (async () => {
+    const promise = (async () => {
       try {
         const img = await loadDecodedImage(`/assets/pokemon/animated/${pokedexNumber}.png`, false);
         const imgW = img.naturalWidth;
@@ -627,9 +678,12 @@ export class PixelArtAssets {
         asset!.status = 'ready';
       } catch {
         asset!.status = 'missing';
+      } finally {
+        this.animatedPokemonPromises.delete(pokedexNumber);
       }
     })();
 
+    this.animatedPokemonPromises.set(pokedexNumber, promise);
     return asset;
   }
 
@@ -643,7 +697,7 @@ export class PixelArtAssets {
     asset = { status: 'loading', sheet: null, flashSheet: null, frames: [], aspectRatio: 1 };
     this.staticSpriteCache.set(url, asset);
 
-    void (async () => {
+    const promise = (async () => {
       try {
         let img: HTMLImageElement;
         try {
@@ -698,9 +752,12 @@ export class PixelArtAssets {
         asset!.status = 'ready';
       } catch {
         asset!.status = 'missing';
+      } finally {
+        this.staticSpritePromises.delete(url);
       }
     })();
 
+    this.staticSpritePromises.set(url, promise);
     return asset;
   }
 

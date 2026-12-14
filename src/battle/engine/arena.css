@@ -369,6 +369,7 @@
 }
 .th-mode-chip--wild { background: #15803d; color: #dcfce7; }
 .th-mode-chip--trainer { background: #be123c; color: #ffe4e6; }
+.th-mode-chip--pvp { background: #0284c7; color: #e0f2fe; }
 
 .th-clock-num {
   font-size: 11px;

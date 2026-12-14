@@ -66,6 +66,11 @@
                 <img id="hud-trainer-avatar" class="trainer-avatar" alt="Foto de perfil" hidden />
                 <span><strong id="hud-trainer-name">Jogador</strong><small id="hud-trainer-level">Nível 1</small><i class="hud-xp"><b></b></i></span>
               </button>
+              <button id="pvp-hud-button" class="pvp-hud-launcher is-offline" type="button" title="Abrir Batalha PvP" aria-label="Abrir Batalha PvP">
+                <span class="pvp-hud-launcher-icon" aria-hidden="true">⚔</span>
+                <span>PvP</span>
+                <span id="pvp-hud-online-badge" class="pvp-hud-launcher-badge">Offline</span>
+              </button>
               <section id="pokecell" class="pokecell" aria-label="PokéCell">
                 <button id="pokecell-launcher" class="pokecell-launcher" type="button" aria-expanded="false" aria-controls="pokecell-device">
                   <span class="pokecell-phone-icon" aria-hidden="true"><i></i></span>
@@ -105,6 +110,7 @@
                     <button type="button" data-pookpe-open title="Pookpe"><span aria-hidden="true">◇</span>Pookpe</button>
                     <button type="button" data-pokeimoveis-open title="PokeImóveis"><span aria-hidden="true">⌂</span>PokeImóveis</button>
                     <button type="button" data-pokebank-open title="Pokebank"><span aria-hidden="true">₽</span>Pokebank</button>
+                    <button type="button" data-pvp-open title="Batalha PvP"><span aria-hidden="true">⚔</span>PvP Arena</button>
                   </nav>
                   <section id="pokebank-screen" class="pokebank-screen" aria-label="Pokebank" hidden>
                     <header class="pokebank-appbar">
@@ -196,6 +202,28 @@
                   <aside id="pokeimoveis-detail" class="pookpe-detail bag-detail" aria-live="polite"></aside>
                 </div>
                 <button id="pokeimoveis-back" class="pookpe-close" type="button" aria-label="Voltar ao PokéCell" title="Voltar ao PokéCell">×</button>
+              </div>
+            </section>
+
+            <section id="pokemart-screen" class="pookpe-screen pokemart-screen" aria-label="PokéMart" hidden>
+              <div class="pookpe-panel pokemart-panel">
+                <div class="pookpe-layout">
+                  <section class="pookpe-main" aria-label="Produtos do PokéMart">
+                    <header class="pookpe-toolbar bag-top pokemart-toolbar">
+                      <div class="pookpe-wallet bag-money"><span>SALDO DO TREINADOR</span><strong id="pokemart-money-value">₽ 0</strong></div>
+                      <nav class="pookpe-tabs bag-pockets" aria-label="Categorias da loja">
+                        <button type="button" data-pokemart-category="ALL" aria-pressed="true"><span class="pookpe-tab-icon"><img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/dowsing-machine.png" alt="" /></span><span>TUDO</span></button>
+                        <button type="button" data-pokemart-category="POKEBALL" aria-pressed="false"><span class="pookpe-tab-icon"><img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/poke-ball.png" alt="" /></span><span>POKÉ BOLAS</span></button>
+                        <button type="button" data-pokemart-category="POTION" aria-pressed="false"><span class="pookpe-tab-icon"><img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/potion.png" alt="" /></span><span>POÇÕES</span></button>
+                        <button type="button" data-pokemart-category="STATUS" aria-pressed="false"><span class="pookpe-tab-icon"><img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/repel.png" alt="" /></span><span>CAMPO</span></button>
+                      </nav>
+                    </header>
+                    <p id="pokemart-status" class="pookpe-status" role="status" aria-live="polite"></p>
+                    <div id="pokemart-content" class="pookpe-content pokemart-content"></div>
+                  </section>
+                  <aside id="pokemart-detail" class="pookpe-detail bag-detail" aria-live="polite"></aside>
+                </div>
+                <button id="pokemart-close" class="pookpe-close" type="button" aria-label="Sair do PokéMart" title="Sair do PokéMart">×</button>
               </div>
             </section>
 

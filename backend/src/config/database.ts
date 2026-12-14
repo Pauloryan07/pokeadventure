@@ -12,15 +12,20 @@ let dbInstance: Database | null = null;
 let initPromise: Promise<Database> | null = null;
 
 function resolveCertPath(rawCertPath: string): string | null {
+  const fileName = path.basename(rawCertPath);
   const candidates = path.isAbsolute(rawCertPath)
     ? [rawCertPath]
-    : [
-        path.resolve(env.backendRoot, rawCertPath),
-        path.resolve(process.cwd(), rawCertPath),
-        path.resolve(env.backendRoot, '..', rawCertPath),
-      ];
+    : Array.from(
+        new Set([
+          path.resolve(env.backendRoot, rawCertPath),
+          path.resolve(env.backendRoot, 'certs', fileName),
+          path.resolve(env.backendRoot, '..', rawCertPath),
+          path.resolve(env.backendRoot, '..', 'certs', fileName),
+          path.resolve(process.cwd(), rawCertPath),
+        ])
+      );
   for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
       return candidate;
     }
   }
@@ -55,13 +60,15 @@ function createPostgresPool(rawDatabaseUrl: string): Pool {
           rejectUnauthorized: sslMode !== 'no-verify',
         };
         console.log(`[DB] SSL PostgreSQL configurado com certificado CA: ${resolvedCert}`);
-      } else if (sslMode === 'verify-full' || sslMode === 'verify-ca') {
-        throw new Error(
-          `[DB] Certificado SSL não encontrado (${certTarget}). Coloque o arquivo prod-ca-2021.crt em "${path.resolve(env.backendRoot, 'prod-ca-2021.crt')}" ou ajuste sslrootcert na DATABASE_URL.`
-        );
-      } else if (sslMode === 'require' || isSupabase) {
+      } else {
+        const isProduction = (process.env.NODE_ENV || '').toLowerCase() === 'production';
+        if (isProduction && (sslMode === 'verify-full' || sslMode === 'verify-ca')) {
+          throw new Error(
+            `[DB] Certificado SSL não encontrado (${certTarget}). Coloque o arquivo prod-ca-2021.crt em "${path.resolve(env.backendRoot, 'prod-ca-2021.crt')}" ou ajuste sslrootcert na DATABASE_URL.`
+          );
+        }
         console.warn(
-          `[DB] Certificado ${certTarget} não encontrado; conectando ao Supabase com SSL (rejectUnauthorized: false).`
+          `[DB] Certificado CA local não encontrado (${certTarget}); rodando sem certificado CA local com SSL fallback (rejectUnauthorized: false). Para validação estrita, coloque o certificado em "${path.resolve(env.backendRoot, 'prod-ca-2021.crt')}" ou "${path.resolve(env.backendRoot, 'certs', path.basename(certTarget))}".`
         );
         ssl = { rejectUnauthorized: false };
       }
@@ -79,6 +86,9 @@ function createPostgresPool(rawDatabaseUrl: string): Pool {
   return new Pool({
     connectionString,
     ssl,
+    max: 10,
+    connectionTimeoutMillis: 8_000,
+    idleTimeoutMillis: 30_000,
   });
 }
 
@@ -182,7 +192,9 @@ export function queryAll<T = Record<string, unknown>>(
   sql: string,
   params: SqlValue[] = []
 ): Promise<T[]> {
-  return withDatabaseLock(() => queryAllOn<T>(sql, params));
+  return postgresPool
+    ? queryAllOn<T>(sql, params)
+    : withDatabaseLock(() => queryAllOn<T>(sql, params));
 }
 
 export async function queryOne<T = Record<string, unknown>>(
@@ -224,7 +236,9 @@ async function executeOn(
 }
 
 export function execute(sql: string, params: SqlValue[] = []): Promise<{ insertId: number; changes: number }> {
-  return withDatabaseLock(() => executeOn(sql, params));
+  return postgresPool
+    ? executeOn(sql, params)
+    : withDatabaseLock(() => executeOn(sql, params));
 }
 
 export interface DatabaseTransaction {
@@ -234,7 +248,7 @@ export interface DatabaseTransaction {
 }
 
 export function withTransaction<T>(operation: (transaction: DatabaseTransaction) => Promise<T>): Promise<T> {
-  return withDatabaseLock(async () => {
+  const runTransaction = async () => {
     const client = postgresPool ? await postgresPool.connect() : undefined;
     const sqlite = postgresPool ? undefined : await getDatabase();
     const transaction: DatabaseTransaction = {
@@ -262,7 +276,9 @@ export function withTransaction<T>(operation: (transaction: DatabaseTransaction)
     } finally {
       client?.release();
     }
-  });
+  };
+
+  return postgresPool ? runTransaction() : withDatabaseLock(runTransaction);
 }
 
 export async function execScript(sql: string): Promise<void> {
