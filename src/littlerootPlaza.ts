@@ -60,7 +60,21 @@ const BRIDGE_WIDTH = 5;
 const BRIDGE_TOP = 7;
 const BRIDGE_BOTTOM = 14;
 
-const isRiverCell = (y: number) => y >= RIVER_TOP && y < RIVER_BOTTOM;
+function riverBoundsAtPixel(x: number, mapPixelWidth: number, seed: number) {
+  const progress = (x / mapPixelWidth) * Math.PI * 2;
+  const phase = (seed % 31) * 0.08;
+  const center = Math.sin(progress * 1.35 + phase) * 7 + Math.sin(progress * 3.1 - phase) * 3;
+  const width = Math.sin(progress * 1.1 + phase + 2.2) * 4 + Math.sin(progress * 2.7 + phase) * 2;
+  return {
+    top: Math.round(RIVER_TOP * 16 + center - width),
+    bottom: Math.round(RIVER_BOTTOM * 16 + center + width),
+  };
+}
+
+const isRiverCell = (x: number, y: number, mapWidth: number, seed: number) => {
+  const bounds = riverBoundsAtPixel(x * 16 + 8, mapWidth * 16, seed);
+  return (y + 1) * 16 > bounds.top && y * 16 < bounds.bottom;
+};
 
 function groupFenceRuns(props: Prop[]): { x: number; y: number; length: number }[] {
   const rows = new Map<number, number[]>();
@@ -144,7 +158,9 @@ export function prepareStartingMap(
 
   const buildings = isTown ? [...HOMES, LAB] : [];
   const props = isTown ? TOWN_PROPS : ROUTE_PROPS;
-  const trees = forest(location, width, height);
+  const trees = forest(location, width, height).filter((tree) =>
+    isTown || tree.y < RIVER_TOP - 1 || tree.y >= RIVER_BOTTOM + 2,
+  );
   const details = layers.find((layer) => layer.layer.name === '2');
   const buildingTiles: (Cell & { index: number })[] = [];
   const block = (x: number, y: number) => {
@@ -175,11 +191,13 @@ export function prepareStartingMap(
   for (const { x, y, kind } of props) if (kind !== 'flowers') block(x, y);
 
   if (!isTown) {
-    for (let y = RIVER_TOP; y < RIVER_BOTTOM; y++) {
+    for (let y = RIVER_TOP - 1; y <= RIVER_BOTTOM; y++) {
       for (let x = 0; x < width; x++) {
         const tile = collision.getTileAt(x, y);
         const onBridge = x >= BRIDGE_LEFT && x < BRIDGE_LEFT + BRIDGE_WIDTH;
-        if (onBridge) {
+        if (!isRiverCell(x, y, width, seed)) {
+          if (tile?.index === 2) collision.removeTileAt(x, y, true, false);
+        } else if (onBridge) {
           if (tile?.index === 2) collision.removeTileAt(x, y, true, false);
         } else if (tile?.index !== 1) {
           collision.putTileAt(2, x, y, false);
@@ -194,7 +212,7 @@ export function prepareStartingMap(
     for (const area of ROUTE_GRASS) {
       for (let y = area.y; y < area.y + area.height; y++) {
         for (let x = area.x; x < area.x + area.width; x++) {
-          if (!isRiverCell(y) && collision.getTileAt(x, y)?.index !== 1) {
+          if (!isRiverCell(x, y, width, seed) && collision.getTileAt(x, y)?.index !== 1) {
             tallGrassCells.add(`${x},${y}`);
           }
         }
@@ -224,15 +242,15 @@ export function prepareStartingMap(
     art.push(pixelImage(scene, `ow-${location}-${key}`, 0, 0, width * 16, height * 16, scale, depth, paint));
   };
 
-  addLayer('ground', 0, (ctx) => {
+  // A chave separada evita reutilizar a textura antiga da rota no cache do Phaser.
+  addLayer(isTown ? 'ground' : 'ground-riverbed', 0, (ctx) => {
     // Terreno orgânico dithered (idêntico à arena de batalha)
     paintOrganicBaseGround(ctx, width, height, theme, seed, undefined, canopyShade);
 
     // Trilhas e praça de terra com bordas arredondadas e dithering orgânico
     if (isTown) drawTownPaths(ctx, theme, seed);
     else drawTrail(ctx, [[0, 9.5], [4, 9.5], [8, 8.5], [11, 8.5], [16, 11.5], [20, 11.5]], 24, theme, seed);
-    if (!isTown) drawRouteRiver(ctx, width, seed);
-
+    if (!isTown) drawRouteRiverBanks(ctx, width * 16, seed);
     // Sombras de contato suaves sob casas e laboratório
     for (const area of buildings) {
       ctx.fillStyle = 'rgba(10, 26, 14, 0.30)';
@@ -286,6 +304,7 @@ export function prepareStartingMap(
   });
 
   if (!isTown) {
+    art.push(routeRiverFlowSprite(scene, width * 16, tileSize / 16, (RIVER_TOP - 1) * tileSize, seed));
     art.push(pixelImage(scene, 'ow-route101-river-bridge', BRIDGE_LEFT * tileSize, BRIDGE_TOP * tileSize,
       BRIDGE_WIDTH * 16, (BRIDGE_BOTTOM - BRIDGE_TOP) * 16, scale, 2.5, drawRouteBridge));
   }
@@ -450,49 +469,80 @@ function drawTownPaths(ctx: CanvasRenderingContext2D, theme: ArenaTheme, seed: n
   paintOrganicDirtMask(ctx, mask, width, height, theme, seed + 29, false);
 }
 
-function drawRouteRiver(ctx: CanvasRenderingContext2D, width: number, seed: number) {
-  const waterTop = RIVER_TOP * 16;
-  const waterBottom = RIVER_BOTTOM * 16;
-  const colors = {
-    shore: '#a68b52',
-    sand: '#d6b678',
-    deep: '#206d9e',
-    mid: '#2b87bc',
-    light: '#3ca3d6',
-    foam: '#7ad5f5',
-  };
-
-  for (let x = 0; x < width; x++) {
-    const top = waterTop + Math.round((valueNoise(x * 0.045, 0.31, seed + 107) - 0.5) * 8);
-    const bottom = waterBottom + Math.round((valueNoise(x * 0.045, 8.73, seed + 211) - 0.5) * 8);
-
-    ctx.fillStyle = colors.shore;
-    ctx.fillRect(x, top - 2, 1, 1);
-    ctx.fillRect(x, bottom + 1, 1, 1);
-    ctx.fillStyle = colors.sand;
-    ctx.fillRect(x, top - 1, 1, 1);
-    ctx.fillRect(x, bottom, 1, 1);
-
-    for (let y = top; y < bottom; y++) {
-      const edge = Math.min(y - top, bottom - y - 1);
-      const current = Math.sin(x * 0.13 + Math.sin(y * 0.07 + seed) * 1.6) * 0.5 + 0.5;
-      const grain = hash2d(x >> 1, y >> 1, seed + 307);
-      ctx.fillStyle = edge < 3
-        ? current > 0.55 ? colors.light : colors.mid
-        : current > 0.82 && grain > 0.52 ? colors.foam
-        : current > 0.57 || grain > 0.78 ? colors.light
-        : current > 0.28 ? colors.mid
-        : colors.deep;
-      ctx.fillRect(x, y, 1, 1);
+function routeRiverFlowSprite(
+  scene: Phaser.Scene,
+  width: number,
+  scale: number,
+  y: number,
+  seed: number,
+): Phaser.GameObjects.Sprite {
+  const frameHeight = (RIVER_BOTTOM - RIVER_TOP + 2) * 16;
+  const frameCount = 8;
+  const textureKey = `ow-route101-native-river-frames-${width}`;
+  const animationKey = 'ow-route101-native-river-flow';
+  if (!scene.textures.exists(textureKey)) {
+    const texture = scene.textures.createCanvas(textureKey, width, frameHeight * frameCount);
+    if (!texture) throw new Error('Não foi possível criar os quadros do rio.');
+    const ctx = texture.getContext();
+    ctx.imageSmoothingEnabled = false;
+    const atlas = scene.textures.get('hoenn-overworld').getSourceImage() as HTMLImageElement;
+    for (let frame = 0; frame < frameCount; frame++) {
+      const tileId = 2374 + frame;
+      const sourceX = 2 + (tileId % 113) * 18;
+      const sourceY = 2 + Math.floor(tileId / 113) * 18;
+      const targetY = frame * frameHeight;
+      ctx.save();
+      ctx.beginPath();
+      for (let x = 0; x <= width; x++) {
+        const bounds = riverBoundsAtPixel(x % width, width, seed);
+        const top = bounds.top - (RIVER_TOP - 1) * 16;
+        if (x === 0) ctx.moveTo(x, targetY + top);
+        else ctx.lineTo(x, targetY + top);
+      }
+      for (let x = width; x >= 0; x--) {
+        const bounds = riverBoundsAtPixel(x % width, width, seed);
+        ctx.lineTo(x, targetY + bounds.bottom - (RIVER_TOP - 1) * 16);
+      }
+      ctx.closePath();
+      ctx.clip();
+      for (let y = 0; y < frameHeight / 16; y++) {
+        for (let x = 0; x < width / 16; x++) {
+          ctx.drawImage(atlas, sourceX, sourceY, 16, 16, x * 16, targetY + y * 16, 16, 16);
+        }
+      }
+      ctx.restore();
+      texture.add(`water-${frame}`, 0, 0, targetY, width, frameHeight);
     }
+    texture.refresh();
   }
 
-  // Riscas curtas e quebradas dão direção à corrente sem deixar a água listrada.
-  for (let x = 8; x < width - 6; x += 13) {
-    if (hash2d(x, 3, seed + 401) < 0.36) continue;
-    const y = waterTop + 9 + Math.floor(hash2d(x, 7, seed + 419) * (waterBottom - waterTop - 18));
-    ctx.fillStyle = colors.foam;
-    ctx.fillRect(x, y, 2 + Math.floor(hash2d(x, 9, seed + 431) * 3), 1);
+  if (!scene.anims.exists(animationKey)) {
+    scene.anims.create({
+      key: animationKey,
+      frames: Array.from({ length: frameCount }, (_, frame) => ({ key: textureKey, frame: `water-${frame}` })),
+      frameRate: 6,
+      repeat: -1,
+    });
+  }
+  return scene.add.sprite(0, y, textureKey, 'water-0')
+    .setOrigin(0)
+    .setScale(scale)
+    .setDepth(0.5)
+    .play(animationKey);
+}
+
+function drawRouteRiverBanks(ctx: CanvasRenderingContext2D, width: number, seed: number) {
+  const bank = '#806646';
+  const sand = '#d2ad6b';
+
+  for (let x = 0; x < width; x++) {
+    const { top, bottom } = riverBoundsAtPixel(x, width, seed);
+    ctx.fillStyle = bank;
+    ctx.fillRect(x, top - 2, 1, 1);
+    ctx.fillRect(x, bottom + 1, 1, 1);
+    ctx.fillStyle = sand;
+    ctx.fillRect(x, top - 1, 1, 1);
+    ctx.fillRect(x, bottom, 1, 1);
   }
 }
 
