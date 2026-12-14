@@ -287,7 +287,7 @@ export class BattleHud {
         : '';
 
     const oppPipsHtml =
-      snap.opponentType === 'TRAINER'
+      snap.opponentType === 'TRAINER' || snap.opponentType === 'PVP'
         ? `<div class="th-opp-pips">${snap.opponentTeam
             .map((m) => `<span class="th-opp-pip ${m.hp > 0 ? 'is-alive' : 'is-fainted'}"></span>`)
             .join('')}</div>`
@@ -441,6 +441,36 @@ export class BattleHud {
         `
         : '';
 
+    const isPvp = snap.opponentType === 'PVP';
+    const pvpOppName = snap.pvpOpponentName || o.pokemon.nickname;
+    const endBadgeText =
+      snap.status === 'PLAYER_WON'
+        ? isPvp
+          ? 'VITÓRIA PVP!'
+          : 'VITÓRIA NA ARENA!'
+        : snap.status === 'OPPONENT_WON'
+        ? isPvp
+          ? 'DERROTA PVP'
+          : 'DERROTA'
+        : 'FUGA CONCLUÍDA';
+
+    const endHeadlineText =
+      isPvp && snap.status === 'PLAYER_WON'
+        ? snap.pvpEndReason === 'DISCONNECT'
+          ? `Vitória por W.O.! ${esc(pvpOppName)} desconectou.`
+          : snap.pvpEndReason === 'FORFEIT'
+          ? `Vitória! ${esc(pvpOppName)} desistiu da batalha.`
+          : `Você venceu ${esc(pvpOppName)} na arena PvP!`
+        : isPvp && snap.status === 'OPPONENT_WON'
+        ? snap.pvpEndReason === 'FORFEIT'
+          ? 'Você desistiu da batalha PvP.'
+          : `${esc(pvpOppName)} venceu a batalha PvP.`
+        : snap.status === 'PLAYER_WON'
+        ? `Você derrotou ${esc(o.pokemon.nickname)}!`
+        : snap.status === 'OPPONENT_WON'
+        ? 'Sua equipe ficou sem energia.'
+        : 'Você recuou em segurança.';
+
     const endOverlayHtml = this.captureMode
       ? this.renderCaptureOverlay(snap)
       : snap.status !== 'ONGOING'
@@ -448,22 +478,10 @@ export class BattleHud {
           <div class="th-end-backdrop">
             <div class="th-end-plate">
               <div class="th-end-badge th-end-badge--${snap.status.toLowerCase()}">
-                ${
-                  snap.status === 'PLAYER_WON'
-                    ? 'VITÓRIA NA ARENA!'
-                    : snap.status === 'OPPONENT_WON'
-                    ? 'DERROTA'
-                    : 'FUGA CONCLUÍDA'
-                }
+                ${endBadgeText}
               </div>
-              <h3>${
-                snap.status === 'PLAYER_WON'
-                  ? `Você derrotou ${esc(o.pokemon.nickname)}!`
-                  : snap.status === 'OPPONENT_WON'
-                  ? 'Sua equipe ficou sem energia.'
-                  : 'Você recuou em segurança.'
-              }</h3>
-              <p>TEMPO: ${formatClock(snap.elapsedSeconds)} · RESULTADO SALVO</p>
+              <h3>${endHeadlineText}</h3>
+              <p>TEMPO: ${formatClock(snap.elapsedSeconds)} · ${isPvp ? 'BATALHA PVP CONCLUÍDA' : 'RESULTADO SALVO'}</p>
               ${expRewardsHtml}
               <div class="th-end-actions">
                 ${snap.status === 'PLAYER_WON' && snap.opponentType === 'WILD'
@@ -532,10 +550,10 @@ export class BattleHud {
           <div class="th-clock-wrap">
             <div class="th-clock-pill">
               <span class="th-mode-chip th-mode-chip--${snap.opponentType.toLowerCase()}">
-                ${snap.opponentType === 'WILD' ? 'SELVAGEM' : 'TREINADOR'}
+                ${snap.opponentType === 'WILD' ? 'SELVAGEM' : snap.opponentType === 'PVP' ? 'PVP ONLINE' : 'TREINADOR'}
               </span>
               <span class="th-clock-num" data-hud-ref="clock">${formatClock(snap.elapsedSeconds)}</span>
-              <button type="button" class="th-esc-btn" data-hud-action="flee" title="Fugir (ESC)">
+              <button type="button" class="th-esc-btn" data-hud-action="flee" title="${snap.opponentType === 'PVP' ? 'Desistir da batalha (ESC)' : 'Fugir (ESC)'}">
                 ESC
               </button>
             </div>
@@ -583,7 +601,7 @@ export class BattleHud {
 
       <!-- Rodapé: Barra de Habilidades Compacta (Dash + 4 Slots: Botão E, Botão D, Q, E) -->
       <div class="th-bottom-row">
-        <div class="ah-controls-hint">WASD / SETAS: Mover · ESPAÇO: Dash · Botão E / Botão D / Q / E: Ataques · ESC: Fugir</div>
+        <div class="ah-controls-hint">WASD / SETAS: Mover · ESPAÇO: Dash · Botão E / Botão D / Q / E: Ataques · ESC: ${snap.opponentType === 'PVP' ? 'Desistir' : 'Fugir'}</div>
         <div class="th-ability-dock">${abilitiesHtml}</div>
       </div>
 

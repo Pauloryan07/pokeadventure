@@ -262,6 +262,8 @@ export interface Projectile {
   vfxScale?: number;
   age?: number;
   trailAccum?: number;
+  /** Em PvP, projéteis remotos são renderizados visualmente enquanto o dano é confirmado por `pvp:damage`. */
+  visualOnly?: boolean;
 }
 
 export interface AreaEffect {
@@ -420,6 +422,8 @@ export interface ArenaHudSnapshot {
   expRewards?: ExpRewardSummary[];
   newlyUnlockedMoves?: Record<number, string[]>;
   pendingEvolutions?: PendingEvolution[];
+  pvpOpponentName?: string;
+  pvpEndReason?: 'KNOCKOUT' | 'FORFEIT' | 'DISCONNECT';
 }
 
 export interface ArenaState {
@@ -484,5 +488,8 @@ export interface ArenaState {
   defeatedOpponents: Array<{ opponentPokemonId: number; victorPlayerPokemonId: number }>;
   expRewards: ExpRewardSummary[];
   pendingEvolutions: PendingEvolution[];
+  pvpLocalSide?: 'HOST' | 'GUEST';
+  pvpOpponentName?: string;
+  pvpEndReason?: 'KNOCKOUT' | 'FORFEIT' | 'DISCONNECT';
   nextEntityId: number;
 }

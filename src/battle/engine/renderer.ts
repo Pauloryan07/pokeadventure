@@ -171,13 +171,14 @@ export class ArenaRenderer {
     // 4. Y-Sorting 2.5D sem alocações por frame
     this.renderCount = 0;
 
-    const playerTrainerX = state.bounds.left - 44;
-    const playerTrainerY = state.bounds.top + state.bounds.height * 0.52;
+    const playerOnLeft = state.pvpLocalSide !== 'GUEST';
+    const playerTrainerX = playerOnLeft ? state.bounds.left - 44 : state.bounds.right + 56;
+    const playerTrainerY = state.bounds.top + state.bounds.height * (playerOnLeft ? 0.52 : 0.48);
     this.pushSlot('TRAINER_PLAYER', playerTrainerY, playerTrainerX, playerTrainerY, null, null, null);
 
-    if (state.opponentType === 'TRAINER') {
-      const oppTrainerX = state.bounds.right + 56;
-      const oppTrainerY = state.bounds.top + state.bounds.height * 0.48;
+    if (state.opponentType === 'TRAINER' || state.opponentType === 'PVP') {
+      const oppTrainerX = playerOnLeft ? state.bounds.right + 56 : state.bounds.left - 44;
+      const oppTrainerY = state.bounds.top + state.bounds.height * (playerOnLeft ? 0.48 : 0.52);
       this.pushSlot('TRAINER_OPPONENT', oppTrainerY, oppTrainerX, oppTrainerY, null, null, null);
     }
 
@@ -206,19 +207,19 @@ export class ArenaRenderer {
       const slot = this.renderPool[i];
       switch (slot.kind) {
         case 'TRAINER_PLAYER':
-          this.drawTrainer(ctx, slot.x, slot.y, 'PLAYER', state.elapsed, state.playerTrainerReact);
+          this.drawTrainer(ctx, slot.x, slot.y, 'PLAYER', playerOnLeft, state.elapsed, state.playerTrainerReact);
           break;
         case 'TRAINER_OPPONENT':
-          this.drawTrainer(ctx, slot.x, slot.y, 'OPPONENT', state.elapsed, state.opponentTrainerReact);
+          this.drawTrainer(ctx, slot.x, slot.y, 'OPPONENT', !playerOnLeft, state.elapsed, state.opponentTrainerReact);
           break;
         case 'OBSTACLE':
           this.drawObstacle(ctx, slot.obstacle!, state);
           break;
         case 'FIGHTER_PLAYER':
-          this.drawFighter(ctx, slot.fighter!, true, state.mouseWorld, state.playerSwitchAnim);
+          this.drawFighter(ctx, slot.fighter!, true, state.mouseWorld, state.playerSwitchAnim, playerOnLeft);
           break;
         case 'FIGHTER_OPPONENT':
-          this.drawFighter(ctx, slot.fighter!, false, state.mouseWorld, state.opponentSwitchAnim);
+          this.drawFighter(ctx, slot.fighter!, false, state.mouseWorld, state.opponentSwitchAnim, !playerOnLeft);
           break;
         case 'PROJECTILE':
           if (vfx) {
@@ -308,6 +309,7 @@ export class ArenaRenderer {
     x: number,
     y: number,
     side: 'PLAYER' | 'OPPONENT',
+    isLeftSide: boolean,
     elapsed: number,
     react: { state: TrainerReactState; timer: number }
   ): void {
@@ -335,12 +337,12 @@ export class ArenaRenderer {
 
     if (react.state === 'COMMAND' && react.timer > 0) {
       const p = Math.sin((react.timer / 0.32) * Math.PI);
-      rx = (side === 'PLAYER' ? 1 : -1) * p * 5;
+      rx = (isLeftSide ? 1 : -1) * p * 5;
       ry -= p * 4;
       scaleY = 1 + p * 0.06;
     } else if (react.state === 'FLINCH' && react.timer > 0) {
       const p = react.timer / 0.28;
-      rx = (side === 'PLAYER' ? -1 : 1) * p * 4 + Math.sin(elapsed * 65) * 2 * p;
+      rx = (isLeftSide ? -1 : 1) * p * 4 + Math.sin(elapsed * 65) * 2 * p;
       scaleY = 0.93;
       scaleX = 1.06;
     }
@@ -349,7 +351,7 @@ export class ArenaRenderer {
     const drawH = 56;
     ctx.save();
     ctx.translate(x + rx, y + 6 + ry);
-    ctx.scale((side === 'PLAYER' ? -1 : 1) * scaleX, scaleY);
+    ctx.scale((isLeftSide ? -1 : 1) * scaleX, scaleY);
     ctx.drawImage(sheet, 32, 0, 16, 32, -drawW * 0.5, -drawH, drawW, drawH);
     ctx.restore();
   }
@@ -470,7 +472,8 @@ export class ArenaRenderer {
     fighter: Fighter,
     isPlayer: boolean,
     mouseWorld: { x: number; y: number },
-    switchAnim: SwitchTransition | null
+    switchAnim: SwitchTransition | null,
+    isOnLeftSide: boolean
   ): void {
     const pokedexId = fighter.pokemon.species.pokedex_number;
     const dirPack = this.pixelAssets.getDirectionalPokemon(pokedexId);
@@ -735,7 +738,7 @@ export class ArenaRenderer {
 
     // 4b. Efeito visual de Pokébola (flash vermelho de recolhimento / Pokébola abrindo com flash branco/vermelho)
     if (switchAnim) {
-      this.drawSwitchPokeballFx(ctx, fighter, switchAnim);
+      this.drawSwitchPokeballFx(ctx, fighter, switchAnim, isOnLeftSide);
     }
 
     // 5. Mini barra de HP acima do Pokémon (com rastro de dano)
@@ -788,7 +791,8 @@ export class ArenaRenderer {
   private drawSwitchPokeballFx(
     ctx: CanvasRenderingContext2D,
     fighter: Fighter,
-    sw: SwitchTransition
+    sw: SwitchTransition,
+    isOnLeftSide: boolean
   ): void {
     const cx = fighter.x;
     const cy = fighter.y - 16;
@@ -818,7 +822,7 @@ export class ArenaRenderer {
       ctx.lineWidth = Math.max(2, (1 - p) * 9);
       ctx.beginPath();
       ctx.moveTo(cx, fighter.y + 4);
-      ctx.lineTo(cx + (sw.side === 'PLAYER' ? -24 : 24) * p, cy - 28 * p);
+      ctx.lineTo(cx + (isOnLeftSide ? -24 : 24) * p, cy - 28 * p);
       ctx.stroke();
 
       ctx.restore();

@@ -1,5 +1,8 @@
 import Phaser from 'phaser';
 import { BattleArena } from './battle/engine/BattleArena';
+import { PvpUiController } from './pvp/PvpLobbyModal';
+import { pvpSocketService } from './pvp/pvpSocketService';
+import type { PvpBattleStartPayload } from './pvp/pvpTypes';
 import {
   authApi,
   battleApi,
@@ -407,6 +410,8 @@ const TRAINERS_BY_LOCATION: Partial<Record<LocationId, TrainerSpec[]>> = {
 
 class RouteScene extends Phaser.Scene {
   private battleOverlay!: BattleArena;
+  private pvpUi?: PvpUiController;
+  private closePokecellFn?: () => void;
   private player!: Phaser.GameObjects.Container;
   private playerSprite!: Phaser.GameObjects.Sprite;
   private gridX = 10;
@@ -612,6 +617,31 @@ class RouteScene extends Phaser.Scene {
     this.registerHouseHealingMachineTexture();
     this.registerHouseBreedingMachineFrames();
     this.battleOverlay = new BattleArena('battle-root');
+    this.pvpUi = new PvpUiController({
+      getCurrentPlayerId: () => this.account?.trainerId ?? null,
+      canStartPvpBattle: () => {
+        if (!this.account) return { ok: false, reason: 'Entre na sua conta para jogar no PvP.' };
+        if (!this.gameStarted) return { ok: false, reason: 'Entre no mundo do jogo antes de iniciar uma batalha PvP.' };
+        if (!this.hasStarter()) return { ok: false, reason: 'Escolha seu Pokémon inicial no Laboratório antes de batalhar no PvP.' };
+        if (this.battleOpen || this.battleOverlay.isOpen()) return { ok: false, reason: 'Você já está em uma batalha.' };
+        if (this.changingMap || this.pokecenterHealing) return { ok: false, reason: 'Aguarde terminar a ação atual.' };
+        return { ok: true };
+      },
+      onModalVisibilityChange: (open) => {
+        if (open) this.stopPlayer();
+      },
+      onBattleStart: (payload) => {
+        void this.startPvpBattle(payload);
+      },
+    });
+    const pvpHudBtn = document.getElementById('pvp-hud-button') as HTMLButtonElement | null;
+    const pvpHudBadge = document.getElementById('pvp-hud-online-badge');
+    this.pvpUi.attachHudLauncher(pvpHudBtn, pvpHudBadge);
+    pvpHudBtn?.addEventListener('click', () => {
+      if (this.battleOpen || this.battleOverlay.isOpen()) return;
+      this.closePokecellFn?.();
+      this.pvpUi?.open();
+    });
     this.cameras.main.setBackgroundColor('#3b8233');
     this.scale.on('resize', () => this.updateMapZoom());
     this.prepareCharacterSheets();
@@ -640,7 +670,7 @@ class RouteScene extends Phaser.Scene {
         if (this.waitForMovementRelease && !this.isMovementKeyDown()) this.waitForMovementRelease = false;
       });
       this.input.keyboard.on('keydown-SHIFT', (event: KeyboardEvent) => {
-        if (document.querySelector('.bag-discard-overlay') || this.changingMap || event.repeat || this.battleOpen || this.battleOverlay.isOpen() || this.isTextEntry(event.target)) return;
+        if (document.querySelector('.bag-discard-overlay') || this.changingMap || event.repeat || this.battleOpen || this.battleOverlay.isOpen() || this.pvpUi?.isModalOpen() || this.isTextEntry(event.target)) return;
         this.runningToggle = !this.runningToggle;
         this.runStateLabel.setText(`CORRIDA ${this.runningToggle ? 'ON' : 'OFF'}`);
       });
@@ -668,6 +698,7 @@ class RouteScene extends Phaser.Scene {
       this.input.keyboard.on('keydown-ESC', (event: KeyboardEvent) => {
         if (document.querySelector('.bag-discard-overlay')) { event.preventDefault(); return; }
         if (this.changingMap || this.battleOpen || this.battleOverlay.isOpen() || this.pokecenterHealing) return;
+        if (this.pvpUi?.isModalOpen()) { event.preventDefault(); this.pvpUi.close(false); return; }
         const pookpeScreen = document.getElementById('pookpe-screen');
         if (pookpeScreen && !pookpeScreen.hidden) {
           event.preventDefault();
@@ -706,6 +737,8 @@ class RouteScene extends Phaser.Scene {
       if (this.multiplayerPollTimer !== undefined) window.clearInterval(this.multiplayerPollTimer);
       void multiplayerApi.leave().catch(() => undefined);
       this.clearOnlineTrainers();
+      this.pvpUi?.destroy();
+      pvpSocketService.disconnect();
     });
   }
 
@@ -1012,6 +1045,14 @@ class RouteScene extends Phaser.Scene {
     pokecellLockScreen?.addEventListener('pointercancel', () => { lockSwipeStart = null; });
     pokecellLauncher?.addEventListener('click', () => togglePokecell(!this.pokecellOpen));
     pokecellClose?.addEventListener('click', () => togglePokecell(false));
+    this.closePokecellFn = () => {
+      if (this.pokecellOpen) togglePokecell(false, false);
+    };
+    pokecell?.querySelector<HTMLButtonElement>('[data-pvp-open]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      togglePokecell(false, false);
+      this.pvpUi?.open();
+    });
     pokecell?.querySelector<HTMLButtonElement>('[data-pokebank-open]')?.addEventListener('click', (event) => {
       event.stopPropagation();
       showPokebank(true);
@@ -1166,7 +1207,7 @@ class RouteScene extends Phaser.Scene {
       if (event.code !== 'Tab' || event.shiftKey || event.repeat || this.isTextEntry(event.target)) return;
       if (!this.gameStarted || this.menuOpen || this.changingMap || this.inventoryOpen || this.houseChestOpen || this.battleOpen
         || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false
-        || this.battleOverlay.isOpen() || this.messageBox || this.starterModalOpen || this.healConfirmBox
+        || this.battleOverlay.isOpen() || this.pvpUi?.isModalOpen() || this.messageBox || this.starterModalOpen || this.healConfirmBox
         || this.pokecenterHealing || document.getElementById('account-screen')?.hidden === false) return;
       event.preventDefault();
       togglePokecell(!this.pokecellOpen, true);
@@ -1272,6 +1313,7 @@ class RouteScene extends Phaser.Scene {
     this.applyTrainerCharacter();
     this.renderAccountGenderOptions();
     this.renderAccountCharacterGrid();
+    pvpSocketService.connect();
   }
 
   private restoreWorldState(worldState: AccountProfile['worldState']) {
@@ -1610,6 +1652,7 @@ class RouteScene extends Phaser.Scene {
         discoveredPokemon: [...this.discoveredPokemon],
       });
       this.applyAccount(account);
+      pvpSocketService.reconnectWithFreshToken();
       this.applyTrainerCharacter();
       this.updateTrainerDisplays();
       this.updateAccountControls();
@@ -1661,6 +1704,8 @@ class RouteScene extends Phaser.Scene {
   }
 
   private async signOut() {
+    this.pvpUi?.resetSession();
+    pvpSocketService.disconnect();
     this.resetPokegramState();
     if (this.accountSaveTimer !== undefined) window.clearTimeout(this.accountSaveTimer);
     this.accountSaveTimer = undefined;
@@ -4108,7 +4153,7 @@ class RouteScene extends Phaser.Scene {
 
   update(time: number) {
     this.updateBreedingMachineVisuals(time);
-    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pokecellOpen || this.inventoryOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
+    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pokecellOpen || this.pvpUi?.isModalOpen() || this.inventoryOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
     if (this.waitForMovementRelease) {
       if (this.isMovementKeyDown()) return;
       this.waitForMovementRelease = false;
@@ -4699,7 +4744,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private interact() {
-    if (this.changingMap || !this.gameStarted || this.menuOpen || this.starterModalOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.battleOpen || this.battleOverlay.isOpen()) return;
+    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pvpUi?.isModalOpen() || this.starterModalOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.battleOpen || this.battleOverlay.isOpen()) return;
     if (this.healConfirmBox) {
       this.resolveHealConfirmChoice();
       return;
@@ -6854,6 +6899,8 @@ class RouteScene extends Phaser.Scene {
 
   private async startBattleIntro(encounter: PendingEncounter) {
     if (!this.hasStarter() || this.battleOpen) return;
+    this.pvpUi?.close(true);
+    pvpSocketService.setStatus('in_battle');
     this.battleOpen = true;
     this.pendingEncounter = encounter;
     this.pendingBattleIntro = encounter;
@@ -6942,6 +6989,7 @@ class RouteScene extends Phaser.Scene {
 
     return this.battleOverlay.open(params, (result) => {
       this.battleOpen = false;
+      pvpSocketService.setStatus('idle');
       this.pendingBattleIntro = null;
       this.wildEncounterCancel?.cancelar();
       this.wildEncounterCancel = undefined;
@@ -6997,6 +7045,65 @@ class RouteScene extends Phaser.Scene {
       },
       onBattleEnd: (status) => this.playBattleOutcomeMusic(status),
     });
+  }
+
+  private async startPvpBattle(payload: PvpBattleStartPayload) {
+    if (this.battleOpen || this.battleOverlay.isOpen()) return;
+    this.closePokecellFn?.();
+    if (this.inventoryOpen) this.closeInventory();
+    if (this.storageOpen) this.closePokemonStorage();
+    if (this.houseChestOpen) this.closeHouseChest();
+    if (this.houseBreedingOpen) this.closeHouseBreeding();
+    this.pvpUi?.close(false);
+
+    this.battleOpen = true;
+    this.stopPlayer();
+    document.getElementById('party-indicator')?.classList.add('is-hidden');
+    if (this.input.keyboard) {
+      this.input.keyboard.resetKeys();
+      this.input.keyboard.enabled = false;
+    }
+    this.pauseActiveMusic();
+    this.tweens.pauseAll();
+
+    await this.battleOverlay.openPvp(
+      payload,
+      () => {
+        this.battleOpen = false;
+        document.getElementById('party-indicator')?.classList.remove('is-hidden');
+        this.lastEncounter = this.time.now;
+        pvpSocketService.setStatus('idle');
+        this.tweens.resumeAll();
+        this.startBackgroundMusic();
+
+        if (this.input.keyboard) {
+          this.input.keyboard.enabled = true;
+          this.input.keyboard.resetKeys();
+        }
+        window.requestAnimationFrame(() => {
+          if (!this.inBuildingInterior) {
+            for (const layer of this.mapLayers) layer.setVisible(layer !== this.collisionLayer);
+            for (const art of this.mapArt) art.setVisible(true);
+            for (const wild of this.wildPokemon) wild.container.setVisible(true);
+            for (const trainer of this.trainers) trainer.container.setVisible(true);
+            this.stationArt?.setVisible(true);
+            this.labBeacon?.setVisible(true);
+            this.cameras.main.resetFX();
+            this.setOverworldCameraBounds();
+            this.updateMapZoom();
+            this.cameras.main.centerOn(this.player.x, this.player.y);
+            this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+          }
+        });
+      },
+      {
+        hiddenUntilReveal: false,
+        onBattleStart: () => {
+          this.startBattleMusic();
+        },
+        onBattleEnd: (status) => this.playBattleOutcomeMusic(status),
+      }
+    );
   }
 }
 
