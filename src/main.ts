@@ -1245,12 +1245,8 @@ class RouteScene extends Phaser.Scene {
       if (event.code !== 'Tab' || event.shiftKey || event.repeat || this.isTextEntry(event.target)) return;
       if (!this.gameStarted || this.menuOpen || this.changingMap || this.inventoryOpen || this.houseChestOpen || this.battleOpen
         || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false
-<<<<<<< HEAD
-        || this.battleOverlay.isOpen() || this.pvpUi?.isModalOpen() || this.messageBox || this.starterModalOpen || this.healConfirmBox
-=======
         || document.getElementById('pokemart-screen')?.hidden === false
-        || this.battleOverlay.isOpen() || this.messageBox || this.starterModalOpen || this.healConfirmBox
->>>>>>> 70073c7706dfaf49a39cf84ef199474facc54879
+        || this.battleOverlay.isOpen() || this.pvpUi?.isModalOpen() || this.messageBox || this.starterModalOpen || this.healConfirmBox
         || this.pokecenterHealing || document.getElementById('account-screen')?.hidden === false) return;
       event.preventDefault();
       togglePokecell(!this.pokecellOpen, true);
@@ -4327,11 +4323,7 @@ class RouteScene extends Phaser.Scene {
 
   update(time: number) {
     this.updateBreedingMachineVisuals(time);
-<<<<<<< HEAD
-    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pokecellOpen || this.pvpUi?.isModalOpen() || this.inventoryOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
-=======
-    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pokecellOpen || this.inventoryOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || document.getElementById('pokemart-screen')?.hidden === false || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
->>>>>>> 70073c7706dfaf49a39cf84ef199474facc54879
+    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pokecellOpen || this.pvpUi?.isModalOpen() || this.inventoryOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || document.getElementById('pokemart-screen')?.hidden === false || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
     if (this.waitForMovementRelease) {
       if (this.isMovementKeyDown()) return;
       this.waitForMovementRelease = false;
@@ -4954,12 +4946,8 @@ class RouteScene extends Phaser.Scene {
   }
 
   private interact() {
-<<<<<<< HEAD
-    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pvpUi?.isModalOpen() || this.starterModalOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.battleOpen || this.battleOverlay.isOpen()) return;
-=======
     if (document.getElementById('pokemart-screen')?.hidden === false) return;
-    if (this.changingMap || !this.gameStarted || this.menuOpen || this.starterModalOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.battleOpen || this.battleOverlay.isOpen()) return;
->>>>>>> 70073c7706dfaf49a39cf84ef199474facc54879
+    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pvpUi?.isModalOpen() || this.starterModalOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.battleOpen || this.battleOverlay.isOpen()) return;
     if (this.healConfirmBox) {
       this.resolveHealConfirmChoice();
       return;
