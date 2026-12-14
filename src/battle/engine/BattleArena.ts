@@ -75,6 +75,10 @@ export class BattleArena {
     return this.root.classList.contains('is-open');
   }
 
+  public setAudioMuted(value: boolean) {
+    this.evolutionOverlay.setAudioMuted(value);
+  }
+
   public async open(
     params: ArenaStartParams,
     onFinish: (result: ArenaFinishResult) => void,

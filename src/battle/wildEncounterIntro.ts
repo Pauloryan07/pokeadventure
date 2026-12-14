@@ -359,6 +359,11 @@ export function iniciarEncontro(options: WildEncounterOptions): { cancelar: () =
   return { cancelar: () => cleanup(run) };
 }
 
+export function setWildEncounterAudioMuted(value: boolean) {
+  muted = value;
+  currentRun?.audio?.setMuted(value);
+}
+
 function finishEncounter(run: ActiveRun, battleReady: boolean, options: WildEncounterOptions) {
   if (!run.active) return;
   cleanup(run);

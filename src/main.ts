@@ -42,7 +42,7 @@ import {
 } from './battle/movesStore';
 import { getCachedOrPrimaryDisplaySprite } from './battle/spriteStandard';
 import { formatPokemonTypePT, getTypePalette } from './battle/typeEffectiveness';
-import { iniciarEncontro } from './battle/wildEncounterIntro';
+import { iniciarEncontro, setWildEncounterAudioMuted } from './battle/wildEncounterIntro';
 import type { BattleStatus, InventoryItem, PlayerPokemon } from './battle/types';
 import {
   buildLabInterior,
@@ -1837,13 +1837,16 @@ class RouteScene extends Phaser.Scene {
     this.defeatMusic.muted = this.musicMuted;
     this.healingMusic.muted = this.musicMuted;
     this.healingSfx.muted = this.musicMuted;
+    this.buttonClickSound = new Audio(BUTTON_CLICK_URL);
+    this.buttonClickSound.volume = 0.45;
+    this.buttonClickSound.muted = this.musicMuted;
+    this.battleOverlay.setAudioMuted(this.musicMuted);
+    setWildEncounterAudioMuted(this.musicMuted);
     for (const [name, track] of [
       ['background', this.bgMusic], ['battle', this.battleMusic], ['victory', this.winMusic], ['defeat', this.defeatMusic], ['healing', this.healingMusic],
     ] as const) {
       track.addEventListener('error', () => console.error(`[Audio] Falha ao carregar a faixa ${name}:`, track.error));
     }
-    this.buttonClickSound = new Audio(BUTTON_CLICK_URL);
-    this.buttonClickSound.volume = 0.45;
     document.addEventListener('click', (event) => {
       if (event.target instanceof Element && event.target.closest('button')) this.playButtonClick();
     }, true);
@@ -1967,12 +1970,13 @@ class RouteScene extends Phaser.Scene {
   }
 
   private playButtonClick() {
-    if (!this.buttonClickSound) return;
+    if (!this.buttonClickSound || this.musicMuted) return;
     this.buttonClickSound.currentTime = 0;
     void this.buttonClickSound.play().catch(() => { /* Mantém a interface utilizável se o áudio falhar. */ });
   }
 
   private playButtonHover() {
+    if (this.musicMuted) return;
     const AudioContextClass = window.AudioContext;
     if (!AudioContextClass || performance.now() - this.lastHoverSoundAt < 70) return;
     this.lastHoverSoundAt = performance.now();
@@ -2004,6 +2008,11 @@ class RouteScene extends Phaser.Scene {
       this.healingSfx.muted = this.musicMuted;
       if (this.musicMuted) this.healingSfx.pause();
     }
+    if (this.buttonClickSound) this.buttonClickSound.muted = this.musicMuted;
+    if (this.musicMuted) void this.hoverAudioContext?.suspend();
+    else if (this.hoverAudioContext?.state === 'suspended') void this.hoverAudioContext.resume();
+    this.battleOverlay.setAudioMuted(this.musicMuted);
+    setWildEncounterAudioMuted(this.musicMuted);
     try { localStorage.setItem('pokeadventure:music-muted', String(this.musicMuted)); } catch { /* preferência temporária */ }
     if (this.musicMuted) {
       this.activeMusic?.pause();
@@ -6984,7 +6993,10 @@ class RouteScene extends Phaser.Scene {
     const pokemonHeading = document.createElement('h3');
     pokemonHeading.className = 'moves-handheld-heading';
     pokemonHeading.textContent = 'POKÉMON';
-    pokemonPanel.append(pokemonHeading, focusBar);
+    const pokemonContent = document.createElement('div');
+    pokemonContent.className = 'moves-pokemon-content';
+    pokemonContent.append(focusBar);
+    pokemonPanel.append(pokemonHeading, pokemonContent);
     const selectedHp = Math.max(0, Math.min(selected.max_hp, selected.current_hp));
     const hpPercent = Math.round(selectedHp / Math.max(1, selected.max_hp) * 100);
     const hpInfo = document.createElement('div');
@@ -7001,7 +7013,50 @@ class RouteScene extends Phaser.Scene {
       cell.innerHTML = `<dt>${label}</dt><dd>${value}</dd>`;
       stats.append(cell);
     }
-    pokemonPanel.append(hpInfo, stats);
+    pokemonContent.append(hpInfo, stats);
+
+    const geneticsSection = document.createElement('section');
+    geneticsSection.className = 'moves-pokemon-genetics';
+    geneticsSection.setAttribute('aria-label', 'Valores individuais e de treinamento');
+    const geneticsHeading = document.createElement('h4');
+    geneticsHeading.textContent = 'IVs E EVs';
+    const geneticsTable = document.createElement('table');
+    geneticsTable.className = 'moves-pokemon-genetics-table';
+    const geneticsHead = document.createElement('thead');
+    const geneticsHeadRow = document.createElement('tr');
+    for (const label of ['ATRIBUTO', 'IV', 'EV']) {
+      const cell = document.createElement('th');
+      cell.scope = 'col';
+      cell.textContent = label;
+      geneticsHeadRow.append(cell);
+    }
+    geneticsHead.append(geneticsHeadRow);
+    const geneticsBody = document.createElement('tbody');
+    const geneticsEntries: Array<[string, number | undefined, number | undefined]> = [
+      ['HP', selected.iv_hp, selected.ev_hp],
+      ['ATQ', selected.iv_attack, selected.ev_attack],
+      ['DEF', selected.iv_defense, selected.ev_defense],
+      ['ATQ ESP', selected.iv_sp_attack, selected.ev_sp_attack],
+      ['DEF ESP', selected.iv_sp_defense, selected.ev_sp_defense],
+      ['VEL', selected.iv_speed, selected.ev_speed],
+    ];
+    for (const [label, iv, ev] of geneticsEntries) {
+      const row = document.createElement('tr');
+      const statCell = document.createElement('th');
+      statCell.scope = 'row';
+      statCell.textContent = label;
+      row.append(statCell);
+      for (const value of [iv, ev]) {
+        const cell = document.createElement('td');
+        cell.textContent = String(value ?? 0);
+        row.append(cell);
+      }
+      geneticsBody.append(row);
+    }
+    geneticsTable.append(geneticsHead, geneticsBody);
+    geneticsSection.append(geneticsHeading, geneticsTable);
+    pokemonContent.append(geneticsSection);
+
     const backToSummary = document.createElement('button');
     backToSummary.type = 'button';
     backToSummary.className = 'moves-detail-back moves-summary-back';
@@ -7011,7 +7066,7 @@ class RouteScene extends Phaser.Scene {
       this.teamSubTab = 'summary';
       this.renderInventoryTab();
     });
-    pokemonPanel.append(backToSummary);
+    pokemonPanel.insertBefore(backToSummary, pokemonContent);
 
     const activeGrid = document.createElement('div');
     activeGrid.className = 'moves-active-grid';
@@ -7222,7 +7277,7 @@ class RouteScene extends Phaser.Scene {
     manageMoves.className = 'moves-open-learnset';
     manageMoves.textContent = 'APRENDER / TROCAR ATAQUES';
     manageMoves.addEventListener('click', () => { learnsetPanel.hidden = false; });
-    equippedPanel.append(activeGrid, manageMoves);
+    equippedPanel.append(manageMoves, activeGrid);
     movesLayout.append(equippedPanel, pokemonPanel);
     content.append(movesLayout);
     content.append(learnsetPanel);

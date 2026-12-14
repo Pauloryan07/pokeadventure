@@ -270,6 +270,17 @@
 #inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-stats div { display: flex; justify-content: space-between; gap: 8px; padding: 8px; border: 1px solid #393232; background: #1b1717; }
 #inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-stats dt { color: #d6bd70; font: 800 10px Arial, sans-serif; }
 #inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-stats dd { margin: 0; color: #fff; font: 900 12px Arial, sans-serif; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics { margin: 0 0 12px; padding: 8px 10px; border: 1px solid #393232; background: #171414; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics h4 { margin: 0 0 5px; color: #d6bd70; font: 900 11px 'Courier New', monospace; letter-spacing: .08em; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table th,
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table td { padding: 4px 7px; border-bottom: 1px solid #302929; font: 800 10px Arial, sans-serif; text-align: right; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table thead th { color: #a99b83; font-size: 9px; letter-spacing: .06em; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table th:first-child { width: 52%; text-align: left; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table tbody th { color: #d6bd70; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table td { color: #fff; font-weight: 900; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table tbody tr:last-child th,
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table tbody tr:last-child td { border-bottom: 0; }
 #inventory-screen .inv-content[data-sub="moves"] .moves-active-grid { grid-template-columns: 1fr; gap: 8px; max-height: 455px; overflow: auto; margin: 0; padding: 2px 4px 5px 2px; scrollbar-color: #8c2b30 #1b1717; }
 #inventory-screen .inv-content[data-sub="moves"] .move-slot-card { min-height: 76px; padding: 10px; border: 1px solid #50393a; border-left: 5px solid var(--move-accent, #c3262d); border-radius: 4px; background: #1b1717; color: #f1eee8; cursor: pointer; text-align: left; }
 #inventory-screen .inv-content[data-sub="moves"] .move-slot-card:hover { border-color: #d6bd70; background: #291d1e; transform: translateX(2px); }
@@ -1039,8 +1050,12 @@ button.storage-box-slot { cursor: pointer; }
   width: 100%;
   max-width: none;
   min-width: 0;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
   box-sizing: border-box;
   grid-template-columns: minmax(0, 1.12fr) minmax(280px, .88fr);
+  grid-template-rows: minmax(0, 1fr);
   align-items: stretch;
   gap: 14px;
 }
@@ -1061,9 +1076,35 @@ button.storage-box-slot { cursor: pointer; }
   max-height: none;
 }
 #inventory-screen .inv-content[data-sub="moves"] .moves-attack-panel .moves-open-learnset { flex: 0 0 auto; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-panel {
+  align-self: stretch;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #8c2b30 #1b1717;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-summary-back {
+  flex: 0 0 auto;
+  width: 100%;
+  margin: 0 0 10px;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-attack-panel > .moves-open-learnset { margin: 0 0 10px; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table th,
+#inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-genetics-table td { padding-top: 3px; padding-bottom: 3px; }
 
 @media (max-width: 720px) {
-  #inventory-screen .inv-content[data-sub="moves"] .moves-redesign-screen { grid-template-columns: minmax(0, 1fr); }
+  #inventory-screen .inv-content[data-sub="moves"] .moves-redesign-screen { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+  #inventory-screen .inv-content[data-sub="moves"] .moves-handheld-panel { height: auto; max-height: none; overflow: visible; }
+  #inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-panel { height: auto; max-height: none; overflow: visible; }
+  #inventory-screen .inv-content[data-sub="moves"] .moves-pokemon-content { overflow: visible; }
+  #inventory-screen .inv-content[data-sub="moves"] .moves-attack-panel .moves-active-grid { overflow: visible; }
 }
 
 /* Ações da mochila no estilo dos menus pixelados dos jogos Pokémon. */

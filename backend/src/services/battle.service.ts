@@ -96,9 +96,12 @@ function captureBallChance(
       : name.includes('poke')
         ? 1
         : Math.max(1, Math.min(1.4, Number(effectValue) / 45));
+  const maxChance = name.includes('ultra') ? 0.45
+    : name.includes('great') || name.includes('grande') ? 0.35
+      : name.includes('poke') ? 0.2 : 0.2;
   const normalizedHp = Math.max(0, Math.min(1, hpRatio));
   const healthMultiplier = 1 - normalizedHp * 0.25;
-  return Math.max(0.01, Math.min(0.98, speciesBaseCaptureChance(pokemon) * ballMultiplier * healthMultiplier));
+  return Math.max(0.01, Math.min(maxChance, speciesBaseCaptureChance(pokemon) * ballMultiplier * healthMultiplier));
 }
 
 function randomGender(): Gender {
