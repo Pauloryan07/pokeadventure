@@ -35,10 +35,10 @@ const HOMES: Footprint[] = [
   { x: 13, y: 4, width: 5, height: 5 },
 ];
 const TOWN_PROPS: Prop[] = [
-  { x: 7, y: 9, kind: 'mail' }, { x: 14, y: 9, kind: 'mail' },
+  { x: 7, y: 9, kind: 'mail' }, { x: 18, y: 7, kind: 'mail' },
   { x: 8, y: 4, kind: 'fence' }, { x: 9, y: 4, kind: 'fence' },
   { x: 15, y: 3, kind: 'fence' }, { x: 16, y: 3, kind: 'fence' },
-  { x: 13, y: 3, kind: 'sign' },
+  { x: 8, y: 6, kind: 'sign' },
   { x: 3, y: 17, kind: 'flowers' }, { x: 4, y: 17, kind: 'flowers' },
   { x: 5, y: 17, kind: 'flowers' }, { x: 14, y: 10, kind: 'flowers' },
   { x: 15, y: 10, kind: 'flowers' }, { x: 16, y: 10, kind: 'flowers' },
@@ -51,6 +51,27 @@ const ROUTE_PROPS: Prop[] = [
   { x: 10, y: 3, kind: 'flowers' }, { x: 5, y: 12, kind: 'flowers' },
   { x: 13, y: 10, kind: 'flowers' }, { x: 15, y: 16, kind: 'flowers' },
 ];
+
+function groupFenceRuns(props: Prop[]): { x: number; y: number; length: number }[] {
+  const rows = new Map<number, number[]>();
+  for (const prop of props) {
+    if (prop.kind !== 'fence') continue;
+    const row = rows.get(prop.y) ?? [];
+    row.push(prop.x);
+    rows.set(prop.y, row);
+  }
+
+  const runs: { x: number; y: number; length: number }[] = [];
+  for (const [y, cells] of rows) {
+    const sorted = [...new Set(cells)].sort((a, b) => a - b);
+    for (const x of sorted) {
+      const previous = runs[runs.length - 1];
+      if (previous && previous.y === y && previous.x + previous.length === x) previous.length++;
+      else runs.push({ x, y, length: 1 });
+    }
+  }
+  return runs;
+}
 const ROUTE_GRASS: Footprint[] = [
   { x: 3, y: 4, width: 3, height: 2 }, { x: 4, y: 6, width: 3, height: 1 },
   { x: 12, y: 5, width: 4, height: 2 }, { x: 13, y: 7, width: 3, height: 1 },
@@ -261,8 +282,16 @@ export function prepareStartingMap(
 
   for (const { x, y, kind } of props) {
     if (kind === 'flowers') continue;
+    if (kind === 'fence') continue;
     art.push(pixelImage(scene, `ow-prop-${kind}-${theme}`, x * tileSize - 2 * scale, (y - 0.5) * tileSize,
       20, 24, scale, 4 + y / height, (ctx) => drawProp(ctx, kind, theme)));
+  }
+
+  for (const run of groupFenceRuns(props)) {
+    const width = run.length * 16 + 4;
+    art.push(pixelImage(scene, `ow-prop-fence-${theme}-${run.length}`, run.x * tileSize - 2 * scale,
+      (run.y - 0.5) * tileSize, width, 24, scale, 4 + run.y / height,
+      (ctx) => drawFence(ctx, run.length)));
   }
 
   if (isTown) {
@@ -270,8 +299,8 @@ export function prepareStartingMap(
     art.push(fountainSprite(scene, 13.5 * tileSize, 12 * tileSize + 52 * scale,
       fountainScale, 4 + 14 / height));
     for (const y of [11, 17]) {
-      art.push(pixelImage(scene, `ow-town-bench-${y}`, 12 * tileSize, (y - 0.25) * tileSize,
-        48, 20, scale, 4 + y / height, (ctx) => drawBench(ctx, y === 11)));
+      art.push(pixelImage(scene, `ow-town-bench-${y}`, 12 * tileSize, (y - 0.5) * tileSize,
+        48, 24, scale, 4 + y / height, (ctx) => drawBench(ctx, y === 11)));
     }
   }
 
@@ -392,38 +421,128 @@ function drawTownPaths(ctx: CanvasRenderingContext2D, theme: ArenaTheme, seed: n
 }
 
 function drawBench(ctx: CanvasRenderingContext2D, north: boolean) {
-  // Sombra elíptica dupla da arena de batalha + contornos escuros #1b120c da WOOD_PALETTE
-  drawBattleGroundShadow(ctx, 24, 16, 21, 3);
-  ctx.fillStyle = '#1b120c';
-  ctx.fillRect(5, 8, 6, 10);
-  ctx.fillRect(37, 8, 6, 10);
-  ctx.fillStyle = '#4a2611';
-  ctx.fillRect(6, 9, 4, 8);
-  ctx.fillRect(38, 9, 4, 8);
-  const back = north ? 4 : 11;
-  const seat = north ? 10 : 6;
-  ctx.fillStyle = '#1b120c';
-  ctx.fillRect(2, seat - 1, 44, 8);
-  ctx.fillStyle = '#703e1d';
-  ctx.fillRect(3, seat, 42, 6);
-  ctx.fillStyle = '#b87640';
-  ctx.fillRect(4, seat, 40, 3);
-  ctx.fillStyle = '#e8cfa0';
-  ctx.fillRect(4, seat, 40, 1);
+  const backY = north ? 1 : 14;
+  const seatY = north ? 10 : 7;
+  const frontLegY = north ? 15 : 2;
+  drawBattleGroundShadow(ctx, 24, 22, 17, 2);
 
-  ctx.fillStyle = '#1b120c';
-  ctx.fillRect(1, back - 1, 46, 7);
-  ctx.fillStyle = '#703e1d';
-  ctx.fillRect(2, back, 44, 5);
-  ctx.fillStyle = '#d4ab70';
-  ctx.fillRect(3, back, 42, 2);
-  ctx.fillStyle = '#96592d';
-  ctx.fillRect(3, back + 2, 42, 2);
+  // Pés dianteiros e montantes que sustentam o encosto, desenhados atrás do assento.
+  for (const x of [7, 37]) {
+    ctx.fillStyle = '#503b2a';
+    ctx.fillRect(x, frontLegY, 4, 6);
+    ctx.fillStyle = '#a46f43';
+    ctx.fillRect(x + 1, frontLegY + 1, 2, 4);
+    ctx.fillStyle = '#d2a16a';
+    ctx.fillRect(x + 1, frontLegY + 1, 1, 2);
+  }
+  const supportY = north ? backY + 4 : seatY + 2;
+  const supportHeight = north ? seatY - supportY + 5 : backY + 6 - supportY;
+  for (const x of [7, 37]) {
+    ctx.fillStyle = '#503b2a';
+    ctx.fillRect(x, supportY, 4, supportHeight);
+    ctx.fillStyle = '#a46f43';
+    ctx.fillRect(x + 1, supportY + 1, 2, supportHeight - 2);
+    ctx.fillStyle = '#d2a16a';
+    ctx.fillRect(x + 1, supportY + 1, 1, Math.max(1, supportHeight - 4));
+  }
+
+  // Encosto emoldurado, com ripas verticais visíveis entre os trilhos.
+  ctx.fillStyle = '#59412d';
+  ctx.fillRect(3, backY, 42, 9);
+  ctx.fillStyle = '#a46f43';
+  ctx.fillRect(4, backY + 1, 40, 7);
+  ctx.fillStyle = '#d2a16a';
+  ctx.fillRect(4, backY + 1, 40, 1);
+  ctx.fillStyle = '#805438';
+  ctx.fillRect(4, backY + 7, 40, 1);
+  for (const x of [9, 16, 23, 30, 37]) {
+    ctx.fillStyle = '#59412d';
+    ctx.fillRect(x, backY + 3, 3, 4);
+    ctx.fillStyle = '#c18a54';
+    ctx.fillRect(x + 1, backY + 3, 1, 3);
+    ctx.fillStyle = '#e0b979';
+    ctx.fillRect(x + 1, backY + 3, 1, 1);
+  }
+
+  // Assento separado do encosto: duas tábuas largas e uma saia frontal marcada.
+  ctx.fillStyle = '#59412d';
+  ctx.fillRect(2, seatY, 44, 7);
+  ctx.fillStyle = '#b47c4a';
+  ctx.fillRect(3, seatY + 1, 42, 2);
+  ctx.fillRect(3, seatY + 4, 42, 2);
+  ctx.fillStyle = '#d9ac73';
+  ctx.fillRect(3, seatY + 1, 42, 1);
+  ctx.fillRect(3, seatY + 4, 42, 1);
+  ctx.fillStyle = '#805438';
+  ctx.fillRect(3, seatY + 3, 42, 1);
+  ctx.fillRect(3, seatY + 6, 42, 1);
+  for (const x of [11, 22, 33]) {
+    ctx.fillStyle = '#9a683f';
+    ctx.fillRect(x, seatY + 2, 1, 1);
+    ctx.fillRect(x + 4, seatY + 5, 1, 1);
+  }
+
+  // Apoios laterais curtos dão ao contorno a forma de um banco de praça.
+  const armY = north ? seatY + 1 : seatY + 4;
+  for (const x of [4, 38]) {
+    ctx.fillStyle = '#59412d';
+    ctx.fillRect(x, armY, 6, 3);
+    ctx.fillStyle = '#c18a54';
+    ctx.fillRect(x + 1, armY, 4, 1);
+    ctx.fillStyle = '#805438';
+    ctx.fillRect(x + 1, armY + 2, 4, 1);
+  }
+}
+
+function drawFence(ctx: CanvasRenderingContext2D, segments: number) {
+  const railWidth = segments * 16 + 4;
+  const postX = Array.from({ length: segments + 1 }, (_, index) => index * 16);
+
+  // Sombras verdes curtas mantêm a cerca ancorada sem formar uma faixa escura na grama.
+  for (const x of postX) drawBattleGroundShadow(ctx, x + 2, 19, 5, 2);
+
+  // Duas travessas estreitas com borda macia e variação de madeira em cada pixel.
+  ctx.fillStyle = '#59412d';
+  ctx.fillRect(0, 9, railWidth, 4);
+  ctx.fillRect(0, 14, railWidth, 4);
+  ctx.fillStyle = '#a46f43';
+  ctx.fillRect(1, 9, railWidth - 2, 3);
+  ctx.fillRect(1, 14, railWidth - 2, 3);
+  ctx.fillStyle = '#d2a16a';
+  ctx.fillRect(1, 9, railWidth - 2, 1);
+  ctx.fillRect(1, 14, railWidth - 2, 1);
+  ctx.fillStyle = '#805438';
+  ctx.fillRect(1, 12, railWidth - 2, 1);
+  ctx.fillRect(1, 17, railWidth - 2, 1);
+
+  // Postes com topo iluminado e uma lateral sombreada, repetidos nas junções dos trechos.
+  for (const x of postX) {
+    ctx.fillStyle = '#503b2a';
+    ctx.fillRect(x, 6, 4, 14);
+    ctx.fillStyle = '#b47c4a';
+    ctx.fillRect(x + 1, 7, 2, 11);
+    ctx.fillStyle = '#d9ac73';
+    ctx.fillRect(x + 1, 7, 1, 2);
+    ctx.fillStyle = '#795137';
+    ctx.fillRect(x + 3, 8, 1, 10);
+    ctx.fillStyle = '#d9ac73';
+    ctx.fillRect(x, 6, 4, 1);
+    ctx.fillStyle = '#8f613c';
+    ctx.fillRect(x + 3, 7, 1, 1);
+  }
+
+  // Veios curtos dão leitura de madeira sem poluir a escala do cenário.
+  for (let x = 7; x < railWidth - 5; x += 16) {
+    ctx.fillStyle = '#c18a54';
+    ctx.fillRect(x, 10, 3, 1);
+    ctx.fillStyle = '#bc8450';
+    ctx.fillRect(x + 5, 15, 2, 1);
+  }
 }
 
 function drawProp(
   ctx: CanvasRenderingContext2D,
-  kind: Exclude<Prop['kind'], 'flowers'>,
+  kind: 'mail' | 'sign' | 'rock',
   theme: ArenaTheme,
 ) {
   if (kind === 'rock') {
@@ -434,32 +553,43 @@ function drawProp(
     return;
   }
 
-  drawBattleGroundShadow(ctx, 10, 20, 7, 2);
-  ctx.fillStyle = '#1b120c';
-  ctx.fillRect(7, 9, 6, 12);
-  ctx.fillStyle = '#4a2611';
-  ctx.fillRect(8, 10, 4, 10);
+  drawPlaque(ctx, kind === 'mail');
+}
 
-  if (kind === 'fence') {
-    ctx.fillStyle = '#1b120c';
-    ctx.fillRect(0, 10, 20, 9);
-    ctx.fillStyle = '#703e1d';
-    ctx.fillRect(0, 11, 20, 7);
-    ctx.fillStyle = '#d4ab70';
-    ctx.fillRect(0, 11, 20, 2);
-    ctx.fillStyle = '#b87640';
-    ctx.fillRect(0, 15, 20, 2);
-  } else {
-    ctx.fillStyle = '#1b120c';
-    ctx.fillRect(2, 5, 16, 10);
-    ctx.fillStyle = '#4a2611';
-    ctx.fillRect(3, 6, 14, 8);
-    ctx.fillStyle = kind === 'mail' ? '#a44b3c' : '#b87640';
-    ctx.fillRect(4, 6, 12, 6);
-    ctx.fillStyle = '#f2d795';
-    ctx.fillRect(6, 8, 8, 1);
-    if (kind === 'sign') ctx.fillRect(6, 10, 6, 1);
-  }
+function drawPlaque(ctx: CanvasRenderingContext2D, painted: boolean) {
+  drawBattleGroundShadow(ctx, 10, 20, 6, 2);
+
+  // Poste e moldura entalhados, com silhueta chanfrada para não parecer uma caixa.
+  ctx.fillStyle = '#59412d';
+  ctx.fillRect(8, 11, 5, 10);
+  ctx.fillStyle = '#a46f43';
+  ctx.fillRect(9, 12, 3, 8);
+  ctx.fillStyle = '#d2a16a';
+  ctx.fillRect(9, 12, 1, 7);
+  ctx.fillStyle = '#805438';
+  ctx.fillRect(12, 12, 1, 8);
+
+  ctx.fillStyle = '#59412d';
+  ctx.fillRect(5, 3, 10, 1);
+  ctx.fillRect(3, 4, 14, 1);
+  ctx.fillRect(2, 5, 16, 7);
+  ctx.fillRect(3, 12, 14, 1);
+  ctx.fillRect(5, 13, 10, 1);
+
+  ctx.fillStyle = '#a46f43';
+  ctx.fillRect(3, 5, 14, 7);
+  ctx.fillStyle = '#d2a16a';
+  ctx.fillRect(4, 5, 12, 1);
+  ctx.fillRect(3, 6, 1, 5);
+  ctx.fillStyle = painted ? '#a44b3c' : '#c5965e';
+  ctx.fillRect(4, 6, 12, 5);
+  ctx.fillStyle = painted ? '#c87554' : '#e0b979';
+  ctx.fillRect(4, 6, 12, 1);
+  ctx.fillStyle = painted ? '#783c32' : '#a46f43';
+  ctx.fillRect(4, 10, 12, 1);
+  ctx.fillStyle = painted ? '#f0d39a' : '#6b4b30';
+  ctx.fillRect(6, 8, painted ? 6 : 7, 1);
+  ctx.fillRect(5, 9, painted ? 8 : 9, 1);
 }
 
 function drawFountain(ctx: CanvasRenderingContext2D, flowFrame: 0 | 1): void {

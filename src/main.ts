@@ -90,7 +90,6 @@ const GAME_DAY_CYCLE_MS = 20 * 60 * 1000;
 const GAME_DAY_START_MINUTES = 6 * 60;
 const GAME_DAY_STORAGE_KEY = 'pokeadventure:world-day-started-at';
 const MAP_FADE_MS = 180;
-const LOADING_SCREEN_URL = '/anims/Poke%20Adventure%20%E2%80%93%20Tela%20de%20carregamento.html';
 const BACKGROUND_MUSIC_URL = new URL('../sounds/Chill & Relaxing Pokémon Music Mix.mp3', import.meta.url).href;
 const BATTLE_MUSIC_URL = new URL('../sounds/batlle.mp3', import.meta.url).href;
 const WIN_MUSIC_URL = new URL('../sounds/winmusic.mp3', import.meta.url).href;
@@ -528,8 +527,6 @@ class RouteScene extends Phaser.Scene {
   private labBeacon?: Phaser.GameObjects.Container;
   private lastNoStarterNotice = 0;
   private openingScreen?: HTMLElement;
-  private loadingScreen?: HTMLElement;
-  private loadingFrame?: HTMLIFrameElement;
   private trainer?: Trainer;
   private account?: AccountProfile;
   private accountReady = false;
@@ -715,8 +712,6 @@ class RouteScene extends Phaser.Scene {
   private setupTitleMenu() {
     this.titleScreen = document.getElementById('title-screen') ?? undefined;
     this.openingScreen = document.getElementById('opening-screen') ?? undefined;
-    this.loadingScreen = document.getElementById('loading-screen') ?? undefined;
-    this.loadingFrame = document.getElementById('loading-frame') as HTMLIFrameElement | null ?? undefined;
     const openingFrame = document.getElementById('opening-frame') as HTMLIFrameElement | null;
     window.addEventListener('message', (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
@@ -736,9 +731,6 @@ class RouteScene extends Phaser.Scene {
           if (authScreen) authScreen.hidden = false;
           if (status) status.textContent = 'Verificando sua sessão...';
         }
-      }
-      if (event.source === this.loadingFrame?.contentWindow && event.data?.type === 'pokeadventure:loaded') {
-        this.finishLoading();
       }
     });
     document.addEventListener('fullscreenchange', () => {
@@ -1926,13 +1918,6 @@ class RouteScene extends Phaser.Scene {
   }
 
   private beginGame() {
-    if (!this.loadingScreen || !this.loadingFrame) { this.finishLoading(); return; }
-    this.loadingScreen.hidden = false;
-    this.loadingFrame.src = `${LOADING_SCREEN_URL}?session=${Date.now()}`;
-  }
-
-  private finishLoading() {
-    if (this.loadingScreen) this.loadingScreen.hidden = true;
     this.gameStarted = true;
     const gameHud = document.getElementById('game-hud');
     if (gameHud) gameHud.hidden = false;
