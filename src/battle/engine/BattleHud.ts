@@ -68,7 +68,28 @@ function typeLabelPT(typeName: string): string {
   return formatPokemonTypePT(typeName).toUpperCase();
 }
 
-function dualLayerHpHtml(hp: number, trailHp: number, maxHp: number): string {
+interface HudDomRefs {
+  clockEl: HTMLElement | null;
+  lastClockText: string;
+  pTrailEl: HTMLElement | null;
+  pMainEl: HTMLElement | null;
+  pReadoutEl: HTMLElement | null;
+  pExpEl: HTMLElement | null;
+  oTrailEl: HTMLElement | null;
+  oMainEl: HTMLElement | null;
+  oReadoutEl: HTMLElement | null;
+  switchCdEl: HTMLElement | null;
+  partyBars: Array<HTMLElement | null>;
+  moveSlots: Array<{
+    btn: HTMLButtonElement;
+    statusEl: HTMLElement | null;
+    cdOverlayEl: HTMLElement | null;
+    cdBarEl: HTMLElement | null;
+    cdBarFillEl: HTMLElement | null;
+  } | null>;
+}
+
+function dualLayerHpHtml(hp: number, trailHp: number, maxHp: number, side: 'p' | 'o'): string {
   const safeMax = Math.max(1, maxHp);
   const hpPct = Math.max(0, Math.min(100, (hp / safeMax) * 100));
   const trailPct = Math.max(hpPct, Math.min(100, (trailHp / safeMax) * 100));
@@ -76,8 +97,8 @@ function dualLayerHpHtml(hp: number, trailHp: number, maxHp: number): string {
 
   return `
     <div class="th-hp-track">
-      <div class="th-hp-trail" style="width:${trailPct}%"></div>
-      <div class="th-hp-main ${colorClass}" style="width:${hpPct}%"></div>
+      <div class="th-hp-trail" data-hud-ref="${side}-hp-trail" style="width:${trailPct}%"></div>
+      <div class="th-hp-main ${colorClass}" data-hud-ref="${side}-hp-main" style="width:${hpPct}%"></div>
       <div class="th-hp-ticks"></div>
     </div>
   `;
@@ -100,6 +121,8 @@ export class BattleHud {
   private noticeTimer: number | null = null;
   private lastSnapshot: ArenaHudSnapshot | null = null;
   private lastRenderedHtml = '';
+  private lastStructureKey = '';
+  private domRefs: HudDomRefs | null = null;
   private victoryRafId: number | null = null;
   private animatedVictoryKey = '';
   private captureItems: InventoryItem[];
@@ -168,6 +191,8 @@ export class BattleHud {
     this.container.removeEventListener('error', this.handleCaptureImageError, true);
     this.container.innerHTML = '';
     this.lastRenderedHtml = '';
+    this.lastStructureKey = '';
+    this.domRefs = null;
     this.animatedVictoryKey = '';
     this.captureMode = false;
   }
@@ -202,12 +227,38 @@ export class BattleHud {
     this.lastSnapshot = snap;
     const p = snap.player;
     const o = snap.opponent;
+    const switchCooling = snap.playerSwitchCooldown > 0.02;
+
+    // Caminho rápido in-place durante o combate ativo: evita reconstruir innerHTML e <img> 20x/seg
+    const structureKey =
+      snap.status === 'ONGOING' && !this.captureMode
+        ? [
+            snap.status,
+            snap.opponentType,
+            p.pokemon.id,
+            p.pokemon.level,
+            o.pokemon.id,
+            o.pokemon.level,
+            snap.playerTeam.map((s) => `${s.pokemon.id}:${s.active ? 1 : 0}:${s.hp <= 0 ? 1 : 0}`).join(','),
+            snap.opponentTeam.map((s) => `${s.pokemon.id}:${s.hp > 0 ? 1 : 0}`).join(','),
+            snap.moves.map((m) => (m ? `${m.moveId}:${m.effectivenessMultiplier ?? ''}` : 'empty')).join(','),
+            switchCooling && snap.playerTeam.length > 1 ? '1' : '0',
+            snap.playerSwitching ? '1' : '0',
+            this.noticeText ?? '',
+            snap.opponentMoveBanner ?? '',
+          ].join('|')
+        : '';
+
+    if (structureKey && structureKey === this.lastStructureKey && this.domRefs) {
+      this.patchOngoingHudInPlace(snap, this.domRefs);
+      return;
+    }
+
     const pTypeBg = typeBg(p.pokemon.species.type_primary);
     const oTypeBg = typeBg(o.pokemon.species.type_primary);
 
-    const switchCooling = snap.playerSwitchCooldown > 0.02;
     const partySlotsHtml = snap.playerTeam
-      .map((slot) => {
+      .map((slot, idx) => {
         const fainted = slot.hp <= 0;
         const pct = Math.max(0, Math.min(100, (slot.hp / Math.max(1, slot.maxHp)) * 100));
         const lockedByCooldown = !slot.active && !fainted && (switchCooling || snap.playerSwitching);
@@ -224,7 +275,7 @@ export class BattleHud {
             ${fainted || slot.active || lockedByCooldown || snap.status !== 'ONGOING' ? 'disabled' : ''}
           >
             <img src="${esc(slot.pokemon.species.sprite_icon_url)}" alt="${esc(slot.pokemon.nickname)}" />
-            <div class="th-chip-hp"><div style="width:${pct}%"></div></div>
+            <div class="th-chip-hp"><div data-hud-ref="party-hp-${idx}" style="width:${pct}%"></div></div>
           </button>
         `;
       })
@@ -232,7 +283,7 @@ export class BattleHud {
 
     const switchCdPillHtml =
       switchCooling && snap.playerTeam.length > 1 && snap.status === 'ONGOING'
-        ? `<span class="th-switch-cd-pill" title="Cooldown entre trocas manuais (ignorado em caso de desmaio)">TROCA ${snap.playerSwitchCooldown.toFixed(1)}s</span>`
+        ? `<span class="th-switch-cd-pill" data-hud-ref="switch-cd" title="Cooldown entre trocas manuais (ignorado em caso de desmaio)">TROCA ${snap.playerSwitchCooldown.toFixed(1)}s</span>`
         : '';
 
     const oppPipsHtml =
@@ -302,7 +353,7 @@ export class BattleHud {
           <div class="th-ab-head">
             <span class="th-key-cap">${esc(m.keyLabel)}</span>
             <span class="th-ab-type-pill" style="background:${m.typeBg}">${esc(m.type)}</span>
-            <span class="th-ab-status ${ready ? 'is-ready' : 'is-cooling'}">
+            <span class="th-ab-status ${ready ? 'is-ready' : 'is-cooling'}" data-hud-ref="move-status-${m.slotIndex}">
               ${cooling ? `${m.cooldown.toFixed(1)}s` : 'PRONTO'}
             </span>
           </div>
@@ -313,7 +364,8 @@ export class BattleHud {
               ${effBadgeHtml}
             </div>
           </div>
-          ${cooling ? `<div class="th-ab-cd" style="height:${cdPct}%"></div><div class="th-ab-cd-bar"><span style="width:${readyPct}%"></span></div>` : ''}
+          <div class="th-ab-cd" data-hud-ref="move-cd-${m.slotIndex}" style="height:${cdPct}%"${cooling ? '' : ' hidden'}></div>
+          <div class="th-ab-cd-bar" data-hud-ref="move-cd-bar-${m.slotIndex}"${cooling ? '' : ' hidden'}><span data-hud-ref="move-cd-fill-${m.slotIndex}" style="width:${readyPct}%"></span></div>
         </button>
       `;
     }).join('');
@@ -457,15 +509,15 @@ export class BattleHud {
                       : ''
                   }
                 </div>
-                ${dualLayerHpHtml(p.hp, p.trailHp, p.maxHp)}
+                ${dualLayerHpHtml(p.hp, p.trailHp, p.maxHp, 'p')}
                 <div class="th-hp-readout">
                   <span class="th-hp-label">HP</span>
-                  <span>${p.hp} / ${p.maxHp}</span>
+                  <span data-hud-ref="p-hp-text">${p.hp} / ${p.maxHp}</span>
                 </div>
                 <div class="th-exp-row" title="EXP ${p.expInLevel} / ${p.expNeededForNext}">
                   <span class="th-exp-label">EXP</span>
                   <div class="th-exp-track">
-                    <div class="th-exp-fill" style="width:${p.expPct.toFixed(1)}%"></div>
+                    <div class="th-exp-fill" data-hud-ref="p-exp-fill" style="width:${p.expPct.toFixed(1)}%"></div>
                   </div>
                 </div>
               </div>
@@ -482,7 +534,7 @@ export class BattleHud {
               <span class="th-mode-chip th-mode-chip--${snap.opponentType.toLowerCase()}">
                 ${snap.opponentType === 'WILD' ? 'SELVAGEM' : 'TREINADOR'}
               </span>
-              <span class="th-clock-num">${formatClock(snap.elapsedSeconds)}</span>
+              <span class="th-clock-num" data-hud-ref="clock">${formatClock(snap.elapsedSeconds)}</span>
               <button type="button" class="th-esc-btn" data-hud-action="flee" title="Fugir (ESC)">
                 ESC
               </button>
@@ -509,9 +561,9 @@ export class BattleHud {
                       : ''
                   }
                 </div>
-                ${dualLayerHpHtml(o.hp, o.trailHp, o.maxHp)}
+                ${dualLayerHpHtml(o.hp, o.trailHp, o.maxHp, 'o')}
                 <div class="th-hp-readout th-hp-readout--right">
-                  <span>${o.hp} / ${o.maxHp}</span>
+                  <span data-hud-ref="o-hp-text">${o.hp} / ${o.maxHp}</span>
                   <span class="th-hp-label">HP</span>
                 </div>
               </div>
@@ -541,6 +593,8 @@ export class BattleHud {
     if (html !== this.lastRenderedHtml) {
       this.lastRenderedHtml = html;
       this.container.innerHTML = html;
+      this.lastStructureKey = structureKey;
+      this.domRefs = structureKey ? this.collectDomRefs(snap) : null;
 
       if (snap.status === 'PLAYER_WON' && snap.expRewards && snap.expRewards.length > 0) {
         const key = snap.expRewards
@@ -552,6 +606,126 @@ export class BattleHud {
         } else {
           this.applyFinalVictoryExpBars(snap.expRewards);
         }
+      }
+    }
+  }
+
+  private collectDomRefs(snap: ArenaHudSnapshot): HudDomRefs {
+    const q = <T extends HTMLElement = HTMLElement>(ref: string): T | null =>
+      this.container.querySelector<T>(`[data-hud-ref="${ref}"]`);
+
+    const partyBars = snap.playerTeam.map((_, idx) => q(`party-hp-${idx}`));
+    const moveSlots = COMBAT_SLOTS.map((slotDesc) => {
+      const btn = this.container.querySelector<HTMLButtonElement>(
+        `[data-hud-action="use-move"][data-slot-index="${slotDesc.index}"]`
+      );
+      if (!btn) return null;
+      return {
+        btn,
+        statusEl: q(`move-status-${slotDesc.index}`),
+        cdOverlayEl: q(`move-cd-${slotDesc.index}`),
+        cdBarEl: q(`move-cd-bar-${slotDesc.index}`),
+        cdBarFillEl: q(`move-cd-fill-${slotDesc.index}`),
+      };
+    });
+
+    return {
+      clockEl: q('clock'),
+      lastClockText: formatClock(snap.elapsedSeconds),
+      pTrailEl: q('p-hp-trail'),
+      pMainEl: q('p-hp-main'),
+      pReadoutEl: q('p-hp-text'),
+      pExpEl: q('p-exp-fill'),
+      oTrailEl: q('o-hp-trail'),
+      oMainEl: q('o-hp-main'),
+      oReadoutEl: q('o-hp-text'),
+      switchCdEl: q('switch-cd'),
+      partyBars,
+      moveSlots,
+    };
+  }
+
+  private patchFighterHp(
+    trailEl: HTMLElement | null,
+    mainEl: HTMLElement | null,
+    readoutEl: HTMLElement | null,
+    hp: number,
+    trailHp: number,
+    maxHp: number
+  ): void {
+    const safeMax = Math.max(1, maxHp);
+    const hpPct = Math.max(0, Math.min(100, (hp / safeMax) * 100));
+    const trailPct = Math.max(hpPct, Math.min(100, (trailHp / safeMax) * 100));
+    const colorClass = hpPct < 20 ? 'is-low' : hpPct <= 50 ? 'is-mid' : 'is-high';
+
+    if (trailEl) trailEl.style.width = `${trailPct}%`;
+    if (mainEl) {
+      mainEl.style.width = `${hpPct}%`;
+      mainEl.classList.remove('is-high', 'is-mid', 'is-low');
+      mainEl.classList.add(colorClass);
+    }
+    if (readoutEl) {
+      const next = `${hp} / ${maxHp}`;
+      if (readoutEl.textContent !== next) readoutEl.textContent = next;
+    }
+  }
+
+  private patchOngoingHudInPlace(snap: ArenaHudSnapshot, refs: HudDomRefs): void {
+    const clockText = formatClock(snap.elapsedSeconds);
+    if (refs.clockEl && clockText !== refs.lastClockText) {
+      refs.lastClockText = clockText;
+      refs.clockEl.textContent = clockText;
+    }
+
+    this.patchFighterHp(refs.pTrailEl, refs.pMainEl, refs.pReadoutEl, snap.player.hp, snap.player.trailHp, snap.player.maxHp);
+    this.patchFighterHp(refs.oTrailEl, refs.oMainEl, refs.oReadoutEl, snap.opponent.hp, snap.opponent.trailHp, snap.opponent.maxHp);
+
+    if (refs.pExpEl) {
+      refs.pExpEl.style.width = `${snap.player.expPct.toFixed(1)}%`;
+    }
+
+    if (refs.switchCdEl) {
+      const cdTxt = `TROCA ${snap.playerSwitchCooldown.toFixed(1)}s`;
+      if (refs.switchCdEl.textContent !== cdTxt) refs.switchCdEl.textContent = cdTxt;
+    }
+
+    for (let i = 0; i < snap.playerTeam.length; i++) {
+      const bar = refs.partyBars[i];
+      if (!bar) continue;
+      const slot = snap.playerTeam[i];
+      const pct = Math.max(0, Math.min(100, (slot.hp / Math.max(1, slot.maxHp)) * 100));
+      bar.style.width = `${pct}%`;
+    }
+
+    for (let i = 0; i < COMBAT_SLOTS.length; i++) {
+      const slotRef = refs.moveSlots[i];
+      const m = snap.moves[i];
+      if (!slotRef || !m) continue;
+
+      const cooling = m.cooldown > 0.02;
+      const cdPct = Math.min(100, (m.cooldown / Math.max(0.01, m.maxCooldown)) * 100);
+      const readyPct = Math.max(0, Math.min(100, 100 - cdPct));
+
+      slotRef.btn.disabled = cooling;
+      slotRef.btn.classList.toggle('is-cooling', cooling);
+      slotRef.btn.classList.toggle('is-ready', !cooling);
+
+      if (slotRef.statusEl) {
+        const txt = cooling ? `${m.cooldown.toFixed(1)}s` : 'PRONTO';
+        if (slotRef.statusEl.textContent !== txt) slotRef.statusEl.textContent = txt;
+        slotRef.statusEl.classList.toggle('is-cooling', cooling);
+        slotRef.statusEl.classList.toggle('is-ready', !cooling);
+      }
+
+      if (slotRef.cdOverlayEl) {
+        slotRef.cdOverlayEl.hidden = !cooling;
+        if (cooling) slotRef.cdOverlayEl.style.height = `${cdPct}%`;
+      }
+      if (slotRef.cdBarEl) {
+        slotRef.cdBarEl.hidden = !cooling;
+      }
+      if (slotRef.cdBarFillEl && cooling) {
+        slotRef.cdBarFillEl.style.width = `${readyPct}%`;
       }
     }
   }
@@ -934,6 +1108,7 @@ export class BattleHud {
     const btn = (e.target as HTMLElement)?.closest<HTMLElement>('[data-hud-action]');
     if (!btn) return;
     e.stopPropagation();
+    btn.blur();
     const action = btn.dataset.hudAction;
     if (action === 'use-move') {
       const idx = Number(btn.dataset.slotIndex);

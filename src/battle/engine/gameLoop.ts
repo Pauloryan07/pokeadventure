@@ -79,6 +79,7 @@ import { resolveMoveVfx } from './vfxPresets';
 
 const DASH_COOLDOWN = 2.0; // Interno (sem barra ou indicador visual)
 const DASH_DURATION = 0.19;
+const INPUT_BUFFER_WINDOW = 0.135; // 135ms de input buffer para Espaço/Dash e ataques
 
 // Parâmetros configuráveis de troca de Pokémon, efeito de Pokébola e invulnerabilidade (i-frames)
 const PLAYER_SWITCH_COOLDOWN = 6.0;
@@ -160,7 +161,10 @@ export class ArenaGameLoop {
   private rafId: number | null = null;
   private lastTime = 0;
   private hudEmitAccum = 0;
+  private hudDirty = false;
   private dashAfterimageAccum = 0;
+  private dashBufferTimer = 0;
+  private bufferedMove: { slotIndex: number; aimAtOpponent: boolean; timer: number } | null = null;
   private endEmitted = false;
   private hpLevelBonusByPokemonId = new Map<number, number>();
   private newlyUnlockedMovesByPokemonId = new Map<number, string[]>();
@@ -300,6 +304,7 @@ export class ArenaGameLoop {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown, true);
     window.addEventListener('keyup', this.handleKeyUp, true);
+    window.addEventListener('blur', this.handleWindowBlur);
     window.addEventListener('contextmenu', this.handleContextMenu, true);
     this.canvas.addEventListener('mousemove', this.handleMouseMove);
     this.canvas.addEventListener('mousedown', this.handleMouseDown);
@@ -319,6 +324,7 @@ export class ArenaGameLoop {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown, true);
     window.removeEventListener('keyup', this.handleKeyUp, true);
+    window.removeEventListener('blur', this.handleWindowBlur);
     window.removeEventListener('contextmenu', this.handleContextMenu, true);
     this.canvas.removeEventListener('mousemove', this.handleMouseMove);
     this.canvas.removeEventListener('mousedown', this.handleMouseDown);
@@ -686,9 +692,8 @@ export class ArenaGameLoop {
   private handleMouseDown = (e: MouseEvent): void => {
     if (
       this.state.status !== 'ONGOING' ||
-      this.state.countdownTimer > 0.6 ||
-      this.state.pendingKnockoutSide ||
-      this.state.playerSwitchAnim
+      this.state.countdownTimer > 0.78 ||
+      this.state.pendingKnockoutSide
     ) {
       return;
     }
@@ -705,11 +710,13 @@ export class ArenaGameLoop {
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     const key = e.key.toLowerCase();
+    const isSpace = e.code === 'Space' || key === ' ';
 
     // Impede vazamento de controles para o Phaser atrás do overlay
     if (
+      isSpace ||
       [
-        'w', 'a', 's', 'd', 'q', 'e', ' ', 'escape', 'shift', 'tab',
+        'w', 'a', 's', 'd', 'q', 'e', 'escape', 'shift', 'tab',
         'arrowup', 'arrowdown', 'arrowleft', 'arrowright',
       ].includes(key)
     ) {
@@ -719,7 +726,7 @@ export class ArenaGameLoop {
 
     if (this.state.status !== 'ONGOING') return;
 
-    this.keysDown.add(key);
+    this.keysDown.add(isSpace ? ' ' : key);
 
     if (e.repeat) return;
 
@@ -728,10 +735,10 @@ export class ArenaGameLoop {
       return;
     }
 
-    if (this.state.countdownTimer > 0.6 || this.state.pendingKnockoutSide || this.state.playerSwitchAnim) return;
+    if (this.state.countdownTimer > 0.78 || this.state.pendingKnockoutSide) return;
 
-    // Slot 2 = Tecla Q, Slot 3 = Tecla E, Espaço = Dash
-    if (key === ' ') {
+    // Slot 2 = Tecla Q, Slot 3 = Tecla E, Espaço = Dash (captura imediata no keydown + buffer curto)
+    if (isSpace) {
       this.castDash();
     } else if (key === 'q') {
       this.triggerEquippedMove(2, false);
@@ -741,7 +748,15 @@ export class ArenaGameLoop {
   };
 
   private handleKeyUp = (e: KeyboardEvent): void => {
-    this.keysDown.delete(e.key.toLowerCase());
+    const key = e.key.toLowerCase();
+    const isSpace = e.code === 'Space' || key === ' ';
+    this.keysDown.delete(isSpace ? ' ' : key);
+  };
+
+  private handleWindowBlur = (): void => {
+    this.keysDown.clear();
+    this.dashBufferTimer = 0;
+    this.bufferedMove = null;
   };
 
   private getAimAngle(aimAtOpponent = false): number {
@@ -757,19 +772,48 @@ export class ArenaGameLoop {
     );
   }
 
+  private canExecuteDashNow(): boolean {
+    const p = this.state.player;
+    return (
+      this.state.status === 'ONGOING' &&
+      this.state.countdownTimer <= 0.6 &&
+      !this.state.pendingKnockoutSide &&
+      !this.state.playerSwitchAnim &&
+      this.state.hitstopTimer <= 0 &&
+      this.state.cooldowns.dash <= 0.001 &&
+      p.dashTimer <= 0 &&
+      p.anim.state !== 'FAINT'
+    );
+  }
+
   public castDash(): void {
     const p = this.state.player;
     if (
       this.state.status !== 'ONGOING' ||
-      this.state.countdownTimer > 0.6 ||
+      this.state.countdownTimer > 0.78 ||
       this.state.pendingKnockoutSide ||
-      this.state.playerSwitchAnim ||
-      this.state.cooldowns.dash > 0 ||
-      p.dashTimer > 0 ||
       p.anim.state === 'FAINT'
     ) {
       return;
     }
+
+    if (!this.canExecuteDashNow()) {
+      this.dashBufferTimer = INPUT_BUFFER_WINDOW;
+      return;
+    }
+
+    this.executeDashNow();
+  }
+
+  private executeDashNow(): void {
+    const p = this.state.player;
+    this.dashBufferTimer = 0;
+
+    // Cancela imediatamente travas residuais do fim de ataque/recuo ou knockback para resposta instantânea
+    p.anim.attackTimer = 0;
+    p.anim.hurtTimer = 0;
+    p.knockVx = 0;
+    p.knockVy = 0;
 
     let dx = 0;
     let dy = 0;
@@ -788,12 +832,17 @@ export class ArenaGameLoop {
       dy /= len;
     }
 
+    const dashSpeed = computeDashSpeed(p.moveSpeed);
     p.dashDirX = dx;
     p.dashDirY = dy;
     p.dashTimer = DASH_DURATION;
-    p.invulnTimer = DASH_DURATION + 0.08;
+    p.invulnTimer = Math.max(p.invulnTimer, DASH_DURATION + 0.08);
+    p.vx = dx * dashSpeed;
+    p.vy = dy * dashSpeed;
+    p.visualAngle = Math.atan2(dy, dx);
     this.state.cooldowns.dash = DASH_COOLDOWN;
     this.dashAfterimageAccum = 0;
+    this.hudDirty = true;
     spawnDashBurst(this.state, p.x, p.y, getTypeColor(p.pokemon.species.type_primary));
     spawnGroundDecal(this.state, p.x, p.y + 4, 18, 'DUST_RING');
   }
@@ -802,83 +851,114 @@ export class ArenaGameLoop {
     const p = this.state.player;
     if (
       this.state.status !== 'ONGOING' ||
-      this.state.countdownTimer > 0.6 ||
+      this.state.countdownTimer > 0.78 ||
       this.state.pendingKnockoutSide ||
-      this.state.playerSwitchAnim ||
       p.anim.state === 'FAINT'
     ) {
       return;
     }
     if (slotIndex < 0 || slotIndex > 3) return;
-    if (this.state.moveCooldowns[slotIndex] > 0.01) return;
 
     const moveState = ensurePokemonMoves(p.pokemon);
     const slot = moveState.equipped[slotIndex];
     if (!slot) {
-      const desc = COMBAT_SLOTS[slotIndex];
-      if (desc) this.callbacks.onNotice(`Slot ${desc.label} está vazio! Configure na aba Moves.`);
+      if (this.state.countdownTimer <= 0.6) {
+        const desc = COMBAT_SLOTS[slotIndex];
+        if (desc) this.callbacks.onNotice(`Slot ${desc.label} está vazio! Configure na aba Moves.`);
+      }
       return;
     }
 
     const move = getMoveById(slot.moveId);
     if (!move) return;
 
+    const blockedByState =
+      this.state.countdownTimer > 0.6 ||
+      Boolean(this.state.playerSwitchAnim) ||
+      this.state.hitstopTimer > 0 ||
+      this.state.moveCooldowns[slotIndex] > 0.01;
+
+    if (blockedByState) {
+      this.bufferedMove = { slotIndex, aimAtOpponent, timer: INPUT_BUFFER_WINDOW };
+      return;
+    }
+
+    this.bufferedMove = null;
+    this.executeMoveImmediate(slotIndex, move, aimAtOpponent);
+  }
+
+  private flushBufferedInputs(): void {
+    if (this.dashBufferTimer > 0 && this.canExecuteDashNow()) {
+      this.executeDashNow();
+    }
+
+    if (this.bufferedMove) {
+      const bm = this.bufferedMove;
+      const p = this.state.player;
+      if (
+        this.state.status === 'ONGOING' &&
+        this.state.countdownTimer <= 0.6 &&
+        !this.state.pendingKnockoutSide &&
+        !this.state.playerSwitchAnim &&
+        this.state.hitstopTimer <= 0 &&
+        p.anim.state !== 'FAINT' &&
+        this.state.moveCooldowns[bm.slotIndex] <= 0.01
+      ) {
+        this.bufferedMove = null;
+        const moveState = ensurePokemonMoves(p.pokemon);
+        const slot = moveState.equipped[bm.slotIndex];
+        const move = slot ? getMoveById(slot.moveId) : undefined;
+        if (move) {
+          this.executeMoveImmediate(bm.slotIndex, move, bm.aimAtOpponent);
+        }
+      }
+    }
+  }
+
+  private executeMoveImmediate(
+    slotIndex: number,
+    move: MoveDefinition,
+    aimAtOpponent: boolean
+  ): void {
     // Inicia o cooldown individual apenas deste slot (proporcional à força do golpe)
     const cd = getMoveCooldown(move);
     this.state.moveCooldowns[slotIndex] = cd;
     this.state.moveMaxCooldowns[slotIndex] = cd;
-    this.emitHud();
+    this.hudDirty = true;
 
-    void this.executeMoveWithAnimationHook(move, aimAtOpponent);
-  }
-
-  private async executeMoveWithAnimationHook(
-    move: MoveDefinition,
-    aimAtOpponent: boolean
-  ): Promise<void> {
     const p = this.state.player;
     const opp = this.state.opponent;
-    const angle = this.getAimAngle(aimAtOpponent);
+    const fireAngle = this.getAimAngle(aimAtOpponent);
     const palette = getTypePalette(move.type);
     const moveVfx = resolveMoveVfx(move);
 
-    // Feedback imediato no mapa + avanço/recuo (lunge) proporcional à força do golpe
+    // Feedback imediato + execução instantânea no mesmo frame (sem timer bloqueante)
     const animRecoil =
       move.category === 'physical'
         ? 0.95 + moveVfx.intensity * 0.45
         : move.category === 'special'
         ? -(0.55 + moveVfx.intensity * 0.35)
         : 0.35;
-    triggerAttackAnim(p, angle, animRecoil);
+    triggerAttackAnim(p, fireAngle, animRecoil);
     if (move.category !== 'physical') {
-      this.vfx.spawnCastCharge(p, move, angle);
+      this.vfx.spawnCastCharge(p, move, fireAngle);
     }
     this.state.playerTrainerReact = { state: 'COMMAND', timer: 0.28 };
     this.callbacks.onNotice(`${p.pokemon.nickname} usou ${move.name}!`);
     spawnStatusText(this.state, p.x, p.y - 46, move.name.toUpperCase(), palette.accent, 0.8);
 
-    // 2. Hook assíncrono isolado para animações visuais futuras no mapa
-    await playMoveAnimation(
+    void playMoveAnimation(
       move.id,
       { side: 'PLAYER', pokemon: p.pokemon, element: null },
       { side: 'OPPONENT', pokemon: opp.pokemon, element: null }
     );
 
-    if (
-      this.destroyed ||
-      this.state.status !== 'ONGOING' ||
-      this.state.pendingKnockoutSide ||
-      this.state.playerSwitchAnim ||
-      this.state.player.pokemon.id !== p.pokemon.id ||
-      this.state.player.hp <= 0 ||
-      this.state.opponent.hp <= 0
-    ) {
+    if (this.destroyed || this.state.player.hp <= 0 || this.state.opponent.hp <= 0) {
       return;
     }
 
     const activePlayer = this.state.player;
     const activeOpp = this.state.opponent;
-    const fireAngle = this.getAimAngle(aimAtOpponent);
     const rangeSpec = getMoveRangeSpec(move);
 
     // 3A. Golpes de status (cura, buff no usuário ou onda direcional)
@@ -1378,8 +1458,9 @@ export class ArenaGameLoop {
     this.renderer.render(this.ctx, this.state, this.vfx);
 
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.05) {
+    if (this.hudDirty || this.hudEmitAccum >= 0.05) {
       this.hudEmitAccum = 0;
+      this.hudDirty = false;
       this.emitHud();
     }
 
@@ -1389,7 +1470,18 @@ export class ArenaGameLoop {
   private update(dt: number): void {
     const s = this.state;
 
-    // Hitstop micro-pausa de impacto (mantém screen shake e partículas respirando!)
+    // Atualiza timers do input buffer mesmo durante hitstop curto
+    if (this.dashBufferTimer > 0) {
+      this.dashBufferTimer = Math.max(0, this.dashBufferTimer - dt);
+    }
+    if (this.bufferedMove) {
+      this.bufferedMove.timer -= dt;
+      if (this.bufferedMove.timer <= 0) {
+        this.bufferedMove = null;
+      }
+    }
+
+    // Hitstop micro-pausa de impacto (mantém screen shake respirando!)
     if (s.hitstopTimer > 0) {
       s.hitstopTimer = Math.max(0, s.hitstopTimer - dt);
       s.screenShake = Math.max(0, s.screenShake - dt * 1.4);
@@ -1444,6 +1536,7 @@ export class ArenaGameLoop {
       }
 
       this.updateSwitchTransitions(dt);
+      this.flushBufferedInputs();
       this.updatePlayerMovement(dt);
 
       updateEnemyAi(s, dt, {

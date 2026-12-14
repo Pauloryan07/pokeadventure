@@ -89,6 +89,16 @@ export interface EnemyAiConfig {
   switchLowHpThreshold: number;
   /** Intervalo entre avaliações táticas de troca do treinador (em segundos). */
   switchEvalInterval: number;
+  /** Tempo mínimo de reação humana antes de executar esquiva (segundos, ex: 0.18 = 180ms). */
+  evadeReactionMin: number;
+  /** Tempo máximo de reação antes de executar esquiva (segundos, ex: 0.28 = 280ms). */
+  evadeReactionMax: number;
+  /** Cooldown claro entre tentativas de esquiva reativa do inimigo (em segundos). */
+  evadeCooldown: number;
+  /** Margem de erro angular da esquiva em radianos (permite que o jogador preveja/acerte golpes). */
+  evadeErrorAngle: number;
+  /** Probabilidade (0..1) de usar dash na esquiva quando o dash estiver pronto; senão faz sidestep. */
+  evadeDashChance: number;
 }
 
 export interface EnemyAiRuntimeState {
@@ -118,6 +128,18 @@ export interface EnemyAiRuntimeState {
   dashTowardPlayer: boolean;
   strafeDir: number;
   strafeTimer: number;
+  /** Fase contínua para aproximação orgânica em arco/diagonal. */
+  weavePhase: number;
+  /** Timer de cooldown entre esquivas reativas. */
+  evadeCooldown: number;
+  /** Timer de reação realista (180–280ms) antes de executar a esquiva detectada. */
+  evadeReactionTimer: number;
+  evadeThreatAngle: number;
+  evadeTriggerDir: number;
+  evadeThreatKind: 'NONE' | 'PROJECTILE' | 'RUSH';
+  /** Impulso lateral curto quando esquiva sem gastar dash. */
+  evadeSidestepTimer: number;
+  evadeSidestepAngle: number;
   activeMoveId: string | null;
   moveCooldowns: Record<string, number>;
   config: EnemyAiConfig;
