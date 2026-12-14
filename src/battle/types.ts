@@ -52,6 +52,9 @@ export interface PlayerPokemon {
   ev_sp_attack?: number;
   ev_sp_defense?: number;
   ev_speed?: number;
+  nature?: string;
+  nature_up?: string | null;
+  nature_down?: string | null;
   is_active: boolean;
   slot_position: number;
   held_item?: string | null;

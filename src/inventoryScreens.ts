@@ -33,6 +33,7 @@ export type InventoryViewContext = {
   paintCharacter(canvas: HTMLCanvasElement, characterId: string): void;
   onSelectTeam(id: number): void;
   onReorderTeam(sourceId: number, targetId: number): Promise<void>;
+  onOpenStatus(): void;
   teamReorderNotice: string;
   onCloseInventory(): void;
   onUseBagItem(itemId: number, pokemonId: number): Promise<string>;
@@ -253,6 +254,19 @@ function buildProfile(root: HTMLElement, ctx: InventoryViewContext) {
 function buildTeam(root: HTMLElement, ctx: InventoryViewContext) {
   root.append(el('h2', 'pty-visually-hidden', `Seu time: ${ctx.team.length} de 6 Pokémon`));
   const selected = ctx.team.find((p) => p.id === ctx.selectedTeamId) ?? ctx.team.find((p) => p.is_active) ?? ctx.team[0];
+  if (selected) {
+    const statusAction = el('div', 'pty-status-action');
+    statusAction.append(
+      el('span', '', `SELECIONADO · ${selected.nickname} · NV. ${selected.level}`),
+    );
+    const statusButton = button('pty-back pty-status-button', 'VER STATUS');
+    statusButton.addEventListener('click', () => {
+      ctx.onClick();
+      ctx.onOpenStatus();
+    });
+    statusAction.append(statusButton);
+    root.append(statusAction);
+  }
   const grid = el('div', 'pty-grid');
   grid.setAttribute('role', 'group');
   grid.setAttribute('aria-label', 'Pokémon do seu time');
@@ -319,7 +333,9 @@ function buildTeam(root: HTMLElement, ctx: InventoryViewContext) {
   });
   const back = button('pty-back', 'VOLTAR');
   back.addEventListener('click', () => { ctx.onClick(); ctx.onCloseInventory(); });
-  footer.append(organize, back);
+  const footerActions = el('div', 'pty-footer-actions');
+  footerActions.append(organize, back);
+  footer.append(footerActions);
   root.append(grid, footer);
 }
 

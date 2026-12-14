@@ -150,6 +150,7 @@ async function getTableColumns(tableName: string): Promise<Set<string>> {
 export async function runMigrations(): Promise<void> {
   if (env.databaseUrl) {
     await runPostgresMigrations();
+    await pokemonRepository.backfillMissingNatures();
     await evolutionService.ensureLocalRulesSeeded();
     return;
   }
@@ -205,6 +206,9 @@ export async function runMigrations(): Promise<void> {
   if (!pokeCols.has('held_item')) {
     await execute(`ALTER TABLE player_pokemons ADD COLUMN held_item TEXT NULL`);
   }
+  if (!pokeCols.has('nature')) {
+    await execute(`ALTER TABLE player_pokemons ADD COLUMN nature TEXT NULL`);
+  }
   for (const stat of ['hp', 'attack', 'defense', 'sp_attack', 'sp_defense', 'speed']) {
     if (!pokeCols.has(`iv_${stat}`)) await execute(`ALTER TABLE player_pokemons ADD COLUMN iv_${stat} INTEGER NOT NULL DEFAULT 0`);
     if (!pokeCols.has(`ev_${stat}`)) await execute(`ALTER TABLE player_pokemons ADD COLUMN ev_${stat} INTEGER NOT NULL DEFAULT 0`);
@@ -219,6 +223,7 @@ export async function runMigrations(): Promise<void> {
     await execute(`ALTER TABLE player_pokemons ADD COLUMN box_position INTEGER NOT NULL DEFAULT 1 CHECK (box_position BETWEEN 1 AND 30)`);
   }
   await execute(`CREATE INDEX IF NOT EXISTS idx_player_pokemons_box ON player_pokemons(trainer_id, is_in_box, box_number, box_position)`);
+  await pokemonRepository.backfillMissingNatures();
   await execScript(`
     CREATE TABLE IF NOT EXISTS trainer_house_breedings (
       machine_id TEXT PRIMARY KEY REFERENCES trainer_house_furniture(id) ON DELETE CASCADE,

@@ -130,6 +130,7 @@ CREATE TABLE IF NOT EXISTS player_pokemons (
   box_number INTEGER NOT NULL DEFAULT 1 CHECK (box_number >= 1),
   box_position INTEGER NOT NULL DEFAULT 1 CHECK (box_position BETWEEN 1 AND 30),
   held_item TEXT NULL,
+  nature TEXT NULL,
   iv_hp INTEGER NOT NULL DEFAULT 0 CHECK (iv_hp BETWEEN 0 AND 31),
   iv_attack INTEGER NOT NULL DEFAULT 0 CHECK (iv_attack BETWEEN 0 AND 31),
   iv_defense INTEGER NOT NULL DEFAULT 0 CHECK (iv_defense BETWEEN 0 AND 31),

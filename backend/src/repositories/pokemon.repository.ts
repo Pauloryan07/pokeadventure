@@ -1,6 +1,7 @@
 import { execute, queryAll, queryOne, withTransaction, type DatabaseTransaction } from '../config/database.js';
 import { Gender, PlayerPokemon, PokemonSpecies } from '../models/types.js';
 import { calculatePokemonStats, estimateBaseExp, expForLevel } from '../utils/stats.js';
+import { getPokemonNature, randomPokemonNature } from '../data/natures.js';
 import { AppError } from '../utils/errors.js';
 
 interface JoinedPokemonRow {
@@ -28,6 +29,7 @@ interface JoinedPokemonRow {
   box_number: number;
   box_position: number;
   held_item: string | null;
+  nature: string | null;
   s_id: number;
   s_pokedex_number: number;
   s_name: string;
@@ -51,7 +53,7 @@ const BASE_SELECT = `
     p.current_hp, p.max_hp, p.attack, p.defense, p.sp_attack, p.sp_defense, p.speed,
     p.iv_hp, p.iv_attack, p.iv_defense, p.iv_sp_attack, p.iv_sp_defense, p.iv_speed,
     p.ev_hp, p.ev_attack, p.ev_defense, p.ev_sp_attack, p.ev_sp_defense, p.ev_speed,
-    p.is_active, p.slot_position, p.held_item, p.is_in_box, p.box_number, p.box_position,
+    p.is_active, p.slot_position, p.held_item, p.nature, p.is_in_box, p.box_number, p.box_position,
     s.id AS s_id, s.pokedex_number AS s_pokedex_number, s.name AS s_name,
     s.type_primary AS s_type_primary, s.type_secondary AS s_type_secondary,
     s.base_hp AS s_base_hp, s.base_attack AS s_base_attack, s.base_defense AS s_base_defense,
@@ -93,7 +95,9 @@ function mapRow(row: JoinedPokemonRow): PlayerPokemon {
   };
 
   const level = Number(row.level);
+  const nature = getPokemonNature(row.nature);
   const genetics = {
+    nature: nature.name,
     iv_hp: Number(row.iv_hp ?? 0), iv_attack: Number(row.iv_attack ?? 0), iv_defense: Number(row.iv_defense ?? 0),
     iv_sp_attack: Number(row.iv_sp_attack ?? 0), iv_sp_defense: Number(row.iv_sp_defense ?? 0), iv_speed: Number(row.iv_speed ?? 0),
     ev_hp: Number(row.ev_hp ?? 0), ev_attack: Number(row.ev_attack ?? 0), ev_defense: Number(row.ev_defense ?? 0),
@@ -124,6 +128,8 @@ function mapRow(row: JoinedPokemonRow): PlayerPokemon {
         ? Number(row.sp_defense)
         : derivedStats.sp_defense,
     speed: Number(row.speed),
+    nature_up: nature.increasedStat,
+    nature_down: nature.decreasedStat,
     ...genetics,
     is_active: Boolean(row.is_active),
     slot_position: Number(row.slot_position),
@@ -153,6 +159,7 @@ export interface CreatePokemonInput {
   iv_sp_attack?: number; iv_sp_defense?: number; iv_speed?: number;
   ev_hp?: number; ev_attack?: number; ev_defense?: number;
   ev_sp_attack?: number; ev_sp_defense?: number; ev_speed?: number;
+  nature?: string;
   is_active: boolean;
   slot_position: number;
   is_in_box?: boolean;
@@ -179,7 +186,8 @@ async function insertPokemon(tx: DatabaseTransaction, input: CreatePokemonInput,
     [input.species_id],
   );
   if (!species) throw new Error('Espécie de Pokémon não encontrada.');
-  const calculated = calculatePokemonStats(species, input.level, genetics);
+  const nature = input.nature ? getPokemonNature(input.nature) : randomPokemonNature();
+  const calculated = calculatePokemonStats(species, input.level, { ...genetics, nature: nature.name });
   const currentHp = input.current_hp >= input.max_hp
     ? calculated.max_hp
     : Math.max(0, Math.min(calculated.max_hp, input.current_hp));
@@ -187,12 +195,14 @@ async function insertPokemon(tx: DatabaseTransaction, input: CreatePokemonInput,
     `INSERT INTO player_pokemons (
       trainer_id, species_id, nickname, level, exp, gender,
       current_hp, max_hp, attack, defense, sp_attack, sp_defense, speed,
+      nature,
       iv_hp, iv_attack, iv_defense, iv_sp_attack, iv_sp_defense, iv_speed,
       ev_hp, ev_attack, ev_defense, ev_sp_attack, ev_sp_defense, ev_speed,
       is_active, slot_position, is_in_box, box_number, box_position
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
     [input.trainer_id, input.species_id, input.nickname.trim() || species.name, input.level, input.exp, input.gender,
       currentHp, calculated.max_hp, calculated.attack, calculated.defense, calculated.sp_attack, calculated.sp_defense, calculated.speed,
+      nature.name,
       genetics.iv_hp, genetics.iv_attack, genetics.iv_defense, genetics.iv_sp_attack, genetics.iv_sp_defense, genetics.iv_speed,
       genetics.ev_hp, genetics.ev_attack, genetics.ev_defense, genetics.ev_sp_attack, genetics.ev_sp_defense, genetics.ev_speed,
       input.is_active ? 1 : 0, input.slot_position, input.is_in_box ? 1 : 0, input.box_number ?? 1, input.box_position ?? 1]
@@ -285,6 +295,34 @@ export class PokemonRepository {
   async findAll(): Promise<PlayerPokemon[]> {
     const rows = await queryAll<JoinedPokemonRow>(`${BASE_SELECT} ORDER BY p.id ASC`);
     return rows.map(mapRow);
+  }
+
+  async backfillMissingNatures(): Promise<void> {
+    const rows = await queryAll<JoinedPokemonRow>(
+      `${BASE_SELECT} WHERE p.nature IS NULL OR TRIM(p.nature) = '' ORDER BY p.id ASC`
+    );
+    for (const row of rows) {
+      const pokemon = mapRow(row);
+      const nature = randomPokemonNature();
+      const stats = calculatePokemonStats(pokemon.species, pokemon.level, { ...pokemon, nature: nature.name });
+      await execute(
+        `UPDATE player_pokemons
+         SET nature = ?, current_hp = ?, max_hp = ?, attack = ?, defense = ?,
+             sp_attack = ?, sp_defense = ?, speed = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [
+          nature.name,
+          Math.max(0, Math.min(stats.max_hp, pokemon.current_hp)),
+          stats.max_hp,
+          stats.attack,
+          stats.defense,
+          stats.sp_attack,
+          stats.sp_defense,
+          stats.speed,
+          pokemon.id,
+        ]
+      );
+    }
   }
 
   async updateHp(id: number, currentHp: number): Promise<void> {
