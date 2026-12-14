@@ -102,7 +102,7 @@ export function prepareStartingMap(
   collision: Phaser.Tilemaps.TilemapLayer,
   _grassIndex: number,
 ): {
-  art: Phaser.GameObjects.Image[];
+  art: (Phaser.GameObjects.Image | Phaser.GameObjects.Sprite)[];
   grassLayer?: Phaser.Tilemaps.TilemapLayer;
   tallGrassCells: Set<string>;
 } {
@@ -174,7 +174,7 @@ export function prepareStartingMap(
   }
 
   const scale = tileSize / 16;
-  const art: Phaser.GameObjects.Image[] = [];
+  const art: (Phaser.GameObjects.Image | Phaser.GameObjects.Sprite)[] = [];
   const addLayer = (key: string, depth: number, paint: Paint) => {
     art.push(pixelImage(scene, `ow-${location}-${key}`, 0, 0, width * 16, height * 16, scale, depth, paint));
   };
@@ -266,8 +266,9 @@ export function prepareStartingMap(
   }
 
   if (isTown) {
-    art.push(pixelImage(scene, 'ow-town-fountain', (13.5 - 22 / 16) * tileSize, 12.25 * tileSize,
-      44, 48, scale, 4 + 14 / height, drawFountain));
+    const fountainScale = scale * 0.9;
+    art.push(fountainSprite(scene, 13.5 * tileSize, 12 * tileSize + 52 * scale,
+      fountainScale, 4 + 14 / height));
     for (const y of [11, 17]) {
       art.push(pixelImage(scene, `ow-town-bench-${y}`, 12 * tileSize, (y - 0.25) * tileSize,
         48, 20, scale, 4 + y / height, (ctx) => drawBench(ctx, y === 11)));
@@ -292,6 +293,40 @@ function pixelImage(
     texture.refresh();
   }
   return scene.add.image(x, y, key).setOrigin(0).setScale(scale).setDepth(depth);
+}
+
+function fountainSprite(scene: Phaser.Scene, centerX: number, bottomY: number, scale: number, depth: number) {
+  const textureKey = 'ow-town-fountain-frames';
+  const animationKey = 'ow-town-fountain-flow';
+  if (!scene.textures.exists(textureKey)) {
+    const texture = scene.textures.createCanvas(textureKey, 128, 76);
+    if (!texture) throw new Error('Não foi possível criar a textura da fonte.');
+    const ctx = texture.getContext();
+    ctx.imageSmoothingEnabled = false;
+    ctx.save();
+    drawFountain(ctx, 0);
+    ctx.restore();
+    ctx.save();
+    ctx.translate(64, 0);
+    drawFountain(ctx, 1);
+    ctx.restore();
+    texture.add('flow-0', 0, 0, 0, 64, 76);
+    texture.add('flow-1', 0, 64, 0, 64, 76);
+    texture.refresh();
+  }
+  if (!scene.anims.exists(animationKey)) {
+    scene.anims.create({
+      key: animationKey,
+      frames: [
+        { key: textureKey, frame: 'flow-0' },
+        { key: textureKey, frame: 'flow-1' },
+      ],
+      frameRate: 3,
+      repeat: -1,
+    });
+  }
+  return scene.add.sprite(centerX, bottomY, textureKey, 'flow-0')
+    .setOrigin(0.5, 1).setScale(scale).setDepth(depth).play(animationKey);
 }
 
 export function buildOldaleApproach(scene: Phaser.Scene, tileSize: number, mapWidth: number, mapHeight: number) {
@@ -427,42 +462,152 @@ function drawProp(
   }
 }
 
-function drawFountain(ctx: CanvasRenderingContext2D): void {
-  drawBattleGroundShadow(ctx, 22, 38, 21, 9);
-  fillPixelEllipse(ctx, 22, 36, 20, 9, '#16202a');
-  fillPixelEllipse(ctx, 22, 34, 19, 9, '#313f4f');
-  fillPixelEllipse(ctx, 22, 32, 18, 8, '#9fb4c7');
-  fillPixelEllipse(ctx, 22, 31, 16, 7, '#d4e2ee');
-  fillPixelEllipse(ctx, 22, 31, 15, 6, '#344b4a');
-  fillPixelEllipse(ctx, 22, 30, 13, 5, '#1599a4');
-  fillPixelEllipse(ctx, 22, 29, 10, 3, '#25c3c2');
+function drawFountain(ctx: CanvasRenderingContext2D, flowFrame: 0 | 1): void {
+  const reverseFlow: 0 | 1 = flowFrame === 0 ? 1 : 0;
+  drawBattleGroundShadow(ctx, 32, 71, 31, 5);
 
-  ctx.fillStyle = '#16202a';
-  ctx.fillRect(16, 17, 12, 15);
-  ctx.fillStyle = '#495b6e';
-  ctx.fillRect(17, 18, 10, 13);
-  ctx.fillStyle = '#9fb4c7';
-  ctx.fillRect(18, 19, 3, 10);
+  // A broad carved-stone island grounds the fountain like the reference.
+  fillPixelEllipse(ctx, 32, 71, 31, 5, '#252323');
+  fillPixelEllipse(ctx, 32, 69, 29, 5, '#4c413d');
+  fillPixelEllipse(ctx, 32, 67, 27, 5, '#78665a');
+  fillPixelEllipse(ctx, 32, 65, 24, 4, '#b8a18d');
+  fillPixelEllipse(ctx, 32, 64, 22, 3, '#75645a');
 
-  ctx.fillStyle = '#183c74';
-  ctx.fillRect(16, 8, 12, 13);
-  ctx.fillStyle = '#2b6fc1';
-  ctx.fillRect(18, 6, 8, 15);
-  ctx.fillStyle = '#48b8ef';
-  ctx.fillRect(19, 8, 2, 10);
-  ctx.fillRect(15, 10, 2, 7);
-  ctx.fillRect(27, 9, 2, 8);
-  ctx.fillStyle = '#8df0ff';
-  ctx.fillRect(20, 3, 4, 2);
-  ctx.fillRect(18, 5, 2, 2);
-  ctx.fillRect(24, 5, 2, 2);
-  ctx.fillStyle = '#d7fbff';
-  ctx.fillRect(21, 1, 2, 2);
+  drawFountainBasin(ctx, 32, 55, 30, 22, '#c5ad96');
+  drawFountainPillar(ctx, 32, 46, 55, 13);
+  drawFountainBasin(ctx, 32, 38, 23, 17, '#c9b39e');
+  drawFountainPillar(ctx, 32, 29, 38, 10);
+  drawFountainBasin(ctx, 32, 20, 15, 10, '#d0bca8');
 
-  ctx.fillStyle = '#dbf9e8';
-  ctx.fillRect(8, 29, 3, 1);
-  ctx.fillRect(33, 32, 3, 1);
-  ctx.fillStyle = '#8de8e3';
-  ctx.fillRect(10, 27, 2, 1);
-  ctx.fillRect(31, 34, 2, 1);
+  // Water falls over the bowl edges in broken, animated pixel streams.
+  drawFountainWaterfall(ctx, 18, 26, 37, flowFrame);
+  drawFountainWaterfall(ctx, 23, 27, 36, reverseFlow);
+  drawFountainWaterfall(ctx, 39, 26, 37, reverseFlow);
+  drawFountainWaterfall(ctx, 45, 26, 37, flowFrame);
+  drawFountainWaterfall(ctx, 10, 45, 54, reverseFlow);
+  drawFountainWaterfall(ctx, 17, 46, 54, flowFrame);
+  drawFountainWaterfall(ctx, 47, 46, 54, flowFrame);
+  drawFountainWaterfall(ctx, 50, 45, 54, reverseFlow);
+
+  // Small dark stone nozzle and a bright jet at the top.
+  ctx.fillStyle = '#29262a';
+  ctx.fillRect(28, 14, 8, 7);
+  ctx.fillRect(29, 11, 6, 5);
+  ctx.fillStyle = '#635d5d';
+  ctx.fillRect(29, 15, 5, 5);
+  ctx.fillRect(30, 12, 4, 3);
+  ctx.fillStyle = '#b9aa9f';
+  ctx.fillRect(29, 15, 2, 4);
+  ctx.fillRect(30, 12, 1, 2);
+  ctx.fillStyle = '#56d9cd';
+  ctx.fillRect(33, 16, 1, 3);
+
+  // Moss grows along the lower stone; water stays inside the fountain.
+  ctx.fillStyle = '#45502d';
+  ctx.fillRect(3, 67, 7, 2);
+  ctx.fillRect(5, 65, 4, 1);
+  ctx.fillRect(54, 67, 7, 2);
+  ctx.fillRect(55, 65, 4, 1);
+  ctx.fillStyle = '#87914b';
+  ctx.fillRect(5, 66, 2, 1);
+  ctx.fillRect(57, 66, 2, 1);
+  ctx.fillStyle = '#b7fff0';
+  ctx.fillRect(11, 56 + flowFrame, 3, 1);
+  ctx.fillRect(49, 56 + flowFrame, 3, 1);
+  ctx.fillRect(18, 53 + reverseFlow, 3, 1);
+  ctx.fillRect(24, 55 - flowFrame, 4, 1);
+  ctx.fillRect(40, 53 + flowFrame, 3, 1);
+  ctx.fillRect(21, 36 + flowFrame, 3, 1);
+  ctx.fillRect(40, 36 + reverseFlow, 3, 1);
+  ctx.fillRect(27, 19 + flowFrame, 3, 1);
+  ctx.fillRect(35, 19 + reverseFlow, 3, 1);
+
+  // Chipped blocks and seams give each stone lip a hand-cut pixel-art edge.
+  ctx.fillStyle = '#b7a18b';
+  ctx.fillRect(10, 61, 3, 1);
+  ctx.fillRect(17, 63, 2, 1);
+  ctx.fillRect(44, 63, 3, 1);
+  ctx.fillRect(52, 60, 2, 1);
+  ctx.fillRect(14, 44, 3, 1);
+  ctx.fillRect(47, 44, 3, 1);
+  ctx.fillRect(22, 27, 2, 1);
+  ctx.fillRect(41, 27, 3, 1);
+  ctx.fillStyle = '#403b39';
+  ctx.fillRect(15, 62, 1, 2);
+  ctx.fillRect(49, 61, 1, 2);
+  ctx.fillRect(20, 45, 1, 2);
+  ctx.fillRect(44, 44, 1, 2);
+  ctx.fillRect(25, 28, 1, 2);
+  ctx.fillRect(39, 28, 1, 2);
+}
+
+function drawFountainBasin(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  waterY: number,
+  outerRadius: number,
+  waterRadius: number,
+  rimColor: string,
+): void {
+  const sideHeight = Math.max(4, Math.round(outerRadius * 0.23));
+  fillPixelEllipse(ctx, centerX, waterY + 6, outerRadius, sideHeight + 1, '#292526');
+  fillPixelEllipse(ctx, centerX, waterY + 4, outerRadius - 1, sideHeight, '#544944');
+  fillPixelEllipse(ctx, centerX, waterY + 2, outerRadius - 3, sideHeight - 1, '#897667');
+  fillPixelEllipse(ctx, centerX, waterY + 1, outerRadius - 4, sideHeight - 2, rimColor);
+  fillPixelEllipse(ctx, centerX, waterY, outerRadius - 6, sideHeight - 2, '#494442');
+  fillPixelEllipse(ctx, centerX, waterY - 1, waterRadius, Math.max(2, Math.round(sideHeight * 0.58)), '#14575e');
+  fillPixelEllipse(ctx, centerX, waterY - 2, waterRadius - 4, Math.max(1, Math.round(sideHeight * 0.35)), '#23878a');
+  fillPixelEllipse(ctx, centerX, waterY - 2, Math.max(3, waterRadius - 9), 1, '#4fc1b3');
+}
+
+function drawFountainPillar(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  top: number,
+  bottom: number,
+  width: number,
+): void {
+  ctx.fillStyle = '#292526';
+  const left = centerX - Math.floor(width / 2);
+  ctx.fillRect(left, top, width, bottom - top);
+  ctx.fillStyle = '#76665d';
+  ctx.fillRect(left + 1, top + 1, width - 2, bottom - top - 2);
+  ctx.fillStyle = '#bca48f';
+  ctx.fillRect(left + 1, top + 1, 2, bottom - top - 2);
+  ctx.fillStyle = '#514743';
+  ctx.fillRect(left + width - 2, top + 1, 1, bottom - top - 2);
+  ctx.fillStyle = '#d0b8a0';
+  ctx.fillRect(left - 2, top, width + 4, 2);
+}
+
+function drawFountainWaterfall(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  top: number,
+  bottom: number,
+  flowFrame: 0 | 1,
+): void {
+  const end = Math.max(top + 5, bottom);
+  const fallLength = end - top;
+
+  // Taper at the lip, widen into a sheet, and break into ripples at the pool.
+  ctx.fillStyle = '#103f48';
+  ctx.fillRect(x + 1, top, 3, 2);
+  ctx.fillRect(x, top + 2, 5, 3);
+  ctx.fillRect(x + 1, top + 5, 4, Math.max(1, fallLength - 7));
+  ctx.fillRect(x + 2, end - 2, 3, 2);
+
+  ctx.fillStyle = '#16818a';
+  ctx.fillRect(x + 1, top + 2 + flowFrame, 3, Math.max(2, fallLength - 4));
+  ctx.fillRect(x + 3, top + 5 + (1 - flowFrame), 1, Math.max(2, fallLength - 7));
+
+  ctx.fillStyle = '#51c8ba';
+  ctx.fillRect(x + 1, top + 3 + flowFrame, 1, 2);
+  ctx.fillRect(x + 2, top + 8 - flowFrame, 1, 3);
+  ctx.fillRect(x + 3, end - 5 + flowFrame, 1, 3);
+  ctx.fillRect(x + 1, end - 1, 4, 1);
+
+  ctx.fillStyle = '#b7fff0';
+  ctx.fillRect(x + 2, top + 3 + flowFrame, 1, 1);
+  ctx.fillRect(x + 3, end - 3 + flowFrame, 1, 1);
 }

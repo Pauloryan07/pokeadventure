@@ -558,7 +558,7 @@ class RouteScene extends Phaser.Scene {
   private savedOverworldPosition?: { x: number; y: number; width: number; height: number };
   private frontierInterior?: Phaser.GameObjects.Container;
   private stationArt?: Phaser.GameObjects.Container;
-  private mapArt: Phaser.GameObjects.Image[] = [];
+  private mapArt: (Phaser.GameObjects.Image | Phaser.GameObjects.Sprite)[] = [];
   private battleOpen = false;
   private pendingEncounter: PendingEncounter | null = null;
   private pendingBattleIntro: PendingEncounter | null = null;
