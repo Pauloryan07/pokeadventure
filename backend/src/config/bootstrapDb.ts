@@ -176,6 +176,9 @@ export async function runMigrations(): Promise<void> {
   if (!battleCols.has('capture_fled')) {
     await execute(`ALTER TABLE battles ADD COLUMN capture_fled INTEGER NOT NULL DEFAULT 0 CHECK (capture_fled IN (0, 1))`);
   }
+  if (!battleCols.has('trainer_key')) {
+    await execute(`ALTER TABLE battles ADD COLUMN trainer_key TEXT NULL`);
+  }
 
   const speciesCols = await getTableColumns('pokemon_species');
   let addedBaseExp = false;

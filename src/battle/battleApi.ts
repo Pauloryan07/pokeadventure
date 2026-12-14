@@ -303,8 +303,13 @@ export const battleApi = {
         opponent_name: params.opponentName,
         opponent_level: params.opponentLevel,
         trainer_name: params.trainerName,
+        trainer_key: params.trainerKey,
       }),
     });
+  },
+
+  getTrainerCooldown(trainerKey: string): Promise<{ availableAt: string | null; remainingMs: number }> {
+    return request<{ availableAt: string | null; remainingMs: number }>(`/battles/trainer-cooldowns/${encodeURIComponent(trainerKey)}`);
   },
 
   executeFight(battleId: number, moveId: number): Promise<BattleStateDTO> {
@@ -353,8 +358,8 @@ export const battleApi = {
       durationSeconds?: number;
       summary?: string;
     }
-  ): Promise<BattleStateDTO> {
-    return request<BattleStateDTO>(`/battles/${battleId}/finish`, {
+  ): Promise<BattleStateDTO & { trainerReward?: { amount: number; cooldownUntil: string } }> {
+    return request<BattleStateDTO & { trainerReward?: { amount: number; cooldownUntil: string } }>(`/battles/${battleId}/finish`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });

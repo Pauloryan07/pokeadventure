@@ -264,6 +264,7 @@ CREATE TABLE IF NOT EXISTS battles (
   current_turn INTEGER NOT NULL DEFAULT 1,
   active_player_pokemon_id INTEGER NOT NULL,
   active_opponent_pokemon_id INTEGER NOT NULL,
+  trainer_key TEXT NULL,
   capture_fled INTEGER NOT NULL DEFAULT 0 CHECK (capture_fled IN (0, 1)),
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -273,6 +274,13 @@ CREATE TABLE IF NOT EXISTS battles (
 
 CREATE INDEX IF NOT EXISTS idx_battles_status ON battles(status);
 CREATE INDEX IF NOT EXISTS idx_battles_player ON battles(player_trainer_id);
+
+CREATE TABLE IF NOT EXISTS trainer_battle_cooldowns (
+  player_trainer_id INTEGER NOT NULL REFERENCES game_accounts(trainer_id) ON DELETE CASCADE,
+  trainer_key TEXT NOT NULL,
+  available_at TEXT NOT NULL,
+  PRIMARY KEY (player_trainer_id, trainer_key)
+);
 
 -- 6. Histórico de Turnos / Logs de Batalha
 CREATE TABLE IF NOT EXISTS battle_logs (

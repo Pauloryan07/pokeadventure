@@ -14,6 +14,8 @@ const startBattleSchema = z.object({
   opponent_level: z.number().int().min(1).max(100).optional(),
   trainerName: z.string().min(1).max(80).optional(),
   trainer_name: z.string().min(1).max(80).optional(),
+  trainerKey: z.string().min(1).max(80).optional(),
+  trainer_key: z.string().min(1).max(80).optional(),
 });
 
 const turnSchema = z.discriminatedUnion('action', [
@@ -85,8 +87,17 @@ export class BattleController {
         opponentName: parsed.opponentName ?? parsed.opponent_name,
         opponentLevel: parsed.opponentLevel ?? parsed.opponent_level,
         trainerName: parsed.trainerName ?? parsed.trainer_name,
+        trainerKey: parsed.trainerKey ?? parsed.trainer_key,
       });
       res.status(201).json(state);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async trainerCooldown(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json(await battleService.getTrainerCooldownStatus(req.auth!.trainerId, String(req.params.trainerKey ?? '')));
     } catch (err) {
       next(err);
     }
