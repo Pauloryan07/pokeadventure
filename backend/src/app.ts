@@ -8,6 +8,7 @@ import { resourceRouter } from './routes/resource.routes.js';
 import { pokegramRouter } from './routes/pokegram.routes.js';
 import { pookpeRouter } from './routes/pookpe.routes.js';
 import { housingRouter } from './routes/housing.routes.js';
+import { multiplayerRouter } from './routes/multiplayer.routes.js';
 
 export function createApp() {
   const app = express();
@@ -34,6 +35,9 @@ export function createApp() {
 
   app.use('/houses', housingRouter);
   app.use('/api/houses', housingRouter);
+
+  app.use('/multiplayer', multiplayerRouter);
+  app.use('/api/multiplayer', multiplayerRouter);
 
   // Aceita tanto rotas diretas (/battles/...) quanto prefixadas (/api/battles/...)
   app.use('/battles', battleRouter);

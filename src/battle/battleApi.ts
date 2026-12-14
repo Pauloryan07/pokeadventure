@@ -23,6 +23,16 @@ export type AccountProfile = {
 
 export type BankRecipient = { trainerId: number; trainerName: string };
 
+export type OnlineTrainer = {
+  trainerId: number;
+  trainerName: string;
+  character: string;
+  location: string;
+  x: number;
+  y: number;
+  direction: 'down' | 'up' | 'left' | 'right';
+};
+
 export type PokegramGroup = {
   id: number;
   name: string;
@@ -386,6 +396,15 @@ export const battleApi = {
         targetPokedexNumber ? { targetPokedexNumber } : {}
       ),
     });
+  },
+};
+
+export const multiplayerApi = {
+  publishPresence(input: Pick<OnlineTrainer, 'location' | 'x' | 'y' | 'direction'>): Promise<{ players: OnlineTrainer[] }> {
+    return request('/multiplayer/presence', { method: 'POST', body: JSON.stringify(input) });
+  },
+  leave(): Promise<void> {
+    return request('/multiplayer/presence', { method: 'DELETE' });
   },
 };
 

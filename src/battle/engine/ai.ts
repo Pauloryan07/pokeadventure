@@ -1115,8 +1115,5 @@ export function updateEnemyAi(state: ArenaState, dt: number, cb: AiCallbacks): v
     case 'COOLDOWN':
       updateCooldownState(state, ai, dt, angleToPlayer, cb);
       break;
-    case 'SWITCHING':
-      updateSwitchingState(state, ai);
-      break;
   }
 }
