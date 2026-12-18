@@ -778,7 +778,7 @@ class RouteScene extends Phaser.Scene {
           const authScreen = document.getElementById('auth-screen');
           const status = document.getElementById('auth-status');
           if (authScreen) authScreen.hidden = false;
-          if (status) status.textContent = 'Verificando sua sessão...';
+          this.setAuthStatus('Verificando sua sessão...', 'info');
         }
       }
     });
@@ -875,6 +875,22 @@ class RouteScene extends Phaser.Scene {
       this.openAccountScreen('game');
     });
     document.getElementById('auth-form')?.addEventListener('submit', (event) => void this.submitAuth(event));
+    document.getElementById('auth-password-toggle')?.addEventListener('click', () => {
+      const passwordInput = document.getElementById('auth-password') as HTMLInputElement | null;
+      const toggle = document.getElementById('auth-password-toggle') as HTMLButtonElement | null;
+      if (!passwordInput || !toggle) return;
+      const showPassword = passwordInput.type === 'password';
+      passwordInput.type = showPassword ? 'text' : 'password';
+      toggle.setAttribute('aria-pressed', String(showPassword));
+      toggle.setAttribute('aria-label', showPassword ? 'Ocultar senha' : 'Mostrar senha');
+      toggle.title = showPassword ? 'Ocultar senha' : 'Mostrar senha';
+    });
+    ['auth-email', 'auth-password'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('input', () => {
+        const status = document.getElementById('auth-status');
+        if (status?.dataset.state === 'error') this.setAuthStatus('');
+      });
+    });
     document.querySelectorAll<HTMLButtonElement>('[data-auth-mode]').forEach((button) => {
       button.addEventListener('click', () => this.setAuthMode(button.dataset.authMode === 'register'));
     });
@@ -1318,17 +1334,15 @@ class RouteScene extends Phaser.Scene {
       this.applyAccount(account);
       this.restoreWorldState(account.worldState);
       void this.refreshPartyIndicator();
-      const status = document.getElementById('auth-status');
-      if (status) status.textContent = '';
+      this.setAuthStatus('');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Não foi possível validar sua sessão.';
-      const status = document.getElementById('auth-status');
       if (err instanceof ApiError && err.status === 401) {
         authApi.clearSession();
-        if (status) status.textContent = 'Sua sessão expirou. Entre novamente.';
+        this.setAuthStatus('Sua sessão expirou. Entre novamente.', 'error');
       } else {
         console.error('[Auth] Não foi possível verificar a sessão salva.', err);
-        if (status) status.textContent = `Não foi possível validar sua sessão salva. ${message}`;
+        this.setAuthStatus(`Não foi possível validar sua sessão salva. ${message}`, 'error');
       }
     } finally {
       this.accountReady = true;
@@ -1415,17 +1429,63 @@ class RouteScene extends Phaser.Scene {
     if (!this.trainer) this.openTrainerProfile(true);
   }
 
+  private setAuthStatus(message: string, state: 'info' | 'success' | 'error' = 'info') {
+    const status = document.getElementById('auth-status');
+    if (!status) return;
+    status.textContent = message;
+    if (message) status.dataset.state = state;
+    else delete status.dataset.state;
+  }
+
+  private getAuthErrorMessage(error: unknown): string {
+    if (error instanceof ApiError) {
+      const message = error.message.replace(/\s+\(HTTP \d+ · [^)]+\)$/, '');
+      if (error.status === 400) return 'Confira o formato do e-mail e se a senha tem pelo menos 8 caracteres.';
+      if (error.status === 401 && !this.authRegisterMode) {
+        return 'E-mail não encontrado ou senha incorreta. Confira os dados ou escolha Cadastrar.';
+      }
+      if (error.status === 409 && this.authRegisterMode) {
+        return 'Este e-mail já possui uma conta. Escolha Entrar para acessá-la.';
+      }
+      if (error.status === 405) return 'O serviço de acesso está indisponível. Tente novamente em instantes.';
+      if (error.status === 503 || error.status >= 500) return 'O servidor está temporariamente indisponível. Tente novamente em instantes.';
+      return message || 'Não foi possível acessar sua conta. Confira os dados e tente novamente.';
+    }
+    if (error instanceof Error && error.message.includes('Não foi possível conectar ao servidor')) {
+      return 'Não conseguimos conectar ao servidor. Confira sua conexão e tente novamente.';
+    }
+    return error instanceof Error ? error.message : 'Não foi possível acessar sua conta. Tente novamente.';
+  }
+
   private async submitAuth(event: Event) {
     event.preventDefault();
     const emailInput = document.getElementById('auth-email') as HTMLInputElement | null;
     const passwordInput = document.getElementById('auth-password') as HTMLInputElement | null;
     const button = document.getElementById('auth-submit') as HTMLButtonElement | null;
-    const status = document.getElementById('auth-status');
     const email = emailInput?.value.trim().toLowerCase() ?? '';
     const password = passwordInput?.value ?? '';
-    if (!email || !password) return;
+    if (!email) {
+      this.setAuthStatus('Preencha o campo de e-mail para continuar.', 'error');
+      emailInput?.focus();
+      return;
+    }
+    if (!emailInput?.validity.valid) {
+      this.setAuthStatus('Digite um e-mail válido, como voce@email.com.', 'error');
+      emailInput?.focus();
+      return;
+    }
+    if (!password) {
+      this.setAuthStatus('Preencha o campo de senha para continuar.', 'error');
+      passwordInput?.focus();
+      return;
+    }
+    if (password.length < 8) {
+      this.setAuthStatus('A senha precisa ter pelo menos 8 caracteres.', 'error');
+      passwordInput?.focus();
+      return;
+    }
     if (button) button.disabled = true;
-    if (status) status.textContent = this.authRegisterMode ? 'Criando sua conta...' : 'Entrando...';
+    this.setAuthStatus(this.authRegisterMode ? 'Criando sua conta...' : 'Verificando e-mail e senha...', 'info');
     try {
       const result = this.authRegisterMode
         ? await authApi.register(email, password)
@@ -1437,9 +1497,9 @@ class RouteScene extends Phaser.Scene {
       const authScreen = document.getElementById('auth-screen');
       if (authScreen) authScreen.hidden = true;
       this.showAccountLanding();
-      if (status) status.textContent = '';
+      this.setAuthStatus('');
     } catch (err) {
-      if (status) status.textContent = err instanceof Error ? err.message : 'Não foi possível acessar sua conta.';
+      this.setAuthStatus(this.getAuthErrorMessage(err), 'error');
     } finally {
       if (button) button.disabled = false;
     }
@@ -1451,17 +1511,25 @@ class RouteScene extends Phaser.Scene {
     const submit = document.getElementById('auth-submit');
     const password = document.getElementById('auth-password') as HTMLInputElement | null;
     const hint = document.getElementById('auth-password-hint');
-    const status = document.getElementById('auth-status');
+    const toggle = document.getElementById('auth-password-toggle') as HTMLButtonElement | null;
     if (title) title.textContent = register ? 'Crie sua conta' : 'Entre na sua conta';
     if (submit) submit.textContent = register ? 'CRIAR CONTA' : 'ENTRAR';
-    if (password) password.autocomplete = register ? 'new-password' : 'current-password';
+    if (password) {
+      password.autocomplete = register ? 'new-password' : 'current-password';
+      password.type = 'password';
+    }
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Mostrar senha');
+      toggle.title = 'Mostrar senha';
+    }
     if (hint) hint.hidden = !register;
     document.querySelectorAll<HTMLButtonElement>('[data-auth-mode]').forEach((button) => {
       const active = button.dataset.authMode === (register ? 'register' : 'login');
       button.classList.toggle('is-active', active);
       button.setAttribute('aria-pressed', String(active));
     });
-    if (status) status.textContent = '';
+    this.setAuthStatus('');
   }
 
   private updateAccountControls() {
@@ -1766,9 +1834,8 @@ class RouteScene extends Phaser.Scene {
     if (accountScreen) accountScreen.hidden = true;
     this.titleScreen?.classList.add('is-hidden');
     const authScreen = document.getElementById('auth-screen');
-    const status = document.getElementById('auth-status');
     if (authScreen) authScreen.hidden = false;
-    if (status) status.textContent = 'Você saiu da conta. Entre para carregar sua aventura.';
+    this.setAuthStatus('Você saiu da conta. Entre para carregar sua aventura.', 'info');
     const accountStatus = document.getElementById('account-status');
     if (accountStatus) accountStatus.textContent = '';
     this.menuOpen = true;

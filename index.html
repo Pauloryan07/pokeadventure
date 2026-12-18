@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#ffffff" />
+    <link rel="icon" type="image/png" href="/assets/branding/pokeadventure-favicon.png" />
     <title>PokeAdventure</title>
   </head>
   <body>
@@ -23,13 +24,13 @@
               <div id="party-grid" class="party-grid" role="list" aria-label="Pokémon da equipe"></div>
             </section>
             <section id="auth-screen" class="auth-screen" aria-label="Acessar conta" hidden>
-              <form id="auth-form" class="pdx">
+              <form id="auth-form" class="pdx" novalidate>
                 <div class="pdx-half pdx-left">
                   <div class="pdx-top">
                     <span class="pdx-lens" aria-hidden="true"><i></i></span>
                     <span class="pdx-leds" aria-hidden="true"><b class="r"></b><b class="y"></b><b class="g"></b></span>
                   </div>
-                  <img class="pdx-logo" src="/assets/branding/pokeadventure-logo-landscape.png" alt="PokeAdventure" />
+                  <img class="pdx-logo" src="/assets/branding/pokeadventure-wordmark.png" alt="PokeAdventure" />
                   <p class="pdx-tag">Registro de treinadores</p>
                   <div class="pdx-bottom" aria-hidden="true">
                     <span class="pdx-dpad"></span>
@@ -41,14 +42,27 @@
                   <div class="pdx-screen">
                     <p class="pdx-kicker">Pokédex · Acesso</p>
                     <h1 id="auth-title">Entre na sua conta</h1>
-                    <label class="pdx-field" for="auth-email">
+                    <div class="pdx-field">
+                      <label for="auth-email">
                       <span>E-mail</span>
+                      </label>
                       <input id="auth-email" type="email" maxlength="254" placeholder="voce@email.com" autocomplete="email" required />
-                    </label>
-                    <label class="pdx-field" for="auth-password">
+                    </div>
+                    <div class="pdx-field">
+                      <label for="auth-password">
                       <span>Senha</span>
-                      <input id="auth-password" type="password" minlength="8" maxlength="128" placeholder="Sua senha" autocomplete="current-password" required />
-                    </label>
+                      </label>
+                      <div class="pdx-password-wrap">
+                        <input id="auth-password" type="password" minlength="8" maxlength="128" placeholder="Sua senha" autocomplete="current-password" required />
+                        <button id="auth-password-toggle" class="pdx-password-toggle" type="button" aria-label="Mostrar senha" aria-pressed="false" title="Mostrar senha">
+                          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" />
+                            <circle cx="12" cy="12" r="3" />
+                            <path class="pdx-eye-slash" d="m3 3 18 18" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
                     <p id="auth-password-hint" class="pdx-hint" hidden>Use pelo menos 8 caracteres.</p>
                     <button id="auth-submit" class="pdx-submit" type="submit">ENTRAR</button>
                     <p id="auth-status" class="pdx-status" role="status" aria-live="polite"></p>
