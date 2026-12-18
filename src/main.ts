@@ -239,7 +239,7 @@ type Exit = { location: LocationId; entry: Side };
 const EXITS: Record<string, Partial<Record<Side, Exit>>> = {};
 // These existing connections cross a Tiled edge with no opening in the collision layer.
 const LEGACY_BORDER_EXITS: Partial<Record<LocationId, readonly Side[]>> = {
-  petalburg: ['north'], route116: ['east'], pacifidlog: ['south'], route112: ['north', 'south'],
+  route116: ['east'], pacifidlog: ['south'], route112: ['north', 'south'],
   lavaridge: ['south'], route111: ['north'], fallarbor: ['south'],
 };
 
@@ -256,7 +256,7 @@ connect('littleroot', 'north', 'route101', 'south');
 connect('route101', 'north', 'oldale', 'south');
 connect('oldale', 'west', 'route102', 'east');
 connect('route102', 'west', 'petalburg', 'east');
-connect('petalburg', 'north', 'route104', 'south');
+connect('petalburg', 'west', 'route104', 'east');
 connect('route104', 'north', 'rustboro', 'south');
 connect('rustboro', 'east', 'route116', 'west');
 connect('route116', 'east', 'verdanturf', 'west');
@@ -304,29 +304,72 @@ connect('dewford', 'east', 'route107', 'west');
 connect('route107', 'east', 'route108', 'west');
 connect('route108', 'east', 'route109', 'west');
 
+const LOCAL_POKEMON_SPRITES = new Set([
+  72, 183, 261, 263, 264, 265, 270, 273, 276, 278, 279, 280, 283, 285, 290, 293,
+  296, 300, 320, 322, 324, 327, 328, 331, 333, 335, 336, 339, 341, 349, 352, 353,
+  355, 359, 363, 369, 370,
+]);
+
 const SPECIES: Record<number, string> = {
-  72: 'Tentacool', 183: 'Marill', 261: 'Poochyena', 263: 'Zigzagoon', 264: 'Linoone',
-  265: 'Wurmple', 270: 'Lotad', 273: 'Seedot', 276: 'Taillow', 278: 'Wingull',
+  // Gen 1
+  10: 'Caterpie', 13: 'Weedle', 16: 'Pidgey', 19: 'Rattata', 21: 'Spearow',
+  23: 'Ekans', 25: 'Pikachu', 27: 'Sandshrew', 29: 'Nidoran♀', 32: 'Nidoran♂',
+  37: 'Vulpix', 41: 'Zubat', 43: 'Oddish', 52: 'Meowth', 54: 'Psyduck',
+  58: 'Growlithe', 60: 'Poliwag', 63: 'Abra', 66: 'Machop', 69: 'Bellsprout',
+  72: 'Tentacool', 74: 'Geodude', 77: 'Ponyta', 81: 'Magnemite', 92: 'Gastly',
+  96: 'Drowzee', 104: 'Cubone', 111: 'Rhyhorn', 116: 'Horsea', 120: 'Staryu',
+  129: 'Magikarp', 133: 'Eevee',
+  // Gen 2
+  161: 'Sentret', 163: 'Hoothoot', 165: 'Ledyba', 167: 'Spinarak', 170: 'Chinchou',
+  179: 'Mareep', 183: 'Marill', 187: 'Hoppip', 193: 'Yanma', 194: 'Wooper',
+  198: 'Murkrow', 200: 'Misdreavus', 204: 'Pineco', 207: 'Gligar', 209: 'Snubbull',
+  214: 'Heracross', 215: 'Sneasel', 216: 'Teddiursa', 218: 'Slugma', 220: 'Swinub',
+  227: 'Skarmory', 228: 'Houndour', 231: 'Phanpy',
+  // Gen 3
+  261: 'Poochyena', 263: 'Zigzagoon', 264: 'Linoone',
+  265: 'Wurmple', 270: 'Lotad', 273: 'Seedot', 276: 'Taillow', 278: 'Wingull', 279: 'Pelipper',
   280: 'Ralts', 283: 'Surskit', 285: 'Shroomish', 290: 'Nincada', 293: 'Whismur',
   296: 'Makuhita', 300: 'Skitty', 320: 'Wailmer', 322: 'Numel', 324: 'Torkoal',
   327: 'Spinda', 328: 'Trapinch', 331: 'Cacnea', 333: 'Swablu', 335: 'Zangoose',
   336: 'Seviper', 339: 'Barboach', 341: 'Corphish', 349: 'Feebas', 352: 'Kecleon',
-  353: 'Shuppet', 355: 'Duskull', 359: 'Absol', 363: 'Spheal', 369: 'Relicanth', 370: 'Luvdisc', 279: 'Pelipper',
+  353: 'Shuppet', 355: 'Duskull', 359: 'Absol', 363: 'Spheal', 369: 'Relicanth', 370: 'Luvdisc',
 };
 
 const WILD_BY_LOCATION: Record<string, number[]> = {
-  route101: [261, 263, 265], route102: [263, 265, 273, 280], route103: [278, 279, 263],
-  route104: [276, 278, 270, 261], route105: [72, 278, 320], route106: [296, 278, 72],
-  route107: [278, 72, 320], route108: [278, 72, 320], route109: [278, 320, 183],
-  route110: [276, 278, 283, 300], route111: [328, 322, 335, 276], route112: [322, 324, 261],
-  route113: [327, 276, 278], route114: [285, 331, 336, 335], route115: [276, 280, 335],
-  route116: [290, 293, 276], route117: [263, 265, 270, 273], route118: [278, 339, 349],
-  route119: [278, 333, 352, 264], route120: [285, 280, 359, 335], route121: [278, 263, 261],
-  route122: [353, 355, 278], route123: [335, 336, 331], route124: [72, 278, 370],
-  route125: [278, 72, 363], route126: [278, 339, 369], route127: [278, 72, 370],
-  route128: [278, 72, 320], route129: [278, 72, 320], route130: [278, 72, 320],
-  route131: [278, 72, 370], route132: [278, 72, 370], route133: [278, 72, 370],
-  route134: [278, 72, 370],
+  route101: [16, 19, 161, 163, 261, 263, 265],
+  route102: [10, 13, 43, 165, 167, 187, 263, 273, 280],
+  route103: [16, 21, 52, 161, 183, 278, 279, 263],
+  route104: [25, 29, 32, 69, 179, 194, 276, 278, 270, 261],
+  route105: [54, 60, 72, 116, 129, 170, 278, 320],
+  route106: [41, 66, 72, 74, 120, 296, 278],
+  route107: [72, 116, 120, 129, 170, 278, 320],
+  route108: [72, 116, 120, 129, 170, 278, 320],
+  route109: [54, 60, 120, 183, 194, 278, 320],
+  route110: [25, 81, 179, 187, 209, 276, 278, 283, 300],
+  route111: [27, 74, 77, 104, 111, 207, 231, 328, 322, 335],
+  route112: [37, 58, 77, 218, 228, 322, 324, 261],
+  route113: [23, 27, 74, 215, 227, 327, 276, 278],
+  route114: [43, 69, 193, 204, 214, 216, 285, 331, 336, 335],
+  route115: [35, 39, 63, 96, 133, 200, 276, 280, 335].filter((id) => SPECIES[id]),
+  route116: [19, 21, 63, 163, 204, 290, 293, 276],
+  route117: [25, 43, 179, 187, 193, 263, 265, 270, 273],
+  route118: [54, 81, 129, 194, 278, 339, 349],
+  route119: [43, 69, 187, 193, 214, 278, 333, 352, 264],
+  route120: [198, 200, 215, 228, 285, 280, 359, 335],
+  route121: [92, 96, 198, 200, 228, 278, 263, 261],
+  route122: [92, 198, 200, 353, 355, 278],
+  route123: [43, 92, 198, 228, 335, 336, 331],
+  route124: [72, 116, 120, 170, 278, 370],
+  route125: [72, 120, 220, 278, 363],
+  route126: [72, 116, 170, 278, 339, 369],
+  route127: [72, 116, 120, 278, 370],
+  route128: [72, 116, 129, 278, 320],
+  route129: [72, 116, 170, 278, 320],
+  route130: [72, 120, 170, 278, 320],
+  route131: [72, 116, 120, 278, 370],
+  route132: [72, 116, 170, 278, 370],
+  route133: [72, 120, 170, 278, 370],
+  route134: [72, 116, 120, 278, 370],
 };
 
 type Roamer = {
@@ -603,8 +646,12 @@ class RouteScene extends Phaser.Scene {
       this.load.tilemapTiledJSON(`map-${id}`, `/assets/gracidea/hoenn/${location.file}.json`);
     }
     for (const id of Object.keys(SPECIES).map(Number)) {
-      this.load.image(`pokemon-${id}`, `/assets/pokemon/${id}.png`);
-      this.load.spritesheet(`pokemon-walk-${id}`, `/assets/pokemon/animated/${id}.png`, { frameWidth: 96, frameHeight: 96 });
+      if (LOCAL_POKEMON_SPRITES.has(id)) {
+        this.load.image(`pokemon-${id}`, `/assets/pokemon/${id}.png`);
+        this.load.spritesheet(`pokemon-walk-${id}`, `/assets/pokemon/animated/${id}.png`, { frameWidth: 96, frameHeight: 96 });
+      } else {
+        this.load.image(`pokemon-${id}`, `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`);
+      }
     }
     this.load.spritesheet('player-brendan', '/assets/brendan-walking-alpha.png', { frameWidth: 16, frameHeight: 32 });
     this.load.spritesheet('player-brendan-running', '/assets/brendan-running-alpha.png', { frameWidth: 16, frameHeight: 32 });
@@ -2476,9 +2523,11 @@ class RouteScene extends Phaser.Scene {
           ? [{ x: 8, y: this.mapHeight - 2, w: 3, h: 2 }]
           : locationId === 'route102'
             ? [{ x: 38, y: 9, w: 1, h: 3 }, { x: 0, y: 6, w: 4, h: 3 }]
-            : locationId === 'petalburg'
-              ? [{ x: 12, y: 14, w: 5, h: 2 }, { x: 27, y: 16, w: 3, h: 3 }]
-              : undefined,
+            : locationId === 'route104'
+              ? [{ x: 10, y: 28, w: 2, h: 3 }, { x: 10, y: 38, w: 2, h: 3 }]
+              : locationId === 'petalburg'
+                ? [{ x: 12, y: 14, w: 5, h: 2 }, { x: 27, y: 16, w: 3, h: 3 }]
+                : undefined,
       });
       if (locationId === 'petalburg') {
         for (const layer of this.mapLayersByGroup['3'] ?? []) {
@@ -4411,7 +4460,7 @@ class RouteScene extends Phaser.Scene {
     const nextGridY = this.gridY + dy;
     const side = this.outsideSide(nextGridX, nextGridY);
     if (side) {
-      if (this.location === 'petalburg' && side === 'north' && !this.earnedBadges.has('Lua')) {
+      if (this.location === 'petalburg' && side === 'west' && !this.earnedBadges.has('Lua')) {
         this.stopPlayer();
         this.showMessage(
           'CAMINHO BLOQUEADO',
@@ -4439,6 +4488,17 @@ class RouteScene extends Phaser.Scene {
       this.stopPlayer();
       this.enterBuilding('POKÉ LOJA');
       return;
+    }
+    // Passagem pela Floresta de Petalburg (Rota 104 sul <-> Rota 104 norte)
+    if (this.location === 'route104' && (this.gridX === 10 || this.gridX === 11)) {
+      if (dy === -1 && this.gridY === 38) {
+        this.warpWithinMap(this.gridX, 29, 1);
+        return;
+      }
+      if (dy === 1 && this.gridY === 30) {
+        this.warpWithinMap(this.gridX, 39, 0);
+        return;
+      }
     }
     if (this.isBlocked(nextGridX, nextGridY)) { this.stopPlayer(); return; }
 
@@ -4511,6 +4571,26 @@ class RouteScene extends Phaser.Scene {
     const leftSeats = x >= 2 && x <= 3 && y >= 5 && y <= 6;
     const rightSeats = x >= 15 && x <= 17 && y >= 5 && y <= 6;
     return nurseCounter || leftSeats || rightSeats;
+  }
+
+  private warpWithinMap(targetX: number, targetY: number, facing: number) {
+    if (this.changingMap) return;
+    this.changingMap = true;
+    this.stopPlayer();
+    const camera = this.cameras.main;
+    camera.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+      this.gridX = targetX;
+      this.gridY = targetY;
+      this.facingFrame = facing;
+      this.playerSprite.setFlipX(false).setFrame(facing);
+      this.player.setPosition(targetX * TILE + TILE / 2, (targetY + 1) * TILE).setDepth(4 + targetY / Math.max(1, this.mapHeight));
+      this.scheduleAccountProgressSave();
+      camera.once(Phaser.Cameras.Scene2D.Events.FADE_IN_COMPLETE, () => {
+        this.changingMap = false;
+      });
+      camera.fadeIn(MAP_FADE_MS, 0, 0, 0);
+    });
+    camera.fadeOut(MAP_FADE_MS, 0, 0, 0);
   }
 
   private outsideSide(x: number, y: number): Side | undefined {
@@ -4659,8 +4739,14 @@ class RouteScene extends Phaser.Scene {
     if (this.location === 'petalburg' && side === 'east' && !this.isBlocked(28, 17)) {
       return { x: 28, y: 17 };
     }
+    if (this.location === 'petalburg' && side === 'west' && !this.isBlocked(1, 12)) {
+      return { x: 1, y: 12 };
+    }
     if (this.location === 'route102' && side === 'west' && !this.isBlocked(1, 6)) {
       return { x: 1, y: 6 };
+    }
+    if (this.location === 'route104' && side === 'east' && !this.isBlocked(38, 61)) {
+      return { x: 38, y: 61 };
     }
     const vertical = side === 'north' || side === 'south';
     const passage = vertical ? STARTING_PORTALS[this.location]?.[side] : undefined;
@@ -4728,7 +4814,9 @@ class RouteScene extends Phaser.Scene {
 
   private spawnWildPokemon(clusters: { x: number; y: number }[][], species: number[]) {
     this.clearWildPokemon();
-    const availableSpecies = species.filter((id) => this.textures.exists(`pokemon-${id}`));
+    const availableSpecies = Phaser.Utils.Array.Shuffle(
+      species.filter((id) => this.textures.exists(`pokemon-${id}`))
+    );
     if (!availableSpecies.length) return;
     const count = Math.min(4, clusters.length);
     const chosenClusters = Phaser.Utils.Array.Shuffle([...clusters]).slice(0, count);
@@ -4736,9 +4824,11 @@ class RouteScene extends Phaser.Scene {
       const id = availableSpecies[index % availableSpecies.length];
       const start = Phaser.Utils.Array.GetRandom(tiles);
       const animation = `pokemon-walk-cycle-${id}`;
-      const sheet = this.textures.get(`pokemon-walk-${id}`).source[0];
+      const walkKey = `pokemon-walk-${id}`;
+      const hasWalkTex = this.textures.exists(walkKey);
+      const sheet = hasWalkTex ? this.textures.get(walkKey).source[0] : null;
       const renderer = this.game.renderer;
-      const canAnimate = this.anims.exists(animation) && (
+      const canAnimate = hasWalkTex && sheet !== null && this.anims.exists(animation) && (
         !(renderer instanceof Phaser.Renderer.WebGL.WebGLRenderer) || sheet.width <= renderer.getMaxTextureSize()
       );
       const wx = start.x * TILE + TILE / 2;
@@ -5784,7 +5874,7 @@ class RouteScene extends Phaser.Scene {
     if (this.earnedBadges.has('Lua')) {
       this.showMessage(
         'LÍDER DE GINÁSIO · YUMI',
-        'Você já conquistou a Insígnia da Lua! Siga para o norte da Cidade Sombria rumo à Rota 104 e continue sua jornada.',
+        'Você já conquistou a Insígnia da Lua! Siga para o oeste da Cidade Sombria rumo à Rota 104 e continue sua jornada.',
         { titleColor: '#c084fc' }
       );
       return;
@@ -7830,7 +7920,7 @@ class RouteScene extends Phaser.Scene {
         if (isFirstWin) {
           this.showMessage(
             'INSÍGNIA DA LUA CONQUISTADA!',
-            'Parabéns! Você venceu a Líder Yumi e recebeu a Insígnia da Lua! Ela já está no seu Trainer Card e o caminho ao norte para a Rota 104 foi liberado.',
+            'Parabéns! Você venceu a Líder Yumi e recebeu a Insígnia da Lua! Ela já está no seu Trainer Card e o caminho a oeste para a Rota 104 foi liberado.',
             { titleColor: '#c084fc' }
           );
         }
