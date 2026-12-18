@@ -57,11 +57,11 @@ export const STARTER_GENERATIONS: StarterGenerationGroup[] = [
   {
     generation: 3,
     label: 'GEN 3',
-    region: 'ELDORIA',
+    region: 'HOENN',
     starters: [
-      starter(3, 'Eldoria', 252, 'Treecko', ['Grass']),
-      starter(3, 'Eldoria', 255, 'Torchic', ['Fire']),
-      starter(3, 'Eldoria', 258, 'Mudkip', ['Water']),
+      starter(3, 'Hoenn', 252, 'Treecko', ['Grass']),
+      starter(3, 'Hoenn', 255, 'Torchic', ['Fire']),
+      starter(3, 'Hoenn', 258, 'Mudkip', ['Water']),
     ],
   },
   {

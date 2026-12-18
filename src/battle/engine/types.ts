@@ -7,7 +7,7 @@ import {
 } from '../types';
 import type { ProjectileVfxStyle } from './vfxPresets';
 
-export type ArenaTheme = 'GRASS' | 'CAVE' | 'ROUTE';
+export type ArenaTheme = 'GRASS' | 'CAVE' | 'ROUTE' | 'DARK_GYM';
 export type ObstacleKind = 'TREE' | 'LOG' | 'ROCK' | 'PILLAR';
 export type ObstacleVariant =
   | 'TREE_BROADLEAF'
@@ -426,9 +426,20 @@ export interface ArenaHudSnapshot {
   pvpEndReason?: 'KNOCKOUT' | 'FORFEIT' | 'DISCONNECT';
 }
 
+export interface DarkVoidHole {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  warmup: number;
+  life: number;
+  maxLife: number;
+}
+
 export interface ArenaState {
   battleId: number;
   opponentType: OpponentType;
+  trainerKey?: string;
   trainerName: string;
   theme: ArenaTheme;
   worldWidth: number;
@@ -453,6 +464,7 @@ export interface ArenaState {
   obstacles: Obstacle[];
   projectiles: Projectile[];
   areaEffects: AreaEffect[];
+  voidHoles: DarkVoidHole[];
   telegraphs: Telegraph[];
   decals: GroundDecal[];
   particles: Particle[];

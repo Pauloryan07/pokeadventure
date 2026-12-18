@@ -456,3 +456,46 @@
   .wild-encounter__name--right { right: 6%; }
   .wild-encounter__opponent-sprite { right: 4%; width: clamp(116px, 24cqw, 160px); height: clamp(116px, 24cqw, 160px); }
 }
+
+/* Apresentação especial de Líder de Ginásio (roxo e preto) */
+.wild-encounter.is-gym-leader {
+  --wi-red: #7e22ce;
+  --wi-gold: #c084fc;
+  background: #050208;
+}
+.wild-encounter.is-gym-leader .wild-encounter__versus {
+  background: #050208;
+}
+.wild-encounter.is-gym-leader .wild-encounter__side--blue {
+  background: linear-gradient(145deg, #160c24, #050208);
+}
+.wild-encounter.is-gym-leader .wild-encounter__side--red {
+  background: linear-gradient(145deg, #581c87, #0b0414);
+}
+.wild-encounter.is-gym-leader .wild-encounter__side--blue::before,
+.wild-encounter.is-gym-leader .wild-encounter__side--red::before {
+  background-image: repeating-linear-gradient(135deg, #c084fc14 0 1px, transparent 1px 14px);
+}
+.wild-encounter.is-gym-leader .wild-encounter__portrait--left {
+  border-color: #a855f7;
+}
+.wild-encounter.is-gym-leader .wild-encounter__tag--right {
+  background: #3b0764;
+  border-color: #c084fc;
+  color: #f3e8ff;
+}
+.wild-encounter.is-gym-leader .wild-encounter__name--right {
+  color: #f3e8ff;
+  text-shadow: 0 2px 0 #1e0a36, 0 0 14px #a855f788;
+}
+.wild-encounter.is-gym-leader .wild-encounter__vs {
+  color: #f3e8ff;
+  text-shadow: 0 0 18px #a855f7, 0 4px 0 #1e0a36;
+}
+.wild-encounter.is-gym-leader .wild-encounter__gym-leader-sprite {
+  top: 14%;
+  right: 5%;
+  width: clamp(165px, 28cqw, 310px);
+  height: clamp(165px, 28cqw, 310px);
+  filter: drop-shadow(0 0 16px rgba(168, 85, 247, 0.65));
+}

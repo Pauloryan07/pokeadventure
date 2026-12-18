@@ -209,6 +209,8 @@ export class ArenaGameLoop {
   private hudDirty = false;
   private dashAfterimageAccum = 0;
   private dashBufferTimer = 0;
+  private voidHoleSpawnTimer = 2.2;
+  private voidHoleHitCooldown = { PLAYER: 0, OPPONENT: 0 };
   private bufferedMove: { slotIndex: number; aimAtOpponent: boolean; timer: number } | null = null;
   private endEmitted = false;
   private hpLevelBonusByPokemonId = new Map<number, number>();
@@ -221,7 +223,8 @@ export class ArenaGameLoop {
     location: string | undefined,
     trainerName: string | undefined,
     callbacks: GameLoopCallbacks,
-    pvpConfig?: PvpLoopConfig
+    pvpConfig?: PvpLoopConfig,
+    trainerKey?: string
   ) {
     this.canvas = canvas;
     const context = canvas.getContext('2d');
@@ -302,6 +305,7 @@ export class ArenaGameLoop {
     this.state = {
       battleId: initialData.battle.id,
       opponentType: initialData.battle.opponent_type,
+      trainerKey,
       trainerName: pvpConfig?.opponentUsername || trainerName || 'Treinador Rival',
       theme,
       worldWidth,
@@ -326,6 +330,7 @@ export class ArenaGameLoop {
       obstacles,
       projectiles: [],
       areaEffects: [],
+      voidHoles: [],
       telegraphs: [],
       decals: [],
       particles: [],
@@ -2188,6 +2193,9 @@ export class ArenaGameLoop {
       resolveFighterSeparation(s.player, s.opponent);
       resolveFighterCollisions(s.player, s.obstacles, s.bounds);
       resolveFighterCollisions(s.opponent, s.obstacles, s.bounds);
+      if (s.theme === 'DARK_GYM') {
+        this.updateDarkVoidHoles(dt);
+      }
 
       if (this.pvp) {
         this.pvpStateEmitAccum += dt;
@@ -2204,6 +2212,63 @@ export class ArenaGameLoop {
 
     updateParticlesAndDecals(s, dt);
     this.vfx.update(dt);
+  }
+
+  private updateDarkVoidHoles(dt: number): void {
+    const s = this.state;
+    this.voidHoleHitCooldown.PLAYER = Math.max(0, this.voidHoleHitCooldown.PLAYER - dt);
+    this.voidHoleHitCooldown.OPPONENT = Math.max(0, this.voidHoleHitCooldown.OPPONENT - dt);
+
+    this.voidHoleSpawnTimer -= dt;
+    if (this.voidHoleSpawnTimer <= 0 && s.voidHoles.length < 4) {
+      this.voidHoleSpawnTimer = 3.2;
+      const margin = 48;
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const hx = s.bounds.left + margin + Math.random() * Math.max(40, s.bounds.width - margin * 2);
+        const hy = s.bounds.top + margin + Math.random() * Math.max(40, s.bounds.height - margin * 2);
+        const nearObs = s.obstacles.some((o) => Math.hypot(hx - o.x, hy - o.y) < o.radius + 38);
+        const nearHole = s.voidHoles.some((h) => Math.hypot(hx - h.x, hy - h.y) < h.radius + 46);
+        if (!nearObs && !nearHole) {
+          s.voidHoles.push({
+            id: s.nextEntityId++,
+            x: hx,
+            y: hy,
+            radius: 26,
+            warmup: 0.75,
+            life: 6.5,
+            maxLife: 6.5,
+          });
+          break;
+        }
+      }
+    }
+
+    for (let i = s.voidHoles.length - 1; i >= 0; i--) {
+      const hole = s.voidHoles[i];
+      if (hole.warmup > 0) {
+        hole.warmup = Math.max(0, hole.warmup - dt);
+        continue;
+      }
+      hole.life -= dt;
+      if (hole.life <= 0) {
+        s.voidHoles.splice(i, 1);
+        continue;
+      }
+      for (const fighter of [s.player, s.opponent]) {
+        if (fighter.hp <= 0 || fighter.dashTimer > 0 || fighter.invulnTimer > 0) continue;
+        if (this.voidHoleHitCooldown[fighter.side] > 0) continue;
+        const dist = Math.hypot(fighter.x - hole.x, fighter.y - hole.y);
+        if (dist < hole.radius + fighter.radius * 0.35) {
+          this.voidHoleHitCooldown[fighter.side] = 1.05;
+          const dmg = Math.max(4, Math.round(fighter.pokemon.max_hp * 0.11));
+          const pushAngle = Math.atan2(fighter.y - hole.y, fighter.x - hole.x);
+          this.applyDamage(fighter, dmg, pushAngle, 140, {
+            moveType: 'Sombrio',
+            slowDuration: 0.45,
+          });
+        }
+      }
+    }
   }
 
   private updateTrailHp(f: Fighter, dt: number): void {

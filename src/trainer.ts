@@ -18,10 +18,10 @@ const BRENDAN_FRAMES = { down: [0, 3, 4], up: [1, 5, 6], side: [2, 7, 8] };
 const NPC_FRAMES = BRENDAN_FRAMES;
 
 export const CHARACTERS: CharacterDef[] = [
-  { id: 'brendan', name: 'Brendan', tagline: 'Treinador de Eldoria', gender: 'M', walkFile: '/assets/brendan-walking-alpha.png', runFile: '/assets/brendan-running-alpha.png', frames: BRENDAN_FRAMES },
-  { id: 'may', name: 'May', tagline: 'Treinadora de Eldoria', gender: 'F', walkFile: '/assets/characters/may-walking.png', runFile: '/assets/characters/may-running.png', frames: NPC_FRAMES },
-  { id: 'youngster', name: 'Jovem', tagline: 'Treinador de Eldoria', gender: 'M', walkFile: '/assets/characters/youngster.png', runFile: '/assets/characters/youngster.png', frames: NPC_FRAMES },
-  { id: 'lass', name: 'Moça', tagline: 'Treinadora de Eldoria', gender: 'F', walkFile: '/assets/characters/lass.png', runFile: '/assets/characters/lass.png', frames: NPC_FRAMES },
+  { id: 'brendan', name: 'Brendan', tagline: 'Treinador de Hoenn', gender: 'M', walkFile: '/assets/brendan-walking-alpha.png', runFile: '/assets/brendan-running-alpha.png', frames: BRENDAN_FRAMES },
+  { id: 'may', name: 'May', tagline: 'Treinadora de Hoenn', gender: 'F', walkFile: '/assets/characters/may-walking.png', runFile: '/assets/characters/may-running.png', frames: NPC_FRAMES },
+  { id: 'youngster', name: 'Jovem', tagline: 'Treinador de Hoenn', gender: 'M', walkFile: '/assets/characters/youngster.png', runFile: '/assets/characters/youngster.png', frames: NPC_FRAMES },
+  { id: 'lass', name: 'Moça', tagline: 'Treinadora de Hoenn', gender: 'F', walkFile: '/assets/characters/lass.png', runFile: '/assets/characters/lass.png', frames: NPC_FRAMES },
 ];
 
 export type Trainer = { name: string; character: string; gender: 'M' | 'F'; id: string };
@@ -266,9 +266,9 @@ export const BAG_POCKETS: BagPocket[] = [
   ] },
   { name: 'ITENS-CHAVE', icon: 'key', items: [
     { name: 'Tênis de Corrida', qty: 1, desc: 'Permite correr. Aperte SHIFT para ligar ou desligar.' },
-    { name: 'Mapa de Eldoria', qty: 1, desc: 'Mostra por onde você já passou. Abra na aba MAPA.' },
+    { name: 'Mapa de Hoenn', qty: 1, desc: 'Mostra por onde você já passou. Abra na aba MAPA.' },
   ] },
   { name: 'TMs E HMs', icon: 'disc', items: [] },
 ];
 
-export const BADGES = ['Pedra', 'Punho', 'Dínamo', 'Calor', 'Equilíbrio', 'Pena', 'Mente', 'Chuva'];
+export const BADGES = ['Lua', 'Punho', 'Dínamo', 'Calor', 'Equilíbrio', 'Pena', 'Mente', 'Chuva'];

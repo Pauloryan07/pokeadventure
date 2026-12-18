@@ -21,6 +21,7 @@ export type InventoryViewContext = {
   dexIds: number[];
   discovered: Set<number>;
   badges: string[];
+  earnedBadges?: Set<string>;
   exits: Partial<Record<'north' | 'south' | 'east' | 'west', string>>;
   visited: string[];
   musicMuted: boolean;
@@ -240,8 +241,16 @@ function buildProfile(root: HTMLElement, ctx: InventoryViewContext) {
   badges.append(el('span', 'tcard-badges-label', 'INSÍGNIAS'));
   const row = el('div', 'badge-row');
   ctx.badges.forEach((name) => {
-    const badge = el('span', 'badge-gem is-locked');
-    badge.title = `${name} · bloqueada`;
+    const earned = ctx.earnedBadges?.has(name) ?? false;
+    const badge = el('span', `badge-gem${earned ? ' is-earned' : ' is-locked'}`);
+    badge.title = earned ? `Insígnia da ${name} · conquistada` : `${name} · bloqueada`;
+    if (earned && name === 'Lua') {
+      const img = document.createElement('img');
+      img.className = 'badge-moon-img';
+      img.src = '/assets/badges/moon-badge.png';
+      img.alt = 'Insígnia da Lua';
+      badge.append(img);
+    }
     row.append(badge);
   });
   badges.append(row);
@@ -657,7 +666,7 @@ function buildDex(root: HTMLElement, ctx: InventoryViewContext) {
   head.append(lights, el('strong', 'dex-device-title', 'POKÉDEX'));
 
   const progress = el('div', 'dex-device-progress');
-  const progressLabel = el('span', '', `ELDORIA · ${seen} / ${total} REGISTRADOS`);
+  const progressLabel = el('span', '', `HOENN · ${seen} / ${total} REGISTRADOS`);
   const track = el('div', 'dex-track');
   const fill = el('span');
   fill.style.width = `${Math.round((seen / total) * 100)}%`;
@@ -668,7 +677,7 @@ function buildDex(root: HTMLElement, ctx: InventoryViewContext) {
   const body = el('div', 'dex-device-body');
   const catalog = el('section', 'dex-catalog-screen');
   const catalogHead = el('header', 'dex-catalog-head');
-  catalogHead.append(el('strong', '', 'CATÁLOGO DE ELDORIA'), el('span', '', `${ctx.dexIds.length} ESPÉCIES`));
+  catalogHead.append(el('strong', '', 'CATÁLOGO DE HOENN'), el('span', '', `${ctx.dexIds.length} ESPÉCIES`));
   catalog.append(catalogHead);
 
   const grid = el('div', 'dex-grid');
@@ -701,7 +710,7 @@ function buildDex(root: HTMLElement, ctx: InventoryViewContext) {
       el('span', `dex-entry-status${known ? ' is-known' : ''}`, known ? 'REGISTRADO' : 'NÃO DESCOBERTO'),
     );
     const description = el('p', 'dex-entry-description', known
-      ? 'Dados registrados na Pokédex da região de Eldoria.'
+      ? 'Dados registrados na Pokédex da região de Hoenn.'
       : 'Encontre este Pokémon durante a aventura para revelar sua ficha.');
     const bar = el('div', 'dex-entry-meter');
     bar.append(el('span'));
@@ -742,9 +751,9 @@ function buildTmCase(root: HTMLElement, ctx: InventoryViewContext) {
 
 /* ------------------------------------------------------------------- MAPA */
 function buildMap(root: HTMLElement, ctx: InventoryViewContext) {
-  root.append(title('MAPA DE ELDORIA'));
+  root.append(title('MAPA DE HOENN'));
   const mapBoard = el('section', 'map-board');
-  mapBoard.setAttribute('aria-label', 'Mapa esquemático de Eldoria');
+  mapBoard.setAttribute('aria-label', 'Mapa esquemático de Hoenn');
   const compass = el('div', 'compass');
   const cell = (cls: string, arrow: string, label: string | undefined, side: string) => {
     const node = el('div', `compass-cell ${cls}${label ? '' : ' is-closed'}`);
@@ -823,7 +832,9 @@ function buildSettings(root: HTMLElement, ctx: InventoryViewContext) {
   keys.append(el('h3', '', 'ATALHOS DO TREINADOR'));
   const list: Array<[string, string]> = [
     ['WASD / Setas', 'Mover no mapa'], ['Shift', 'Alternar corrida'], ['Espaço', 'Interagir'],
-    ['Tab', 'Abrir / fechar o PokéCell'], ['Esc', 'Fechar tela / voltar ao menu'],
+    ['1', 'Card'], ['2', 'Time'], ['3', 'Mochila'], ['4', 'Pokédex'], ['5', 'Mapa'],
+    ['6', 'Configurações'], ['7', 'Grupos'], ['8', 'Loja'], ['9', 'Casas'], ['0', 'PvP Arena'],
+    ['F', 'Ativar ou sair da tela cheia'], ['Esc', 'Abrir menu / voltar'], ['F2', 'Recolher ou expandir os atalhos'],
   ];
   for (const [key, action] of list) {
     const row = el('div', 'set-key');

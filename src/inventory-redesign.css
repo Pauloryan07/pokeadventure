@@ -62,6 +62,21 @@
 #inventory-screen .badge-row { display: flex; flex: 1; justify-content: space-between; gap: 6px; }
 #inventory-screen .badge-gem { width: clamp(24px, 3.2vw, 34px); height: clamp(24px, 3.2vw, 34px); border: 0; border-radius: 0; background: #8d8d92; box-shadow: none; clip-path: polygon(50% 0, 92% 25%, 92% 75%, 50% 100%, 8% 75%, 8% 25%); }
 #inventory-screen .badge-gem.is-locked { background: #4a4a4e; opacity: .7; }
+#inventory-screen .badge-gem.is-earned {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  clip-path: none;
+  opacity: 1;
+}
+#inventory-screen .badge-gem.is-earned .badge-moon-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 0 6px rgba(192, 132, 252, .75));
+}
 
 /* ============ TIME: tela de time (estilo GBA) ============ */
 #inventory-screen .inv2-team { background: #10272b; }
@@ -1595,143 +1610,8 @@ button.storage-box-slot { cursor: pointer; }
   }
 }
 
-/* Pokebank app inside the PokéCell. */
-#game .pokecell-device .game-quick-menu[hidden],
-#game .pokebank-screen[hidden],
-#game .pokebank-selected-recipient[hidden] { display: none !important; }
-#game .pokecell-device .game-quick-menu button[data-pokebank-open] > span {
-  border-color: #16452e;
-  background: #278652;
-  color: #f2ffe8;
-  font-weight: 900;
-}
-#game .pokebank-screen {
-  display: grid;
-  gap: 9px;
-  max-height: min(58dvh, 390px);
-  padding: 8px 4px 4px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  border: 2px solid #050505;
-  border-radius: 4px;
-  background: #050505;
-  scrollbar-width: thin;
-  scrollbar-color: #6ab379 #050505;
-  color: #f7f4e9;
-}
-#game .pokebank-appbar {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 0 2px 7px;
-  border-bottom: 1px solid #efc96d66;
-}
-#game .pokebank-appbar > button {
-  width: 29px;
-  height: 29px;
-  border: 1px solid #39483d;
-  border-radius: 7px;
-  background: #171d18;
-  color: #fff4cf;
-  cursor: pointer;
-  font: 900 24px/1 Arial, sans-serif;
-}
-#game .pokebank-appbar > div { display: grid; flex: 1; gap: 2px; }
-#game .pokebank-appbar > div strong { color: #f4d36e; font: 900 13px Arial, sans-serif; letter-spacing: .08em; }
-#game .pokebank-appbar > div small { color: #b9c2b7; font: 800 7px Arial, sans-serif; letter-spacing: .1em; }
-#game .pokebank-appbar-mark {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  border: 2px solid #d6bc68;
-  border-radius: 50%;
-  background: #23794a;
-  color: #fff5cf;
-  font: 900 17px Arial, sans-serif;
-}
-#game .pokebank-balance {
-  display: grid;
-  gap: 5px;
-  padding: 12px 13px;
-  border: 2px solid #315b3e;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #123321, #1e5034 58%, #267244);
-  box-shadow: inset 0 0 0 1px #b9e58125, 0 3px 0 #0b2418;
-}
-#game .pokebank-balance > span { color: #c7ddb0; font: 900 8px Arial, sans-serif; letter-spacing: .14em; }
-#game .pokebank-balance > strong { color: #fff1bb; font: 900 23px 'Courier New', monospace; }
-#game .pokebank-balance > strong b { font: inherit; }
-#game .pokebank-balance > small { color: #8fb99a; font: 800 7px Arial, sans-serif; letter-spacing: .11em; }
-#game .pokebank-search-form,
-#game .pokebank-transfer-form { display: grid; gap: 6px; }
-#game .pokebank-search-form label,
-#game .pokebank-transfer-form label { color: #f0d47a; font: 900 8px Arial, sans-serif; letter-spacing: .08em; }
-#game .pokebank-search-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
-#game .pokebank-search-row input,
-#game .pokebank-amount-field input {
-  min-width: 0;
-  height: 34px;
-  padding: 0 9px;
-  border: 1px solid #747464;
-  border-radius: 6px;
-  background: #faf5e8;
-  color: #17231a;
-  font: 700 11px Arial, sans-serif;
-}
-#game .pokebank-search-row input:focus,
-#game .pokebank-amount-field input:focus { outline: 2px solid #f0d47a; outline-offset: 1px; }
-#game .pokebank-search-row button,
-#game #pokebank-send {
-  min-height: 34px;
-  padding: 0 10px;
-  border: 1px solid #15442b;
-  border-radius: 6px;
-  background: #2b8b50;
-  box-shadow: 0 2px 0 #113820;
-  color: #f4ffe9;
-  cursor: pointer;
-  font: 900 9px Arial, sans-serif;
-  letter-spacing: .04em;
-}
-#game .pokebank-search-row button:disabled,
-#game #pokebank-send:disabled { opacity: .48; cursor: not-allowed; }
-#game .pokebank-player-results { display: grid; gap: 4px; max-height: 112px; overflow-y: auto; }
-#game .pokebank-player-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 36px;
-  padding: 5px 8px;
-  border: 1px solid #5c5140;
-  border-radius: 6px;
-  background: #211f1a;
-  color: #f6f0df;
-  text-align: left;
-  cursor: pointer;
-}
-#game .pokebank-player-option:hover,
-#game .pokebank-player-option.is-selected { border-color: #efce70; background: #294634; }
-#game .pokebank-player-option strong { overflow: hidden; font: 800 10px Arial, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
-#game .pokebank-player-option small { flex: 0 0 auto; color: #d9c27f; font: 800 8px 'Courier New', monospace; }
-#game .pokebank-selected-recipient {
-  display: grid;
-  gap: 3px;
-  padding: 7px 9px;
-  border-left: 3px solid #64bb75;
-  border-radius: 4px;
-  background: #14251b;
-}
-#game .pokebank-selected-recipient span { color: #92b99b; font: 800 7px Arial, sans-serif; letter-spacing: .1em; }
-#game .pokebank-selected-recipient strong { color: #eaf5e6; font: 800 10px Arial, sans-serif; }
-#game .pokebank-amount-field { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; }
-#game .pokebank-amount-field > span { display: grid; height: 34px; place-items: center; border: 1px solid #756743; border-radius: 6px 0 0 6px; background: #debf58; color: #342811; font: 900 14px Arial, sans-serif; }
-#game .pokebank-amount-field input { border-radius: 0 6px 6px 0; }
-#game #pokebank-send { min-height: 38px; background: linear-gradient(#2e9957, #207240); }
-#game .pokebank-status { min-height: 14px; margin: 0; color: #d8d5c9; font: 700 9px/1.4 Arial, sans-serif; overflow-wrap: anywhere; }
-#game .pokebank-status.is-success { color: #a9f1ad; }
-#game .pokebank-status.is-error { color: #ffaaa2; }
+/* Menu rápido e telas dos aplicativos. */
+#game .game-quick-menu[hidden] { display: none !important; }
 
 #inventory-screen .team-reorder-hint {
   flex: 0 0 auto;
@@ -1773,345 +1653,6 @@ button.storage-box-slot { cursor: pointer; }
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: #7b1c21 #10291b;
-}
-
-/* PokéCell: handset and colorful app screen pinned to the lower-right corner. */
-#game .pokecell {
-  position: absolute;
-  z-index: 80;
-  right: clamp(10px, 1.5vw, 20px);
-  bottom: clamp(12px, 2vh, 20px);
-  width: min(292px, calc(100vw - 24px));
-  pointer-events: auto;
-  font-family: Arial, Helvetica, sans-serif;
-}
-#game .pokecell-launcher {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  width: 58px;
-  min-width: 58px;
-  min-height: 76px;
-  margin-left: auto;
-  padding: 7px 5px 5px;
-  border: 4px solid #7f151d;
-  border-radius: 13px;
-  background: #c3262d;
-  box-shadow: inset 0 0 0 2px #ef6870, 0 5px 0 #520d13, 0 9px 18px #000a;
-  color: #fff5df;
-  cursor: pointer;
-  text-align: center;
-}
-#game .pokecell-launcher:hover,
-#game .pokecell-launcher:focus-visible,
-#game .pokecell.is-open .pokecell-launcher {
-  border-color: #f2d77a;
-  outline: 2px solid #f2d77a88;
-  outline-offset: 2px;
-}
-#game .pokecell-phone-icon {
-  position: relative;
-  display: grid;
-  flex: 0 0 37px;
-  width: 37px;
-  height: 45px;
-  place-items: center;
-  border: 2px solid #f5d77c;
-  border-radius: 5px;
-  background: #a9202a;
-  box-shadow: inset 0 0 0 2px #71131b, inset 0 -5px 0 #7e151e;
-}
-#game .pokecell-phone-icon::before {
-  width: 15px;
-  height: 28px;
-  border: 2px solid #160f10;
-  border-radius: 2px;
-  background: #263c34;
-  content: '';
-}
-#game .pokecell-phone-icon i {
-  position: absolute;
-  bottom: 3px;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: #f0dfb2;
-}
-#game .pokecell-launcher-copy { display: grid; gap: 2px; }
-#game .pokecell-launcher-copy strong { font-size: 9px; font-weight: 900; letter-spacing: .04em; }
-#game .pokecell-launcher-copy small { display: none; }
-#game .pokecell-launcher kbd {
-  position: absolute;
-  top: -9px;
-  right: -8px;
-  padding: 2px 4px;
-  border: 1px solid #311316;
-  border-radius: 3px;
-  background: #f3d774;
-  color: #2c1715;
-  font: 900 8px 'Courier New', monospace;
-}
-#game .pokecell-device {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 100%;
-  padding: 7px;
-  overflow: hidden;
-  border: 7px solid #80151e;
-  border-radius: 28px;
-  background: #c3262d;
-  box-shadow: inset 0 0 0 2px #f06b73, 0 6px 0 #4b0a10, 0 12px 30px #000c;
-  color: #f4eddf;
-}
-#game .pokecell-device[hidden] { display: none !important; }
-#game .pokecell-statusbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 45px;
-  padding: 7px 10px;
-  border: 2px solid #090909;
-  border-radius: 17px 17px 3px 3px;
-  background: #171414;
-}
-#game .pokecell-statusbar > div { display: flex; align-items: center; gap: 7px; }
-#game .pokecell-statusbar strong { color: #e5c76c; font: 900 11px 'Courier New', monospace; letter-spacing: .12em; }
-#game .pokecell-statusbar small { color: #a9a195; font: 800 8px Arial, sans-serif; letter-spacing: .08em; }
-#game .pokecell-signal { color: #68c979; font: 900 8px Arial, sans-serif; }
-#game #pokecell-close {
-  width: 27px;
-  height: 27px;
-  border: 1px solid #704346;
-  border-radius: 5px;
-  background: #24191a;
-  color: #f4eddf;
-  cursor: pointer;
-  font: 900 20px/1 Arial, sans-serif;
-}
-#game #game-menu-button {
-  width: 27px;
-  height: 27px;
-  padding: 0;
-  border: 1px solid #704346;
-  border-radius: 5px;
-  background: #24191a;
-  color: #f4eddf;
-  cursor: pointer;
-  font: 900 15px/1 Arial, sans-serif;
-}
-#game .pokecell-device .game-quick-menu {
-  position: static;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  width: auto;
-  padding: 10px 4px;
-  background: #c3262d;
-}
-#game .pokecell-device .game-quick-menu button {
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: 7px;
-  min-width: 0;
-  min-height: 78px;
-  padding: 8px 4px;
-  border: 2px solid #171112;
-  border-radius: 6px;
-  background: #f0e7d3;
-  box-shadow: 0 3px 0 #641017;
-  color: #211a19;
-  font: 800 10px Arial, sans-serif;
-  text-align: center;
-  cursor: pointer;
-}
-#game .pokecell-device .game-quick-menu button > span {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 2px solid #171112;
-  border-radius: 7px;
-  background: #9c222b;
-  color: #fff;
-  font-size: 18px;
-  box-shadow: inset 0 0 0 1px #ffffff55, 0 2px 0 #625247;
-}
-#game .pokecell-device .game-quick-menu button:nth-child(1) > span { background: #c14e83; }
-#game .pokecell-device .game-quick-menu button:nth-child(2) > span { background: #c43c3f; }
-#game .pokecell-device .game-quick-menu button:nth-child(3) > span { background: #d49b27; }
-#game .pokecell-device .game-quick-menu button:nth-child(4) > span { background: #4b79ca; }
-#game .pokecell-device .game-quick-menu button:nth-child(5) > span { background: #4a9b63; }
-#game .pokecell-device .game-quick-menu button:nth-child(6) > span { background: #8563b8; }
-#game .pokecell-device .game-quick-menu button:nth-child(7) > span { background: #328fa7; }
-#game .pokecell-device .game-quick-menu button:nth-child(8) > span { background: #d56b38; }
-#game .pokecell-device .game-quick-menu button:nth-child(9) > span { background: #718444; }
-#game .pokecell-device .game-quick-menu button:hover,
-#game .pokecell-device .game-quick-menu button:focus-visible {
-  transform: translateY(-2px);
-  border-color: #28191a;
-  outline: 2px solid #f6d97c;
-  outline-offset: 1px;
-}
-#game .pokecell-device .game-quick-menu button[data-fullscreen-toggle] .fullscreen-icon {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  border: 2px solid #171112;
-  border-radius: 6px;
-  background: #328fa7;
-  color: #fff5df;
-  font-size: 19px;
-}
-#game .pokecell-device .game-quick-menu button[data-fullscreen-toggle] .fullscreen-label {
-  display: inline;
-  width: auto;
-  height: auto;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: inherit;
-  font-size: inherit;
-}
-#game .pokecell-homebar { display: grid; justify-items: center; gap: 4px; padding: 7px 10px 5px; }
-#game .pokecell-homebar > span { width: 54px; height: 4px; border-radius: 4px; background: #f0d9bd; box-shadow: 0 1px 0 #641017; }
-#game .pokecell-homebar small { color: #ffe1d1; font: 800 7px Arial, sans-serif; letter-spacing: .16em; }
-
-@media (max-width: 520px) {
-  #game .pokecell { right: 8px; bottom: 8px; width: min(276px, calc(100vw - 16px)); }
-  #game .pokecell-device .game-quick-menu { gap: 6px; padding: 8px 3px; }
-  #game .pokecell-device .game-quick-menu button { min-height: 66px; font-size: 9px; }
-}
-
-/* Silhueta vertical do PokéCell: carcaça vermelha e visor 2D preto. */
-#game .pokecell-device {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  width: min(286px, calc(100vw - 24px));
-  height: min(550px, calc(100dvh - 28px));
-  min-height: 390px;
-  padding: 54px 10px 57px;
-  border: 0;
-  border-radius: 38px;
-  background: #bd2632;
-  box-shadow: inset 0 0 0 3px #8e1923, inset 0 0 0 5px #d94750,
-    inset 0 -8px 0 #941b25, 0 7px 0 #5a1017, 0 13px 24px #000c;
-  box-sizing: border-box;
-}
-#game .pokecell-device::before,
-#game .pokecell-device::after {
-  position: absolute;
-  left: 50%;
-  z-index: 2;
-  content: '';
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-#game .pokecell-device::before {
-  top: 23px;
-  width: 42px;
-  height: 5px;
-  border: 2px solid #77151c;
-  border-radius: 5px;
-  background: #211719;
-  box-shadow: 0 1px 0 #e2535a;
-}
-#game .pokecell-device::after {
-  top: 24px;
-  left: calc(50% - 39px);
-  width: 7px;
-  height: 7px;
-  border: 2px solid #69131a;
-  border-radius: 50%;
-  background: #263c59;
-  box-shadow: inset 0 0 0 1px #5683b3;
-}
-#game .pokecell-statusbar {
-  min-height: 0;
-  padding: 9px 8px;
-  border: 0;
-  border-radius: 0;
-  background: #101112;
-}
-#game .pokecell-device .game-quick-menu {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start;
-  gap: 9px;
-  min-height: 0;
-  padding: 12px 10px;
-  overflow-y: auto;
-  border: 0;
-  background: #101112;
-  scrollbar-width: thin;
-  scrollbar-color: #bd2632 #242426;
-}
-#game .pokecell-device .game-quick-menu button {
-  min-height: 74px;
-  border: 1px solid #3d3836;
-  border-radius: 3px;
-  background: #1b1b1d;
-  box-shadow: 0 3px 0 #09090a;
-  color: #f7f0df;
-  font-size: 10px;
-}
-#game .pokecell-device .game-quick-menu button > span,
-#game .pokecell-device .game-quick-menu button[data-fullscreen-toggle] .fullscreen-icon {
-  width: 32px;
-  height: 32px;
-  border: 2px solid #09090a;
-  border-radius: 4px;
-  box-shadow: inset 0 0 0 1px #ffffff55, 0 2px 0 #080808;
-}
-#game .pokecell-device .game-quick-menu button:nth-child(1) > span { background: #c14e83; }
-#game .pokecell-device .game-quick-menu button:nth-child(2) > span { background: #c43c3f; }
-#game .pokecell-device .game-quick-menu button:nth-child(3) > span { background: #d49b27; }
-#game .pokecell-device .game-quick-menu button:nth-child(4) > span { background: #4b79ca; }
-#game .pokecell-device .game-quick-menu button:nth-child(5) > span { background: #4a9b63; }
-#game .pokecell-device .game-quick-menu button:nth-child(6) > span { background: #8563b8; }
-#game .pokecell-device .game-quick-menu button:nth-child(7) > span { background: #328fa7; }
-#game .pokecell-device .game-quick-menu button:nth-child(8) > span { background: #d56b38; }
-#game .pokecell-device .game-quick-menu button:nth-child(9) > span { background: #718444; }
-#game .pokecell-device .game-quick-menu button:hover,
-#game .pokecell-device .game-quick-menu button:focus-visible {
-  transform: translateY(-2px);
-  border-color: #e9c95e;
-  outline: 2px solid #e9c95e88;
-  outline-offset: 1px;
-}
-#game .pokecell-homebar {
-  position: absolute;
-  right: 0;
-  bottom: 7px;
-  left: 0;
-  display: grid;
-  justify-items: center;
-  padding: 0;
-  background: transparent;
-}
-#game .pokecell-homebar > span {
-  width: 27px;
-  height: 27px;
-  border: 2px solid #9c1c27;
-  border-radius: 50%;
-  background: #bd2632;
-  box-shadow: inset 0 0 0 2px #d94a53, 0 2px 0 #76131b;
-}
-#game .pokecell-homebar small { display: none; }
-#game .pokecell.is-open .pokecell-launcher { visibility: hidden; pointer-events: none; }
-
-@media (max-width: 520px) {
-  #game .pokecell { right: 7px; bottom: 7px; width: min(276px, calc(100vw - 14px)); }
-  #game .pokecell-device {
-    width: min(260px, calc(100vw - 20px));
-    height: min(500px, calc(100dvh - 20px));
-    min-height: min(360px, calc(100dvh - 20px));
-    padding: 50px 8px 53px;
-    border-radius: 34px;
-  }
-  #game .pokecell-device .game-quick-menu { gap: 7px; padding: 9px 7px; }
-  #game .pokecell-device .game-quick-menu button { min-height: 66px; }
 }
 
 /* Mantém a Pokédex dentro da viewport e rola apenas o visor quando necessário. */
@@ -2237,8 +1778,8 @@ body:has(#inventory-screen:not([hidden])) {
   }
 }
 
-/* Pokegram social app inside the PokéCell. */
-#game .pokecell-device .game-quick-menu button[data-pokegram-open] > span {
+/* Pokegram social app. */
+#game .game-quick-menu button[data-pokegram-open] > span {
   border-color: #1b335e;
   background: #4279c8;
   color: #f5f9ff;
@@ -2349,8 +1890,8 @@ body:has(#inventory-screen:not([hidden])) {
 #game .pokegram-inbox-card > footer button:first-child { background: #47343a; border-color: #6d4348; }
 #game .pokegram-note { margin: 3px 0; color: #9eacbd; font: 700 7px/1.4 Arial, sans-serif; }
 
-/* Pookpe player-to-player marketplace inside the PokéCell. */
-#game .pokecell-device .game-quick-menu button[data-pookpe-open] > span { border-color: #9a4d15; background: #ef8425; color: #1d1108; font-weight: 900; }
+/* Pookpe player-to-player marketplace. */
+#game .game-quick-menu button[data-pookpe-open] > span { border-color: #9a4d15; background: #ef8425; color: #1d1108; font-weight: 900; }
 #game .pookpe-screen[hidden] { display: none !important; }
 #game .pookpe-screen { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); gap: 7px; min-height: 0; padding: 7px 3px 3px; overflow: hidden; border: 2px solid #050505; border-radius: 4px; background: #DEE2E6; color: #202830; font-family: Arial, Helvetica, sans-serif; }
 #game .pookpe-appbar { display: flex; align-items: center; gap: 8px; padding: 0 2px 6px; border-bottom: 1px solid #b9612370; }
@@ -2726,30 +2267,6 @@ body:has(#inventory-screen:not([hidden])) {
   #game .pookpe-close { top: 6px; right: 6px; }
 }
 
-/* Volta dos apps do PokéCell para a grade de aplicativos. */
-#inventory-screen .inventory-pokecell-back {
-  position: fixed;
-  z-index: 10050;
-  right: clamp(12px, 2.5vw, 30px);
-  bottom: clamp(12px, 2.5vh, 24px);
-  display: inline-flex;
-  min-height: 38px;
-  align-items: center;
-  gap: 7px;
-  padding: 0 14px;
-  border: 2px solid #e6c96e;
-  border-radius: 5px;
-  background: #a51f27;
-  box-shadow: 0 3px 0 #4b0f13, 0 5px 16px #0009;
-  color: #fff;
-  cursor: pointer;
-  font: 900 10px Arial, sans-serif;
-  letter-spacing: .06em;
-}
-#inventory-screen .inventory-pokecell-back:hover,
-#inventory-screen .inventory-pokecell-back:focus-visible { background: #c3262d; outline: 2px solid #fff3c6; outline-offset: 2px; }
-#inventory-screen .inventory-pokecell-back[hidden] { display: none !important; }
-
 #game .pokeimoveis-screen .pookpe-tabs button { min-width: min(150px, 100%); }
 #game .pokeimoveis-screen .pookpe-tab-icon { color: #c3262d; font: 900 22px Arial, sans-serif; }
 #game .pokeimoveis-screen .pokeimoveis-empty { display: grid; align-content: center; justify-items: center; min-height: 100%; gap: 10px; padding: 24px; text-align: center; }
@@ -3030,126 +2547,16 @@ body:has(#inventory-screen:not([hidden])) {
   .pokegram-confirm-dialog > footer button { flex: 1; padding: 0 7px; }
 }
 
-/* PokéCell lock screen, real-time clock and drop-in opening animation. */
-#game .pokecell-device { isolation: isolate; }
-#game .pokecell-device.is-opening,
-#game .pokecell.is-opening .pokecell-device:not([hidden]) {
-  animation: pokecell-drop-in 720ms cubic-bezier(.2, .78, .25, 1.08) both;
-  transform-origin: 50% 0;
-}
-#game .pokecell.is-static,
-#game .pokecell.is-static #pokecell-device:not([hidden]) {
-  animation: none !important;
-  transition: none !important;
-  transform: none !important;
-}
-@keyframes pokecell-drop-in {
-  0% { opacity: 0; transform: translate3d(0, calc(100dvh + 80px), 0) scale(.94) rotate(3deg); }
-  78% { opacity: 1; transform: translate3d(0, -12px, 0) scale(1.01) rotate(-.35deg); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1) rotate(0); }
-}
-#game .pokecell-lock-screen {
-  position: absolute;
-  z-index: 5;
-  inset: 91px 10px 50px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 16px 14px 12px;
-  overflow: hidden;
-  border: 1px solid #ffffff35;
-  border-radius: 4px;
-  box-sizing: border-box;
-  color: #fff8ed;
-  cursor: pointer;
-  touch-action: none;
-  user-select: none;
-  transition: background 400ms ease, color 400ms ease;
-}
-#game .pokecell-lock-screen[hidden] { display: none !important; }
-#game .pokecell-lock-screen[data-period="morning"] {
-  background: radial-gradient(ellipse at 50% 45%, #a4c4ff24, transparent 44%), linear-gradient(155deg, #111b31, #172942 52%, #0b1722);
-}
-#game .pokecell-lock-screen[data-period="afternoon"] {
-  background: radial-gradient(ellipse at 50% 45%, #ffd39a2b, transparent 44%), linear-gradient(155deg, #171c35, #25314f 52%, #101a29);
-}
-#game .pokecell-lock-screen[data-period="night"] {
-  background: radial-gradient(ellipse at 50% 42%, #849cff24, transparent 44%), linear-gradient(155deg, #090f20, #131e36 52%, #09121e);
-}
-#game .pokecell-lock-screen::before,
-#game .pokecell-lock-screen::after {
-  position: absolute;
-  z-index: 0;
-  content: '';
-  pointer-events: none;
-}
-#game .pokecell-lock-screen::before {
-  top: -4%;
-  right: -62%;
-  width: 150%;
-  height: 72%;
-  border-radius: 48%;
-  transform: rotate(-31deg);
-  background: radial-gradient(ellipse at 34% 34%, #a5b9eb 0%, #718bd0 24%, #435c9b 52%, #253866 78%, #1a2a49 100%);
-  box-shadow: inset 10px 4px 22px #d9e4ff40, 0 18px 38px #080e1b66;
-}
-#game .pokecell-lock-screen::after {
-  bottom: -17%;
-  left: -65%;
-  width: 155%;
-  height: 70%;
-  border-radius: 48%;
-  transform: rotate(34deg);
-  background: radial-gradient(ellipse at 43% 36%, #a0ead9 0%, #59cbbb 24%, #15958e 52%, #075465 78%, #08344a 100%);
-  box-shadow: inset -8px -8px 24px #041c315c, 0 -8px 38px #39b6bf24;
-}
-#game .pokecell-lock-top,
-#game .pokecell-lock-clock,
-#game .pokecell-lock-bottom { position: relative; z-index: 1; }
-#game .pokecell-lock-top { display: flex; justify-content: space-between; color: #f1f5ffde; font: 700 10px Arial, sans-serif; letter-spacing: .04em; text-shadow: 0 1px 5px #071020aa; }
-#game .pokecell-lock-signal { color: #a4f1af; font-size: 8px; letter-spacing: .04em; }
-#game .pokecell-lock-clock { display: grid; justify-items: start; gap: 3px; width: 100%; margin-top: -22px; padding-left: 3px; text-align: left; text-shadow: 0 2px 9px #06101b88; }
-#game .pokecell-lock-icon {
-  display: none;
-}
-#game #pokecell-lock-time { color: #f8f9ff; font: 300 clamp(60px, 16vw, 78px)/.98 Arial, Helvetica, sans-serif; letter-spacing: -.075em; }
-#game .pokecell-lock-clock strong { margin-top: 5px; color: #f0f4ff; font: 700 10px Arial, sans-serif; letter-spacing: .08em; }
-#game .pokecell-lock-clock small { margin-top: 3px; color: #e4ecf8d9; font: 600 8px Arial, sans-serif; letter-spacing: .1em; }
-#game .pokecell-lock-bottom { display: grid; gap: 9px; justify-items: center; }
-#game .pokecell-lock-shortcuts { display: flex; width: 100%; justify-content: space-between; padding: 0 5px; }
-#game .pokecell-lock-shortcuts span { display: grid; width: 29px; height: 29px; place-items: center; border: 1px solid #ffffff52; border-radius: 50%; background: #0b142d55; box-shadow: inset 0 0 10px #ffffff16; color: #fff; font: 16px Arial, sans-serif; backdrop-filter: blur(6px); }
-#game .pokecell-unlock {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-height: 23px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 4px;
-  background: #101a2866;
-  color: #ffffffed;
-  cursor: pointer;
-  font: 800 7px Arial, sans-serif;
-  letter-spacing: .14em;
-  backdrop-filter: blur(5px);
-}
-#game .pokecell-unlock b { font: 900 12px Arial, sans-serif; transition: transform 160ms ease; }
-#game .pokecell-unlock:hover,
-#game .pokecell-unlock:focus-visible { border-radius: 3px; outline: 2px solid #d9e9ffbb; outline-offset: 2px; }
-#game .pokecell-unlock:hover b { transform: translateY(-2px); }
-@media (max-width: 520px) {
-  #game .pokecell-lock-screen { inset: 87px 8px 47px; padding: 13px 11px 10px; }
-  #game #pokecell-lock-time { font-size: clamp(58px, 18vw, 72px); }
-}
-@media (prefers-reduced-motion: reduce) {
-  #game .pokecell.is-opening .pokecell-device:not([hidden]) { animation: none; }
-}
-
 /* Cada Pokémon do time ocupa seu próprio cartão; a área encolhe para o time atual. */
 #game .party-indicator {
+  position: absolute;
+  top: auto;
+  right: auto;
+  bottom: 10px;
+  left: 12px;
+  z-index: 24;
   width: max-content;
-  max-width: calc(100% - 12px);
+  max-width: calc(100% - 84px);
   height: auto;
   min-height: 0;
   padding: 0;
@@ -3163,9 +2570,9 @@ body:has(#inventory-screen:not([hidden])) {
 #game .party-indicator.is-empty { display: none; }
 #game .party-grid {
   display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 7px;
+  flex-wrap: nowrap;
+  align-items: flex-end;
+  gap: 5px;
   width: max-content;
   max-width: 100%;
   overflow: visible;
@@ -3175,31 +2582,31 @@ body:has(#inventory-screen:not([hidden])) {
 #game .party-slot {
   position: relative;
   display: flex;
-  flex: 0 0 72px;
+  flex: 0 0 64px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  width: 72px;
-  height: 92px;
+  gap: 3px;
+  width: 64px;
+  height: 78px;
   min-width: 0;
   min-height: 0;
   box-sizing: border-box;
-  padding: 6px;
+  padding: 4px;
   overflow: hidden;
   clip-path: none;
-  border: 1px solid #63413a;
-  border-radius: 5px;
-  background: #171213;
-  box-shadow: 0 3px 0 #030303;
+  border: 1px solid rgb(232 218 174 / 14%);
+  border-radius: 8px;
+  background: rgb(10 11 9 / 58%);
+  box-shadow: none;
   pointer-events: auto;
 }
 #game .party-slot::before,
 #game .party-slot::after { display: none; content: none; }
 #game .party-slot.is-active {
-  border-color: #d3ad4b;
-  background: #241719;
-  box-shadow: 0 0 0 1px #d3ad4b55, 0 3px 0 #030303;
+  border-color: #d8bd73;
+  background: rgb(33 29 17 / 78%);
+  box-shadow: 0 0 0 1px rgb(216 189 115 / 24%);
 }
 #game .party-sprite,
 #game .party-slot.is-active .party-sprite {
@@ -3209,8 +2616,8 @@ body:has(#inventory-screen:not([hidden])) {
   bottom: auto;
   left: auto;
   display: block;
-  width: 58px;
-  height: 58px;
+  width: 50px;
+  height: 50px;
   margin: 0;
   transform: none;
   object-fit: contain;
@@ -3220,29 +2627,30 @@ body:has(#inventory-screen:not([hidden])) {
   right: auto;
   bottom: auto;
   left: auto;
-  flex: 0 0 4px;
+  flex: 0 0 2px;
   width: 100%;
-  height: 4px;
+  height: 2px;
   box-sizing: border-box;
-  border: 1px solid #55443e;
-  border-radius: 3px;
+  border: 0;
+  border-radius: 2px;
 }
 #game .party-slot:hover,
 #game .party-slot:focus-visible { border-color: #f0c754; }
 #game .party-slot:focus-visible { outline: 2px solid #fff0b5; outline-offset: 2px; }
 
 @media (max-width: 600px) {
+  #game .party-indicator { bottom: 8px; left: 8px; max-width: calc(100% - 62px); }
   #game .party-grid { gap: 4px; }
   #game .party-slot {
-    flex-basis: clamp(38px, 13vw, 52px);
-    width: clamp(38px, 13vw, 52px);
-    height: 66px;
+    flex-basis: 50px;
+    width: 50px;
+    height: 64px;
     padding: 4px;
   }
   #game .party-sprite,
   #game .party-slot.is-active .party-sprite {
-    width: clamp(30px, 10vw, 42px);
-    height: clamp(30px, 10vw, 42px);
+    width: 40px;
+    height: 40px;
   }
 }
 
@@ -3516,3 +2924,491 @@ body:has(#inventory-screen:not([hidden])) {
   #inventory-screen .inv-content[data-view="team"] .pty-msg .pty-footer-actions { gap: 7px; }
   #inventory-screen .inv-content[data-view="team"] .pty-msg .pty-footer-actions .pty-back { min-width: 64px; padding-inline: 8px; }
 }
+
+/* Barra compacta de ações do jogo, com ações secundárias no menu. */
+#game .game-quick-menu-dock {
+  position: absolute;
+  top: auto;
+  right: 10px;
+  bottom: 10px;
+  left: auto;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 58px;
+  max-height: min(86dvh, 620px);
+  box-sizing: border-box;
+  padding: 6px 5px;
+  overflow: visible;
+  border: 1px solid rgb(232 218 174 / 9%);
+  border-radius: 13px;
+  background: rgb(8 10 8 / 62%);
+  backdrop-filter: blur(3px);
+  pointer-events: auto;
+}
+#game .game-quick-menu-dock[hidden] { display: none !important; }
+#game .game-quick-menu-dock.is-minimized {
+  width: 52px;
+  padding: 4px;
+  border-color: transparent;
+  background: transparent;
+  backdrop-filter: none;
+}
+#game .game-quick-menu-toggle {
+  order: 2;
+  display: grid;
+  flex: 0 0 46px;
+  width: 46px;
+  height: 46px;
+  min-width: 0;
+  min-height: 46px;
+  place-items: center;
+  margin-top: 5px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid rgb(232 218 174 / 20%);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #e8d9ae;
+  cursor: pointer;
+  font: 700 20px/1 'Courier New', monospace;
+}
+#game .quick-menu-toggle-icon {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+#game .quick-menu-sr-only,
+#game .game-quick-menu .quick-menu-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+#game .game-quick-menu-dock.is-minimized .game-quick-menu { display: none; }
+#game .game-quick-menu {
+  order: 1;
+  position: static;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: end;
+  justify-items: center;
+  gap: 3px;
+  width: 46px;
+  max-height: min(calc(86dvh - 55px), 560px);
+  padding: 0;
+  overflow-x: visible;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: auto;
+  scrollbar-width: none;
+}
+#game .game-quick-menu::-webkit-scrollbar { display: none; }
+#game .game-quick-menu[hidden] { display: none !important; }
+#game .game-quick-menu button,
+#game .game-quick-menu-overflow button {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: #e8d9ae;
+  font: 700 11px 'Courier New', monospace;
+  text-align: left;
+  cursor: pointer;
+}
+#game .game-quick-menu button {
+  position: relative;
+  justify-content: center;
+  width: 44px;
+  height: 46px;
+  padding: 0;
+  border-radius: 9px;
+  color: #e8d9ae;
+  font-size: 22px;
+}
+#game .game-quick-menu-tooltip {
+  position: absolute;
+  z-index: 40;
+  display: block;
+  padding: 6px 9px;
+  transform: translateY(-50%);
+  border: 1px solid rgb(232 218 174 / 16%);
+  border-radius: 6px;
+  background: rgb(8 10 8 / 90%);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 24%);
+  color: #eee5ce;
+  font: 700 12px 'Courier New', monospace;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#game .game-quick-menu-tooltip[hidden] { display: none !important; }
+#game .game-quick-menu button > span:first-child,
+#game .game-quick-menu-overflow button > span:first-child {
+  display: grid;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+#game .game-quick-menu button > span:first-child svg,
+#game .game-quick-menu .pvp-hud-launcher-icon svg {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#game .game-quick-menu-overflow {
+  position: absolute;
+  right: 61px;
+  bottom: 5px;
+  display: grid;
+  gap: 2px;
+  width: min(248px, calc(100vw - 92px));
+  max-height: min(82dvh, 560px);
+  box-sizing: border-box;
+  padding: 6px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid rgb(232 218 174 / 14%);
+  border-radius: 9px;
+  background: rgb(8 10 8 / 88%);
+  box-shadow: 0 6px 22px rgb(0 0 0 / 25%);
+  backdrop-filter: blur(7px);
+  scrollbar-color: rgb(232 218 174 / 32%) transparent;
+  scrollbar-width: thin;
+}
+#game .game-quick-menu-overflow[hidden] { display: none !important; }
+#game .game-quick-menu-overflow button {
+  min-height: 46px;
+  width: 100%;
+  padding: 8px 12px;
+  font-size: 14px;
+}
+#game .game-quick-menu-overflow .quick-menu-label { white-space: nowrap; }
+#game .game-quick-menu-overflow button > kbd {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 3px;
+  background: rgb(232 218 174 / 9%);
+  color: #d5bd78;
+  font: 700 12px 'Courier New', monospace;
+  text-align: center;
+}
+#game .game-quick-menu-overflow .quick-menu-divider {
+  height: 1px;
+  margin: 3px 6px;
+  background: rgb(232 218 174 / 18%);
+}
+#game .game-quick-menu-toggle:hover,
+#game .game-quick-menu-toggle:focus-visible {
+  color: #ffe39a;
+  outline: 1px solid rgb(232 218 174 / 36%);
+}
+#game .game-quick-menu button:hover,
+#game .game-quick-menu button:focus-visible,
+#game .game-quick-menu button[aria-pressed="true"],
+#game .game-quick-menu-overflow button[aria-pressed="true"],
+#game .game-quick-menu-overflow button:hover,
+#game .game-quick-menu-overflow button:focus-visible {
+  border-color: rgb(232 218 174 / 20%);
+  background: rgb(232 218 174 / 9%);
+  color: #ffe39a;
+  outline: none;
+}
+#game .game-quick-menu .pvp-hud-launcher {
+  position: relative;
+  top: auto;
+  left: auto;
+  z-index: auto;
+  display: grid;
+  flex: none;
+  width: 44px;
+  height: 46px;
+  min-height: 0;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+  color: #e8d9ae;
+  font: 700 20px 'Courier New', monospace;
+  letter-spacing: 0;
+}
+#game .game-quick-menu .pvp-hud-launcher-icon {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+}
+#game .game-quick-menu .pvp-hud-launcher-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: transparent;
+  font-size: 0;
+}
+#game .game-quick-menu .pvp-hud-launcher-badge::before {
+  width: 5px;
+  height: 5px;
+  background: #817a68;
+}
+#game .game-quick-menu .pvp-hud-launcher:not(.is-offline) .pvp-hud-launcher-badge::before { background: #d8bd73; }
+#game .game-quick-menu .pvp-hud-launcher:hover,
+#game .game-quick-menu .pvp-hud-launcher:focus-visible {
+  transform: none;
+  border-color: rgb(232 218 174 / 20%);
+  background: rgb(232 218 174 / 9%);
+  color: #ffe39a;
+}
+#game .game-player-card {
+  top: 12px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: min(238px, 32vw);
+  min-height: 52px;
+  box-sizing: border-box;
+  padding: 5px 9px;
+  border: 1px solid rgb(232 218 174 / 12%);
+  border-radius: 10px;
+  background: rgb(8 10 8 / 58%);
+  box-shadow: none;
+  color: #eee5ce;
+  pointer-events: auto;
+}
+#game .game-player-card canvas,
+#game .game-player-card .trainer-avatar {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  box-sizing: border-box;
+  border: 1px solid rgb(232 218 174 / 14%);
+  border-radius: 50%;
+  background: #c9995d;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+#game .game-player-card > span { display: grid; flex: 1; min-width: 0; gap: 2px; }
+#game .game-player-card strong {
+  overflow: hidden;
+  color: #f2e8cf;
+  font: 700 12px 'Courier New', monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#game .game-player-card small { color: #c8bda3; font: 600 10px 'Courier New', monospace; }
+#game .game-player-card .hud-xp {
+  height: 3px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 3px;
+  background: rgb(232 218 174 / 15%);
+}
+#game .game-player-card .hud-xp > b { background: #d8bd73; }
+#game .game-world-clock {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 5px 10px;
+  border: 1px solid rgb(232 218 174 / 12%);
+  border-radius: 8px;
+  background: rgb(8 10 8 / 60%);
+  box-shadow: none;
+  color: #eee5ce;
+  font-family: 'Courier New', monospace;
+  pointer-events: none;
+}
+#game .game-world-clock-icon { color: #e4c16a; font-size: 17px; }
+#game .game-world-clock-copy { display: grid; gap: 2px; }
+#game .game-world-clock-copy small { color: #c8bda3; font: 700 8px 'Courier New', monospace; letter-spacing: .08em; }
+#game #game-world-time { color: #fff7e7; font: 900 18px/1 'Courier New', monospace; }
+#game .game-world-clock > strong { color: #d8bd73; font: 800 8px 'Courier New', monospace; letter-spacing: .06em; }
+#game .game-world-money {
+  display: grid;
+  gap: 3px;
+  margin-left: 3px;
+  padding-left: 11px;
+  border-left: 1px solid rgb(232 218 174 / 20%);
+}
+#game .game-world-money > small { color: #c8bda3; font: 700 8px 'Courier New', monospace; letter-spacing: .08em; }
+#game .game-world-money > strong { display: flex; gap: 5px; color: #f0d78b; font: 800 14px/1 'Courier New', monospace; white-space: nowrap; }
+#game .game-world-money > strong > span { color: #d8bd73; }
+#game .pokegram-screen {
+  position: absolute;
+  right: clamp(8px, 1.5vw, 18px);
+  bottom: 46px;
+  z-index: 3;
+  width: min(360px, calc(100% - 16px));
+  max-height: min(76dvh, calc(100% - 60px), 600px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+@media (max-width: 520px) {
+  #game .game-quick-menu-dock {
+    right: 8px;
+    bottom: 8px;
+    width: 58px;
+  }
+  #game .game-quick-menu-overflow { right: 62px; width: min(248px, calc(100vw - 78px)); }
+  #game .game-player-card { top: 8px; left: 8px; width: min(200px, 52vw); }
+  #game .game-world-clock { top: 8px; right: 8px; min-height: 36px; gap: 6px; padding: 4px 7px; }
+  #game #game-world-time { font-size: 16px; }
+  #game .pokegram-screen { right: 8px; bottom: 36px; width: min(360px, calc(100% - 16px)); }
+}
+@media (max-width: 420px) {
+  #game .party-grid { gap: 3px; }
+  #game .party-slot { flex-basis: 44px; width: 44px; height: 56px; padding: 3px; }
+  #game .party-sprite,
+  #game .party-slot.is-active .party-sprite { width: 36px; height: 36px; }
+  #game .game-world-clock { gap: 4px; padding: 4px 6px; }
+  #game .game-world-money { margin-left: 1px; padding-left: 6px; }
+  #game .game-world-money > strong { font-size: 12px; }
+}
+@media (max-width: 360px) {
+  #game .party-slot { flex-basis: 40px; width: 40px; height: 52px; }
+  #game .party-sprite,
+  #game .party-slot.is-active .party-sprite { width: 32px; height: 32px; }
+}
+
+/* Grupos usa uma janela maior, com texto e controles legíveis. */
+#game .pokegram-screen {
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  left: 50%;
+  z-index: 100;
+  width: min(760px, calc(100% - 32px));
+  height: min(82dvh, 720px);
+  max-height: calc(100% - 32px);
+  padding: 18px;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 72%), 0 18px 56px #000d;
+}
+#game .pokegram-screen { gap: 12px; }
+#game .pokegram-appbar { gap: 12px; padding-bottom: 10px; }
+#game .pokegram-appbar > button { width: 42px; height: 42px; font-size: 30px; }
+#game .pokegram-appbar > div strong { font-size: 19px; }
+#game .pokegram-appbar > div small { font-size: 11px; }
+#game .pokegram-appbar > span { font-size: 26px; }
+#game .pokegram-tabs { gap: 8px; }
+#game .pokegram-tabs button { min-height: 40px; font-size: 12px; }
+#game .pokegram-status { min-height: 18px; font-size: 11px; }
+#game .pokegram-channel { gap: 10px; }
+#game .pokegram-channel > header,
+#game .pokegram-group-detail > header,
+#game .pokegram-inbox-section > header { gap: 10px; }
+#game .pokegram-channel > header strong,
+#game .pokegram-group-detail > header strong,
+#game .pokegram-inbox-section > header strong { font-size: 12px; }
+#game .pokegram-channel > header small,
+#game .pokegram-group-detail > header small,
+#game .pokegram-inbox-section > header small { font-size: 10px; }
+#game .pokegram-messages { gap: 8px; min-height: 180px; max-height: 340px; padding: 10px; }
+#game .pokegram-message { padding: 9px 11px; }
+#game .pokegram-message > div { gap: 12px; }
+#game .pokegram-message strong { font-size: 11px; }
+#game .pokegram-message time { font-size: 9px; }
+#game .pokegram-message p { margin-top: 5px; font-size: 13px; }
+#game .pokegram-empty { font-size: 11px; }
+#game .pokegram-empty-state { gap: 9px; padding: 24px 14px; }
+#game .pokegram-empty-state strong { font-size: 15px; }
+#game .pokegram-empty-state span { font-size: 12px; }
+#game .pokegram-channel > form,
+#game .pokegram-create-group > div,
+#game .pokegram-invite-form > div { grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; }
+#game .pokegram-channel input,
+#game .pokegram-create-group input,
+#game .pokegram-invite-form input { height: 42px; padding-inline: 11px; font-size: 12px; }
+#game .pokegram-channel form button,
+#game .pokegram-create-group form button,
+#game .pokegram-create-group button,
+#game .pokegram-invite-form button,
+#game .pokegram-invite-results button,
+#game .pokegram-members button,
+#game .pokegram-inbox-card button { min-height: 36px; padding-inline: 10px; font-size: 10px; }
+#game .pokegram-create-group,
+#game .pokegram-invite-form { gap: 9px; margin-bottom: 12px; }
+#game .pokegram-create-group label,
+#game .pokegram-invite-form label { font-size: 11px; }
+#game .pokegram-group-list { gap: 8px; }
+#game .pokegram-group-card { gap: 10px; padding: 11px; }
+#game .pokegram-group-card strong { font-size: 12px; }
+#game .pokegram-group-card small { font-size: 10px; }
+#game .pokegram-group-detail { gap: 10px; margin-top: 12px; padding-top: 10px; }
+#game .pokegram-members { gap: 7px; }
+#game .pokegram-members > strong { font-size: 10px; }
+#game .pokegram-members > div,
+#game .pokegram-invite-results > div { gap: 9px; }
+#game .pokegram-members > div > span,
+#game .pokegram-invite-results > div > span { font-size: 11px; }
+#game .pokegram-members button,
+#game .pokegram-invite-results button { min-height: 32px; }
+#game .pokegram-group-chat { min-height: 260px; }
+#game .pokegram-group-chat .pokegram-messages { max-height: 280px; }
+#game .pokegram-inbox-section { gap: 10px; margin-bottom: 16px; }
+#game .pokegram-inbox-card { gap: 10px; padding: 12px; }
+#game .pokegram-inbox-card > div { gap: 5px; }
+#game .pokegram-inbox-card strong { font-size: 12px; }
+#game .pokegram-inbox-card small { font-size: 10px; }
+#game .pokegram-inbox-card > footer { gap: 8px; }
+#game .pokegram-note { font-size: 10px; }
+
+@media (max-width: 520px) {
+  #game .pokegram-screen {
+    width: calc(100% - 16px);
+    height: min(90dvh, 720px);
+    max-height: calc(100% - 16px);
+    padding: 12px;
+  }
+  #game .pokegram-tabs { gap: 5px; }
+  #game .pokegram-tabs button { min-height: 36px; font-size: 10px; }
+  #game .pokegram-messages { max-height: 42dvh; }
+}
+#game .pokegram-channel form button { font-size: 20px; }

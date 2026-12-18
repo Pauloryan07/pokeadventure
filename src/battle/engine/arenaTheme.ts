@@ -115,6 +115,18 @@ const CAVE_COLORS = {
   lavaGlow: hexToAbgr('#ea580c'),
 };
 
+const DARK_GYM_COLORS = {
+  tileLight: hexToAbgr('#422e59'),
+  tileMid: hexToAbgr('#35244a'),
+  tileDark: hexToAbgr('#281b3a'),
+  grout: hexToAbgr('#1b1129'),
+  wallDark: hexToAbgr('#160d21'),
+  wallDeep: hexToAbgr('#0d0714'),
+  emblem: hexToAbgr('#5b417a'),
+  energyGlow: hexToAbgr('#9333ea'),
+  energyCore: hexToAbgr('#e879f9'),
+};
+
 /**
  * Gerador e cache global (OffscreenCanvas) do cenário natural da arena:
  * - Usa grade grossa com interpolação bilinear para o campo orgânico (20x mais rápido!)
@@ -341,7 +353,44 @@ export class ArenaThemeRenderer {
 
         let col: number;
 
-        if (theme === 'CAVE') {
+        if (theme === 'DARK_GYM') {
+          const inArena =
+            wx >= bounds.left - 12 &&
+            wx <= bounds.right + 12 &&
+            wy >= bounds.top - 10 &&
+            wy <= bounds.bottom + 10;
+          if (!inArena) {
+            col = texture > 0.54 ? DARK_GYM_COLORS.wallDark : DARK_GYM_COLORS.wallDeep;
+          } else {
+            const tileX = Math.floor((wx - bounds.left) / 28);
+            const tileY = Math.floor((wy - bounds.top) / 28);
+            const localX = ((wx - bounds.left) % 28 + 28) % 28;
+            const localY = ((wy - bounds.top) % 28 + 28) % 28;
+            const isGrout = localX < 2 || localY < 2;
+            const distFromCenter = Math.hypot((wx - cx) / 1.0, (wy - cy) / 0.85);
+            const onPokeballRing =
+              (distFromCenter >= 56 && distFromCenter <= 64) ||
+              (distFromCenter >= 15 && distFromCenter <= 21) ||
+              (Math.abs(wy - cy) <= 3 && distFromCenter > 19 && distFromCenter < 60);
+            if (isGrout) {
+              col = DARK_GYM_COLORS.grout;
+            } else if (onPokeballRing) {
+              col = DARK_GYM_COLORS.emblem;
+            } else if ((tileX + tileY) % 2 === 0) {
+              col = texture > 0.5 + bayer * 0.2 ? DARK_GYM_COLORS.tileLight : DARK_GYM_COLORS.tileMid;
+            } else {
+              col = texture > 0.5 + bayer * 0.2 ? DARK_GYM_COLORS.tileMid : DARK_GYM_COLORS.tileDark;
+            }
+          }
+          if (
+            inArena &&
+            canopyField > 0.96 &&
+            texture > 0.72 &&
+            hash2d(gx, gy, bladeSeed) > 0.45
+          ) {
+            col = hash2d(gx, gy, texSeed) > 0.4 ? DARK_GYM_COLORS.energyGlow : DARK_GYM_COLORS.energyCore;
+          }
+        } else if (theme === 'CAVE') {
           if (clearingField < 0.46) {
             const t = (texture - 0.35) / 0.35;
             col = t > bayer ? CAVE_COLORS.centerLight : CAVE_COLORS.centerMid;
@@ -408,9 +457,11 @@ export class ArenaThemeRenderer {
       const sx = bounds.left + hash2d(i, 3, seed) * bounds.width;
       const sy = bounds.top + hash2d(i, 9, seed) * bounds.height;
       const sr = 34 + hash2d(i, 15, seed) * 52;
-      const isSun = i % 3 === 0 && theme !== 'CAVE';
+      const isSun = i % 3 === 0 && theme !== 'CAVE' && theme !== 'DARK_GYM';
       ctx.fillStyle = isSun
         ? 'rgba(218, 245, 130, 0.08)'
+        : theme === 'DARK_GYM'
+        ? 'rgba(147, 51, 234, 0.11)'
         : theme === 'CAVE'
         ? 'rgba(10, 6, 16, 0.16)'
         : 'rgba(16, 46, 22, 0.10)';
@@ -426,6 +477,18 @@ export class ArenaThemeRenderer {
       const dy = Math.round(bounds.top - 12 + hash2d(i, 37, seed) * (bounds.height + 24));
       const roll = hash2d(i, 51, seed);
       const { clearingField, canopyField } = this.sampleLowFreqField(dx, dy, cx, cy, invRx, invRy, seed);
+
+      if (theme === 'DARK_GYM') {
+        if (roll < 0.72) {
+          this.drawPebble(ctx, dx, dy, '#0d0714', '#4b3766', '#745e94');
+        } else {
+          ctx.fillStyle = '#9333ea';
+          ctx.fillRect(dx, dy, 4, 2);
+          ctx.fillStyle = '#e879f9';
+          ctx.fillRect(dx + 1, dy, 2, 2);
+        }
+        continue;
+      }
 
       if (theme === 'CAVE') {
         if (roll < 0.7) {
@@ -570,7 +633,7 @@ export class ArenaThemeRenderer {
     ];
 
     const pickTree = (idx: number, x: number, y: number, scaleBase: number): PerimeterProp => ({
-      kind: theme === 'CAVE' ? 'ROCK' : 'TREE',
+      kind: theme === 'CAVE' || theme === 'DARK_GYM' ? 'ROCK' : 'TREE',
       x,
       y,
       scale: scaleBase * (0.88 + hash2d(idx, 11, seed) * 0.26),
@@ -628,7 +691,7 @@ export class ArenaThemeRenderer {
       const frontX = x + 22 + (hash2d(id, 17, seed) - 0.5) * 26;
       const frontY = bounds.top - 16 + wave * 0.72 + (hash2d(id, 21, seed) - 0.5) * 14;
 
-      if (theme === 'CAVE') {
+      if (theme === 'CAVE' || theme === 'DARK_GYM') {
         props.push({
           kind: 'ROCK',
           x: frontX,
@@ -765,7 +828,7 @@ export class ArenaThemeRenderer {
       const px = x + jitterX;
       const py = bounds.bottom + 36 + wave * 0.65 + (hash2d(id, 87, seed) - 0.5) * 12;
 
-      if (theme === 'CAVE') {
+      if (theme === 'CAVE' || theme === 'DARK_GYM') {
         fgProps.push({
           kind: 'ROCK',
           x: px,

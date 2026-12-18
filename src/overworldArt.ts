@@ -1151,3 +1151,186 @@ export function stylizeHoennMap(params: {
 
   return { art, tallGrassCells };
 }
+
+/**
+ * Renders a dark/trevas-themed pixel-art replacement for the 6x5 Petalburg Gym
+ * (source tiles x=12..17, y=4..8 -> 96x80 px) so other maps sharing the tileset are unaffected.
+ */
+export function createDarkPetalburgGym(scene: Phaser.Scene, tileSize: number): Phaser.GameObjects.Image {
+  const scale = tileSize / 16;
+  const img = getOrCreatePixelImage(scene, 'ow-petalburg-dark-gym', 96, 80, scale, 3.1, (ctx) => {
+    const px = (x: number, y: number, w: number, h: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, w, h);
+    };
+
+    // Ground shadow mist under the building
+    px(1, 75, 94, 4, 'rgba(8, 4, 16, 0.45)');
+    px(40, 77, 28, 3, 'rgba(28, 12, 48, 0.45)');
+
+    // --- Main facade walls (left & right wings) ---
+    // Outer dark outline
+    px(1, 40, 94, 34, '#09070e');
+    // Left wing wall (x: 2..40, y: 41..72)
+    px(2, 41, 38, 31, '#1c1728');
+    px(2, 41, 38, 4, '#120e1a'); // eaves shadow
+    px(2, 68, 38, 4, '#13101d'); // base plinth
+    px(2, 71, 38, 1, '#2d2440');
+    // Right wing wall (x: 68..93, y: 41..72)
+    px(68, 41, 26, 31, '#1c1728');
+    px(68, 41, 26, 4, '#120e1a');
+    px(68, 68, 26, 4, '#13101d');
+    px(68, 71, 26, 1, '#2d2440');
+
+    // Stone brick texture & side pillars
+    for (let y = 45; y < 68; y += 4) {
+      px(3, y, 4, 1, '#0e0b15');
+      px(3, y + 1, 4, 1, '#2c243d');
+      px(89, y, 4, 1, '#0e0b15');
+      px(89, y + 1, 4, 1, '#2c243d');
+    }
+    px(7, 42, 1, 29, '#120f1c');
+    px(88, 42, 1, 29, '#120f1c');
+    // Subtle stone masonry seams
+    for (let y = 46; y <= 66; y += 5) {
+      px(9, y, 30, 1, '#161221');
+      px(69, y, 18, 1, '#161221');
+    }
+
+    // --- Windows with eerie violet/amethyst glow ---
+    const drawDarkWindow = (wx: number, wy: number, ww: number) => {
+      px(wx, wy, ww, 7, '#09070e');
+      px(wx + 1, wy + 1, ww - 2, 5, '#2b124c');
+      px(wx + 2, wy + 2, ww - 4, 3, '#5b21b6');
+      // Diagonal spectral glint
+      px(wx + 2, wy + 2, 2, 1, '#a855f7');
+      px(wx + 3, wy + 3, 2, 1, '#c084fc');
+      px(wx + ww - 4, wy + 2, 1, 2, '#7c3aed');
+      // Window sill
+      px(wx, wy + 7, ww, 1, '#3b3054');
+    };
+    drawDarkWindow(11, 46, 11);
+    drawDarkWindow(25, 46, 11);
+    drawDarkWindow(73, 46, 12);
+
+    // --- Dark-type crescent/shadow emblem (left wing) ---
+    px(9, 57, 9, 9, '#09070e');
+    px(10, 58, 7, 7, '#241b38');
+    px(11, 59, 5, 5, '#581c87');
+    px(12, 60, 3, 3, '#a855f7');
+    px(13, 61, 2, 2, '#0b0812'); // crescent cutout
+    px(11, 60, 1, 2, '#e9d5ff');
+
+    // --- "GYM" dark slate & crimson/violet plaque ---
+    px(20, 58, 19, 8, '#09070e');
+    px(21, 59, 17, 6, '#14101f');
+    px(21, 59, 17, 1, '#3b3054');
+    // Pixel 'G'
+    px(23, 60, 3, 1, '#e11d48');
+    px(22, 61, 1, 2, '#e11d48');
+    px(23, 63, 3, 1, '#e11d48');
+    px(25, 62, 1, 1, '#fb7185');
+    // Pixel 'Y'
+    px(27, 60, 1, 2, '#e11d48');
+    px(29, 60, 1, 2, '#e11d48');
+    px(28, 62, 1, 2, '#fb7185');
+    // Pixel 'M'
+    px(31, 60, 1, 4, '#e11d48');
+    px(32, 61, 1, 1, '#fb7185');
+    px(33, 60, 1, 4, '#e11d48');
+    // Decorative dots
+    px(35, 62, 1, 1, '#7c3aed');
+    px(37, 62, 1, 1, '#7c3aed');
+
+    // --- Projecting central entrance bay (x: 40..67, y: 45..78) ---
+    px(40, 45, 28, 34, '#09070e');
+    // Angled side pillars
+    px(41, 46, 4, 30, '#231d33');
+    px(42, 47, 2, 28, '#322947');
+    px(63, 46, 4, 30, '#231d33');
+    px(64, 47, 2, 28, '#322947');
+    // Central header above door
+    px(45, 46, 18, 10, '#191426');
+    px(45, 46, 18, 3, '#100c18');
+    px(46, 51, 16, 1, '#581c87');
+    px(52, 50, 4, 3, '#7c3aed'); // glowing keystone gem
+    px(53, 51, 2, 1, '#e9d5ff');
+
+    // Double smoked-glass doors (x: 46..61, y: 56..77)
+    px(45, 55, 18, 23, '#07050c');
+    px(46, 56, 7, 20, '#150d26');
+    px(55, 56, 7, 20, '#150d26');
+    // Door inner reflection & dark frame
+    px(47, 57, 5, 16, '#23143d');
+    px(56, 57, 5, 16, '#23143d');
+    px(48, 59, 1, 9, '#4c1d95');
+    px(57, 59, 1, 9, '#4c1d95');
+    px(53, 56, 2, 20, '#09070e'); // center mullion
+    px(52, 65, 1, 3, '#a855f7'); // handles
+    px(55, 65, 1, 3, '#a855f7');
+    // Threshold step
+    px(44, 76, 20, 2, '#2d2440');
+    px(43, 78, 22, 1, '#14101f');
+
+    // Flanking shadow-flame sconces
+    for (const tx of [42, 65]) {
+      px(tx, 61, 2, 4, '#09070e');
+      px(tx, 62, 2, 2, '#6b21a8');
+      px(tx, 60, 2, 2, '#a855f7');
+      px(tx, 59, 1, 1, '#f3e8ff');
+    }
+
+    // --- Obsidian / Gothic Roof (y: 1..47) ---
+    // Roof main body & overhang
+    px(1, 2, 94, 40, '#09070e');
+    px(2, 3, 92, 37, '#1b1626');
+    // Central roof overhang extension
+    px(41, 38, 26, 9, '#09070e');
+    px(42, 38, 24, 7, '#1b1626');
+
+    // Roof top rim & gothic ridge highlights
+    px(2, 2, 92, 2, '#3d3357');
+    px(3, 3, 90, 1, '#544675');
+    px(2, 38, 39, 2, '#2d2540');
+    px(67, 38, 27, 2, '#2d2540');
+    px(42, 44, 24, 2, '#3b3054');
+    // Side bevels
+    px(2, 3, 2, 36, '#2b233d');
+    px(92, 3, 2, 36, '#130f1c');
+
+    // Dark-violet / slate shingle dither pattern across roof
+    for (let y = 5; y < 37; y++) {
+      for (let x = 4; x < 92; x++) {
+        const checker = ((x >> 1) + (y >> 1)) % 2 === 0;
+        if (y % 4 === 0) {
+          px(x, y, 1, 1, '#120e1b');
+        } else if (checker && x % 2 === 0) {
+          px(x, y, 1, 1, '#251e35');
+        } else if (!checker && y % 4 === 2) {
+          px(x, y, 1, 1, '#161221');
+        }
+      }
+    }
+    // Shingle dither on central overhang
+    for (let y = 38; y < 44; y++) {
+      for (let x = 43; x < 65; x++) {
+        if (y % 3 === 0) px(x, y, 1, 1, '#120e1b');
+        else if ((x + y) % 2 === 0) px(x, y, 1, 1, '#251e35');
+      }
+    }
+
+    // Subtle gothic corner spires & violet crest on roof
+    px(1, 0, 4, 4, '#09070e');
+    px(2, 1, 2, 2, '#4c1d95');
+    px(91, 0, 4, 4, '#09070e');
+    px(92, 1, 2, 2, '#4c1d95');
+    // Center roof dark crest
+    px(49, 10, 10, 10, '#120e1c');
+    px(50, 11, 8, 8, '#261c3d');
+    px(52, 13, 4, 4, '#6b21a8');
+    px(53, 14, 2, 2, '#c084fc');
+    px(54, 15, 1, 1, '#120e1c');
+  });
+  img.setPosition(12 * tileSize, 4 * tileSize);
+  return img;
+}

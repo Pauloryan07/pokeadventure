@@ -47,6 +47,7 @@ export function computeArenaBounds(w: number, h: number): ArenaBounds {
 export function resolveArenaTheme(location?: string): ArenaTheme {
   if (!location) return 'GRASS';
   const key = location.toLowerCase();
+  if (key === 'petalburg-gym' || key.includes('dark-gym')) return 'DARK_GYM';
   if (CAVE_LOCATIONS.has(key)) return 'CAVE';
   if (GRASS_LOCATIONS.has(key)) return 'GRASS';
   return 'ROUTE';
@@ -163,6 +164,47 @@ export function generateObstacles(theme: ArenaTheme, bounds: ArenaBounds): Obsta
         variant: 'PILLAR_CRACKED',
         x: cx,
         y: cy,
+        radius: 20,
+        height: 56,
+      },
+    ];
+  }
+
+  if (theme === 'DARK_GYM') {
+    return [
+      {
+        id: 'obs-1',
+        kind: 'PILLAR',
+        variant: 'PILLAR_INTACT',
+        x: cx - dx * 0.96,
+        y: cy - dy * 0.82,
+        radius: 20,
+        height: 56,
+      },
+      {
+        id: 'obs-2',
+        kind: 'PILLAR',
+        variant: 'PILLAR_CRACKED',
+        x: cx + dx * 0.96,
+        y: cy - dy * 0.82,
+        radius: 20,
+        height: 56,
+      },
+      {
+        id: 'obs-3',
+        kind: 'PILLAR',
+        variant: 'PILLAR_CRACKED',
+        x: cx - dx * 0.96,
+        y: cy + dy * 0.82,
+        radius: 20,
+        height: 56,
+      },
+      {
+        id: 'obs-4',
+        kind: 'PILLAR',
+        variant: 'PILLAR_INTACT',
+        x: cx + dx * 0.96,
+        y: cy + dy * 0.82,
         radius: 20,
         height: 56,
       },

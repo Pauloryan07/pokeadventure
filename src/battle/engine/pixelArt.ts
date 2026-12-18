@@ -333,6 +333,7 @@ export function sampleDirectionalFrame(
 export class PixelArtAssets {
   private trainerSheet: DrawableImage | null = null;
   private rivalTrainerSheet: DrawableImage | null = null;
+  private yumiTrainerSheet: DrawableImage | null = null;
   private trainerLoadPromise: Promise<void> | null = null;
 
   private directionalCache = new Map<number, DirectionalPokemonPack>();
@@ -357,12 +358,83 @@ export class PixelArtAssets {
         ]);
         this.trainerSheet = playerBmp;
         this.rivalTrainerSheet = rivalBmp;
+        await this.preloadYumiTrainerSheet();
       } catch {
         // Fallback silencioso
       }
     })();
 
     return this.trainerLoadPromise;
+  }
+
+  public async preloadYumiTrainerSheet(): Promise<void> {
+    if (this.yumiTrainerSheet) return;
+    try {
+      const yumiImg = await loadDecodedImage('/assets/characters/yumi-gym-leader.jpg', false);
+      const halfX = Math.floor(yumiImg.naturalWidth * 0.5);
+      const cropW = yumiImg.naturalWidth - halfX;
+      const cropH = yumiImg.naturalHeight;
+      if (cropW <= 0 || cropH <= 0) return;
+
+      const [work, wctx] = createOffscreenSurface(cropW, cropH, true);
+      wctx.drawImage(yumiImg, halfX, 0, cropW, cropH, 0, 0, cropW, cropH);
+      const imgData = wctx.getImageData(0, 0, cropW, cropH);
+      const d = imgData.data;
+      const visited = new Uint8Array(cropW * cropH);
+      const isBackdrop = (idx: number) => {
+        const p = idx * 4;
+        const r = d[p], g = d[p + 1], b = d[p + 2];
+        return r > 185 && g > 185 && b > 185 && Math.max(r, g, b) - Math.min(r, g, b) < 28;
+      };
+      const queue = new Int32Array(cropW * cropH);
+      let head = 0, tail = 0;
+      const enqueue = (x: number, y: number) => {
+        const idx = y * cropW + x;
+        if (visited[idx] || !isBackdrop(idx)) return;
+        visited[idx] = 1;
+        queue[tail++] = idx;
+      };
+      for (let x = 0; x < cropW; x++) { enqueue(x, 0); enqueue(x, cropH - 1); }
+      for (let y = 0; y < cropH; y++) { enqueue(0, y); enqueue(cropW - 1, y); }
+      while (head < tail) {
+        const idx = queue[head++];
+        d[idx * 4 + 3] = 0;
+        const x = idx % cropW;
+        const y = (idx / cropW) | 0;
+        if (x > 0) enqueue(x - 1, y);
+        if (x + 1 < cropW) enqueue(x + 1, y);
+        if (y > 0) enqueue(x, y - 1);
+        if (y + 1 < cropH) enqueue(x, y + 1);
+      }
+      wctx.putImageData(imgData, 0, 0);
+
+      let minX = cropW, minY = cropH, maxX = -1, maxY = -1;
+      for (let y = 0; y < cropH; y++) {
+        for (let x = 0; x < cropW; x++) {
+          if (d[(y * cropW + x) * 4 + 3] > 20) {
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY) return;
+      const trimW = maxX - minX + 1;
+      const trimH = maxY - minY + 1;
+      const [trimmed, tctx] = createOffscreenSurface(trimW, trimH, true);
+      tctx.drawImage(work, minX, minY, trimW, trimH, 0, 0, trimW, trimH);
+      this.yumiTrainerSheet = await toFastBitmap(trimmed);
+    } catch {
+      // Fallback silencioso
+    }
+  }
+
+  public getYumiTrainerSheet(): DrawableImage | null {
+    if (!this.yumiTrainerSheet && !this.trainerLoadPromise) {
+      void this.preloadYumiTrainerSheet();
+    }
+    return this.yumiTrainerSheet;
   }
 
   public getPlayerTrainerSheet(): DrawableImage | null {

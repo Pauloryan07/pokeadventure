@@ -208,7 +208,9 @@ export class BattleArena {
               }
             })();
           },
-        }
+        },
+        undefined,
+        params.trainerKey
       );
 
       if (!options.hiddenUntilReveal) {

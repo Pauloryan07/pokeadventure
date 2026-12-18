@@ -8,6 +8,8 @@ export interface WildEncounterOptions {
     avatarUrl?: string;
     spriteUrl?: string;
     fallbackSpriteUrl?: string;
+    isGymLeader?: boolean;
+    tagLabel?: string;
   };
   prepareBattle: () => Promise<boolean>;
   finish: (battleReady: boolean) => void;
@@ -274,10 +276,13 @@ function makeMarkup(options: WildEncounterOptions): HTMLElement {
   root.className = 'wild-encounter';
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-modal', 'true');
-  const opponentLabel = options.kind === 'WILD' ? 'Pokémon selvagem' : options.kind === 'PLAYER' ? 'Treinador desafiante' : 'Treinador rival';
+  const opponentLabel = options.opponent.tagLabel
+    ?? (options.kind === 'WILD' ? 'Pokémon selvagem' : options.kind === 'PLAYER' ? 'Treinador desafiante' : 'Treinador rival');
   const opponentImage = options.kind === 'WILD'
     ? `<img class="wild-encounter__opponent-sprite" data-role="opponent-sprite" src="${options.opponent.spriteUrl}" data-fallback="${options.opponent.fallbackSpriteUrl || options.opponent.spriteUrl}" alt="Pokémon adversário">`
-    : `<img class="wild-encounter__portrait wild-encounter__portrait--right" src="${options.opponent.avatarUrl}" alt="Retrato de ${opponentLabel}">`;
+    : options.opponent.isGymLeader
+      ? `<img class="wild-encounter__opponent-sprite wild-encounter__gym-leader-sprite" src="${options.opponent.avatarUrl}" alt="Líder ${options.opponent.name}">`
+      : `<img class="wild-encounter__portrait wild-encounter__portrait--right" src="${options.opponent.avatarUrl}" alt="Retrato de ${opponentLabel}">`;
   root.innerHTML = `
     <section class="wild-encounter__versus" aria-label="${opponentLabel}">
       <div class="wild-encounter__versus-shake">
@@ -325,6 +330,7 @@ export function iniciarEncontro(options: WildEncounterOptions): { cancelar: () =
   currentRun = run;
   root.setAttribute('aria-label', options.kind === 'WILD' ? 'Encontro com Pokémon' : 'Desafio de batalha');
   if (options.kind === 'WILD') root.classList.add('is-pokemon');
+  if (options.opponent.isGymLeader) root.classList.add('is-gym-leader');
   const sprite = root.querySelector<HTMLImageElement>('[data-role="opponent-sprite"]');
   if (sprite) {
     sprite.addEventListener('error', () => {

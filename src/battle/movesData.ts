@@ -1319,7 +1319,7 @@ export const LEARNSETS_DB: Record<number, LearnsetEntry[]> = {
     [1, 'tackle'],
     [5, 'howl'],
     [9, 'sand-attack'],
-    [13, 'bite'],
+    [10, 'bite'],
     [17, 'double-team'],
     [25, 'take-down'],
     [33, 'crunch'],
@@ -2063,6 +2063,12 @@ export const LEARNSETS_DB: Record<number, LearnsetEntry[]> = {
     [24, 'feint-attack'],
     [32, 'leaf-blade'],
     [40, 'giga-drain'],
+  ]),
+  509: ls([
+    [1, 'scratch'],
+    [1, 'growl'],
+    [10, 'fury-swipes'],
+    [12, 'pursuit'],
   ]),
   909: ls([
     [1, 'tackle'],

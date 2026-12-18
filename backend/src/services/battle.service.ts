@@ -40,7 +40,13 @@ export type BattleFinishResult = BattleStateDTO & {
   trainerReward?: { amount: number; cooldownUntil: string };
 };
 
-const TRAINER_NPC_KEYS = new Set(['rival-littleroot', 'youngster-101', 'bugcatcher-102', 'lass-103']);
+const TRAINER_NPC_KEYS = new Set([
+  'rival-littleroot',
+  'youngster-101',
+  'bugcatcher-102',
+  'lass-103',
+  'yumi-petalburg-gym',
+]);
 const TRAINER_PAYOUT_BASE = 120;
 const TRAINER_PAYOUT_PER_LEVEL = 5;
 
@@ -193,14 +199,29 @@ export class BattleService {
         slot_position: 1,
       });
     } else {
-      // Gera um ID exclusivo para o treinador oponente desta sessão (3 Pokémon)
+      // Gera um ID exclusivo para o treinador oponente desta sessão
       opponentTrainerId = 1000 + Math.floor(Math.random() * 899000);
-      const shuffled = [...allSpecies].sort(() => Math.random() - 0.5).slice(0, 3);
+      const customRoster: Array<{ species: NonNullable<Awaited<ReturnType<typeof pokeApiService.ensureSpecies>>>; level: number }> = [];
+      if (trainerKey === 'yumi-petalburg-gym') {
+        const poochyena = await pokeApiService.ensureSpecies({ pokedexNumber: 261, name: 'Poochyena' });
+        const purrloin = await pokeApiService.ensureSpecies({ pokedexNumber: 509, name: 'Purrloin' });
+        if (poochyena) customRoster.push({ species: poochyena, level: 13 });
+        if (purrloin) customRoster.push({ species: purrloin, level: 17 });
+      }
+      const teamPlan =
+        customRoster.length > 0
+          ? customRoster
+          : [...allSpecies]
+              .sort(() => Math.random() - 0.5)
+              .slice(0, 3)
+              .map((sp, i, arr) => ({
+                species: sp,
+                level: Math.max(5, baseLevel + (i === arr.length - 1 ? 1 : 0)),
+              }));
       const createdTeam: PlayerPokemon[] = [];
 
-      for (let i = 0; i < shuffled.length; i++) {
-        const sp = shuffled[i];
-        const level = Math.max(5, baseLevel + (i === shuffled.length - 1 ? 1 : 0));
+      for (let i = 0; i < teamPlan.length; i++) {
+        const { species: sp, level } = teamPlan[i];
         const stats = calculatePokemonStats(sp, level);
 
         const created = await pokemonRepository.create({

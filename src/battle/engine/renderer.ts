@@ -44,6 +44,7 @@ const CROSSHAIR_PALETTE_BY_THEME: Record<ArenaTheme, CrosshairPalette> = {
   GRASS: { arm: '#00E5FF', core: '#FFFFFF', outline: '#000000' },
   ROUTE: { arm: '#00E5FF', core: '#FFFFFF', outline: '#000000' },
   CAVE: { arm: '#FFFFFF', core: '#FFE600', outline: '#000000' },
+  DARK_GYM: { arm: '#E879F9', core: '#FFFFFF', outline: '#000000' },
 };
 
 type RenderSlotKind = 'TRAINER_PLAYER' | 'TRAINER_OPPONENT' | 'OBSTACLE' | 'FIGHTER_PLAYER' | 'FIGHTER_OPPONENT' | 'PROJECTILE';
@@ -161,6 +162,9 @@ export class ArenaRenderer {
     ) {
       this.drawEnemyAiTelegraph(ctx, state);
     }
+    if (state.voidHoles.length > 0) {
+      this.drawDarkVoidHoles(ctx, state.voidHoles, state.elapsed);
+    }
     if (state.areaEffects.length > 0) {
       this.drawAreaEffects(ctx, state.areaEffects);
     }
@@ -207,10 +211,10 @@ export class ArenaRenderer {
       const slot = this.renderPool[i];
       switch (slot.kind) {
         case 'TRAINER_PLAYER':
-          this.drawTrainer(ctx, slot.x, slot.y, 'PLAYER', playerOnLeft, state.elapsed, state.playerTrainerReact);
+          this.drawTrainer(ctx, slot.x, slot.y, 'PLAYER', playerOnLeft, state.elapsed, state.playerTrainerReact, state.trainerKey);
           break;
         case 'TRAINER_OPPONENT':
-          this.drawTrainer(ctx, slot.x, slot.y, 'OPPONENT', !playerOnLeft, state.elapsed, state.opponentTrainerReact);
+          this.drawTrainer(ctx, slot.x, slot.y, 'OPPONENT', !playerOnLeft, state.elapsed, state.opponentTrainerReact, state.trainerKey);
           break;
         case 'OBSTACLE':
           this.drawObstacle(ctx, slot.obstacle!, state);
@@ -311,7 +315,8 @@ export class ArenaRenderer {
     side: 'PLAYER' | 'OPPONENT',
     isLeftSide: boolean,
     elapsed: number,
-    react: { state: TrainerReactState; timer: number }
+    react: { state: TrainerReactState; timer: number },
+    trainerKey?: string
   ): void {
     ctx.fillStyle = 'rgba(10, 26, 14, 0.22)';
     ctx.beginPath();
@@ -322,10 +327,13 @@ export class ArenaRenderer {
     ctx.ellipse(x, y + 6, 13, 5.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    const isYumi = side === 'OPPONENT' && trainerKey === 'yumi-petalburg-gym';
     const sheet =
       side === 'PLAYER'
         ? this.pixelAssets.getPlayerTrainerSheet()
-        : this.pixelAssets.getRivalTrainerSheet();
+        : isYumi
+          ? this.pixelAssets.getYumiTrainerSheet() ?? this.pixelAssets.getRivalTrainerSheet()
+          : this.pixelAssets.getRivalTrainerSheet();
 
     if (!sheet) return;
 
@@ -347,8 +355,20 @@ export class ArenaRenderer {
       scaleX = 1.06;
     }
 
-    const drawW = 28;
     const drawH = 56;
+    if (isYumi && sheet === this.pixelAssets.getYumiTrainerSheet()) {
+      const sw = sheet.width;
+      const sh = sheet.height;
+      const drawW = sh > 0 ? Math.round(drawH * (sw / sh)) : 32;
+      ctx.save();
+      ctx.translate(x + rx, y + 6 + ry);
+      ctx.scale((isLeftSide ? -1 : 1) * scaleX, scaleY);
+      ctx.drawImage(sheet, 0, 0, sw, sh, -drawW * 0.5, -drawH, drawW, drawH);
+      ctx.restore();
+      return;
+    }
+
+    const drawW = 28;
     ctx.save();
     ctx.translate(x + rx, y + 6 + ry);
     ctx.scale((isLeftSide ? -1 : 1) * scaleX, scaleY);
@@ -1125,6 +1145,55 @@ export class ArenaRenderer {
     }
 
     ctx.restore();
+  }
+
+  private drawDarkVoidHoles(
+    ctx: CanvasRenderingContext2D,
+    holes: ArenaState['voidHoles'],
+    elapsed: number
+  ): void {
+    const prevAlpha = ctx.globalAlpha;
+    for (let i = 0; i < holes.length; i++) {
+      const h = holes[i];
+      if (h.warmup > 0) {
+        const pulse = 0.5 + 0.5 * Math.sin(elapsed * 18);
+        ctx.globalAlpha = 0.45 + pulse * 0.35;
+        ctx.strokeStyle = '#e879f9';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(h.x, h.y, h.radius, h.radius * 0.65, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        continue;
+      }
+
+      const fade = Math.min(1, h.life / 0.6);
+      const pulse = 0.92 + 0.08 * Math.sin(elapsed * 6 + h.id);
+      const rx = h.radius * pulse;
+      const ry = h.radius * 0.64 * pulse;
+
+      // Outer violet abyssal glow
+      ctx.globalAlpha = 0.55 * fade;
+      ctx.fillStyle = '#7e22ce';
+      ctx.beginPath();
+      ctx.ellipse(h.x, h.y, rx + 5, ry + 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Deep black void core
+      ctx.globalAlpha = 0.94 * fade;
+      ctx.fillStyle = '#07030d';
+      ctx.beginPath();
+      ctx.ellipse(h.x, h.y, rx - 1, ry - 1, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Glowing magenta rim
+      ctx.globalAlpha = 0.85 * fade;
+      ctx.strokeStyle = '#d946ef';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(h.x, h.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = prevAlpha;
   }
 
   private drawAreaEffects(ctx: CanvasRenderingContext2D, effects: AreaEffect[]): void {

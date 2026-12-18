@@ -1,6 +1,6 @@
 # PokeAdventure
 
-Protótipo de aventura Pokémon em Eldoria, feito com Phaser 3, TypeScript e Vite.
+Protótipo de aventura Pokémon em Hoenn, feito com Phaser 3, TypeScript e Vite.
 
 ## Executar localmente
 
@@ -34,7 +34,7 @@ O jogo agora pede cadastro ou login com e-mail e senha. O backend aplica as migr
 - Shift: alternar corrida
 - Espaço: interagir e avançar diálogos
 
-O jogo começa em Littleroot Town. As saídas nas bordas conectam cidades e rotas; Pokémon específicos de cada rota aparecem e caminham pela grama alta.
+A aventura se passa em Hoenn, com Cidade Aurora e rotas para suas áreas. O laboratório inicial permanece acessível ao sul, em Littleroot. Cada local mantém colisões, encontros e treinadores próprios.
 
 ## Créditos
 
