@@ -1551,7 +1551,7 @@ class RouteScene extends Phaser.Scene {
     if (teamCount) teamCount.textContent = String(this.playerTeam.length);
     if (dexCount) dexCount.textContent = String(this.discoveredPokemon.size);
     if (money) money.textContent = new Intl.NumberFormat('pt-BR').format(this.money);
-    if (location) location.textContent = LOCATIONS[this.location]?.title ?? 'Russas';
+    if (location) location.textContent = LOCATIONS[this.location]?.title ?? 'Eldoria';
 
     const selectedAvatar = this.pendingProfileImage ?? this.account?.profileImage ?? PROFILE_AVATARS[0];
     const largeAvatar = document.getElementById('account-avatar-large') as HTMLImageElement | null;
@@ -4179,7 +4179,7 @@ class RouteScene extends Phaser.Scene {
     g.fillStyle(0x8c5840).fillRect(doorLocalX - 16, 97, 32, 47);
     g.fillStyle(0xe7c45b).fillRect(doorLocalX - 2, 118, 4, 4);
     g.fillStyle(0xe5d0a1).fillRect(0, 141, buildingWidth, 7);
-    station.add(this.add.text(buildingWidth / 2, 55, 'RUSSAS STATION', {
+    station.add(this.add.text(buildingWidth / 2, 55, 'ELDORIA STATION', {
       fontFamily: 'monospace', fontSize: '17px', color: '#fff0cf', stroke: '#263b3d', strokeThickness: 3,
     }).setOrigin(0.5));
     this.stationArt = station;
@@ -5085,7 +5085,7 @@ class RouteScene extends Phaser.Scene {
             const partner = this.starterPokemonName ?? this.playerTeam[0]?.nickname ?? 'seu parceiro';
             this.showMessage(
               'CARLOS HENRIQUE · CIENTISTA',
-              `Parabéns por escolher ${partner}! Com física, estratégia e dedicação vocês irão longe. Desejo uma excelente jornada por Russas!`
+              `Parabéns por escolher ${partner}! Com física, estratégia e dedicação vocês irão longe. Desejo uma excelente jornada por Eldoria!`
             );
           }
         } else if (target === 'TABLE') {
@@ -5429,7 +5429,7 @@ class RouteScene extends Phaser.Scene {
         { x1: 14, x2: 17, y1: 13, y2: 16 },
       ];
       const home = oldaleHouses.find(({ x1, x2, y1, y2 }) => frontX >= x1 && frontX <= x2 && frontY >= y1 && frontY <= y2);
-      if (home) return { title: 'CASA DE RUSSAS', propertyId: `${this.location}:${home.x1}-${home.y1}` };
+      if (home) return { title: 'CASA DE ELDORIA', propertyId: `${this.location}:${home.x1}-${home.y1}` };
     }
 
     const rawMap = this.cache.tilemap.get(`map-${this.location}`) as unknown as {
@@ -5459,7 +5459,7 @@ class RouteScene extends Phaser.Scene {
     const serviceName = (service?.name ?? '').toLowerCase();
     if (serviceName.includes('shopkeeper') || serviceName.includes('mart')) return { title: 'POKÉ LOJA' };
     if (serviceName.includes('nurse') || serviceName.includes('center')) return { title: 'CENTRO POKÉMON' };
-    return { title: 'CASA DE RUSSAS', propertyId: this.housePropertyId(frontX, frontY) };
+    return { title: 'CASA DE ELDORIA', propertyId: this.housePropertyId(frontX, frontY) };
   }
 
   private enterBuilding(title: string, propertyId?: string, interiorStyle: HouseInteriorStyle = 'classic', furniture: HouseFurniture[] = []) {
