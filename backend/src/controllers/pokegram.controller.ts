@@ -64,6 +64,30 @@ export class PokegramController {
     } catch (error) { next(error); }
   }
 
+  async localMessages(req: Request, res: Response, next: NextFunction) {
+    try {
+      const query = z.object({
+        after: z.coerce.number().int().min(0).default(0),
+        location: z.string().trim().min(1).max(64),
+        x: z.coerce.number().finite(),
+        y: z.coerce.number().finite(),
+      }).parse(req.query ?? {});
+      res.json(pokegramService.getLocalMessages(query.after, query.location, query.x, query.y));
+    } catch (error) { next(error); }
+  }
+
+  async sendLocalMessage(req: Request, res: Response, next: NextFunction) {
+    try {
+      const body = z.object({
+        message: z.string().min(1).max(400),
+        location: z.string().trim().min(1).max(64),
+        x: z.coerce.number().finite(),
+        y: z.coerce.number().finite(),
+      }).parse(req.body ?? {});
+      res.status(201).json(await pokegramService.sendLocalMessage(req.auth!.trainerId, body.message, body.location, body.x, body.y));
+    } catch (error) { next(error); }
+  }
+
   async groupMessages(req: Request, res: Response, next: NextFunction) {
     try {
       res.json(await pokegramService.getMessages('GROUP', req.auth!.trainerId, parseAfterId(req.query.after), parseId(req.params.id)));

@@ -541,7 +541,6 @@ export class PvpUiController {
     return `
       <div class="pvp-card">
         <h3 class="pvp-card-title">Criar Sala Privada</h3>
-        <p class="pvp-card-desc">Gere um código de 6 caracteres para chamar um amigo direto para a arena 2D.</p>
         <div class="pvp-theme-row">
           <span class="pvp-theme-label">Arena:</span>
           ${themeButtons
@@ -558,7 +557,6 @@ export class PvpUiController {
 
       <div class="pvp-card">
         <h3 class="pvp-card-title">Entrar com Código</h3>
-        <p class="pvp-card-desc">Recebeu um código de sala? Digite abaixo para entrar na batalha.</p>
         <form class="pvp-join-form" data-pvp-join-form>
           <input
             type="text"

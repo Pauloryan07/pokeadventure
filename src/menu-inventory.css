@@ -107,7 +107,7 @@ body.fullscreen-layout #game { width: 100%; height: auto; }
   background: #eee;
   box-shadow: 0 3px 0 #050505;
   color: #171717;
-  font: 800 clamp(12px, 1.5vw, 20px) Arial, Helvetica, sans-serif;
+  font: 800 clamp(12px, 1.5vw, 20px) 'Montserrat', system-ui, -apple-system, sans-serif;
   letter-spacing: .02em;
   text-align: left;
   text-shadow: none;
@@ -186,7 +186,7 @@ body.fullscreen-layout #game { width: 100%; height: auto; }
   border-radius: 4px;
   background: #171717;
   color: #d8d3cb;
-  font: 800 11px Arial, sans-serif;
+  font: 800 11px 'Montserrat', system-ui, -apple-system, sans-serif;
   white-space: nowrap;
 }
 .inv-tab.active, .inv-tab[aria-selected="true"] { border-color: #e34b50; background: #7f1d22; color: #fff; }
@@ -374,7 +374,7 @@ body.fullscreen-layout #game { width: 100%; height: auto; }
   border-radius: 2px;
   background: #8e2229;
   color: #fff0b5;
-  font: 800 6px Arial, sans-serif;
+  font: 800 6px 'Montserrat', system-ui, -apple-system, sans-serif;
   line-height: 1.2;
   white-space: nowrap;
 }

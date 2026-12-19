@@ -490,7 +490,6 @@ export class BattleOverlay {
     if (!this.isOpen()) return;
 
     if (this.loadingText || this.fatalError || !this.state) {
-      const canHeal = this.fatalError?.toLowerCase().includes('desmaiados');
       this.root.innerHTML = `
         <div class="bo-viewport">
           <div class="bo-sky"></div>
@@ -503,7 +502,6 @@ export class BattleOverlay {
               ${
                 this.fatalError
                   ? `<div class="bo-loading-actions">
-                      ${canHeal ? '<button type="button" class="bo-primary-btn" data-action="heal-retry">Curar Equipe e Tentar Novamente</button>' : ''}
                       <button type="button" class="bo-secondary-btn" data-action="return-map">Voltar ao Mapa</button>
                     </div>`
                   : ''

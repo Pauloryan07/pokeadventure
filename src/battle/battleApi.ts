@@ -78,7 +78,7 @@ export type PokegramChallenge = {
 
 export type PokegramMessage = {
   id: number;
-  channelType: 'GLOBAL' | 'GROUP';
+  channelType: 'GLOBAL' | 'GROUP' | 'LOCAL';
   groupId: number | null;
   senderTrainerId: number;
   senderName: string;
@@ -548,6 +548,21 @@ export const pokegramApi = {
   sendMessage(channel: 'global' | 'groups', message: string, groupId?: number): Promise<{ id: number }> {
     const path = channel === 'global' ? '/pokegram/global/messages' : `/pokegram/groups/${groupId}/messages`;
     return request(path, { method: 'POST', body: JSON.stringify({ message }) });
+  },
+  localMessages(after: number, location: string, x: number, y: number): Promise<{ messages: PokegramMessage[] }> {
+    const params = new URLSearchParams({
+      after: String(after),
+      location,
+      x: String(x),
+      y: String(y),
+    });
+    return request(`/pokegram/local/messages?${params.toString()}`);
+  },
+  sendLocalMessage(message: string, location: string, x: number, y: number): Promise<{ id: number }> {
+    return request('/pokegram/local/messages', {
+      method: 'POST',
+      body: JSON.stringify({ message, location, x, y }),
+    });
   },
   challenge(groupId: number, trainerId: number): Promise<{ message: string }> {
     return request(`/pokegram/groups/${groupId}/challenges`, { method: 'POST', body: JSON.stringify({ trainerId }) });

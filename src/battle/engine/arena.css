@@ -12,7 +12,7 @@
   overflow: hidden;
   z-index: 9999;
   display: none;
-  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+  font-family: 'Montserrat', system-ui, -apple-system, sans-serif;
   user-select: none;
 }
 
@@ -956,7 +956,7 @@
   padding: 9px 18px;
   border-bottom: 3px solid #b84431;
   background: #151312;
-  font: 800 14px Arial, sans-serif;
+  font: 800 14px 'Montserrat', system-ui, -apple-system, sans-serif;
 }
 .th-capture-header div { display: grid; gap: 4px; }
 .th-capture-header div span { color: #e5c158; font-size: 9px; letter-spacing: .14em; }
@@ -1030,8 +1030,8 @@
   background: #11120fea;
   text-align: left;
 }
-.th-capture-dialog strong { color: #f1d37e; font: 900 11px Arial, sans-serif; letter-spacing: .08em; }
-.th-capture-dialog span { font: 700 12px/1.4 Arial, sans-serif; }
+.th-capture-dialog strong { color: #f1d37e; font: 900 11px 'Montserrat', system-ui, -apple-system, sans-serif; letter-spacing: .08em; }
+.th-capture-dialog span { font: 700 12px/1.4 'Montserrat', system-ui, -apple-system, sans-serif; }
 .th-capture-dialog.is-failure strong { color: #ff9a72; }
 .th-capture-dialog.is-success strong { color: #9fe68d; }
 .th-capture-dialog.is-fled strong { color: #ff8b72; }
@@ -1048,7 +1048,7 @@
   border-top: 3px solid #b84431;
   background: #151312;
 }
-.th-capture-options p { margin: 0 auto; color: #f1d37e; font: 800 12px Arial, sans-serif; }
+.th-capture-options p { margin: 0 auto; color: #f1d37e; font: 800 12px 'Montserrat', system-ui, -apple-system, sans-serif; }
 .th-capture-ball-choice {
   display: flex;
   align-items: center;
@@ -1063,9 +1063,9 @@
 }
 .th-capture-ball-choice:disabled { opacity: .5; cursor: wait; }
 .th-capture-ball-choice > span:nth-child(2) { display: grid; gap: 4px; flex: 1; }
-.th-capture-ball-choice strong { font: 900 11px Arial, sans-serif; }
-.th-capture-ball-choice small { color: #d5c5a2; font: 700 9px Arial, sans-serif; }
-.th-capture-ball-choice b { color: #e5c158; font: 900 9px Arial, sans-serif; }
+.th-capture-ball-choice strong { font: 900 11px 'Montserrat', system-ui, -apple-system, sans-serif; }
+.th-capture-ball-choice small { color: #d5c5a2; font: 700 9px 'Montserrat', system-ui, -apple-system, sans-serif; }
+.th-capture-ball-choice b { color: #e5c158; font: 900 9px 'Montserrat', system-ui, -apple-system, sans-serif; }
 .th-capture-ball-icon {
   position: relative;
   display: inline-block;
@@ -1441,7 +1441,7 @@
   background: #173520c9;
   box-shadow: 0 4px 16px #183b2470, inset 0 0 12px #dff4a810;
   color: #f8ffd9;
-  font: 800 12px/1 Arial, sans-serif;
+  font: 800 12px/1 'Montserrat', system-ui, -apple-system, sans-serif;
   white-space: nowrap;
 }
 .th-capture-target-info strong { overflow: hidden; text-overflow: ellipsis; }

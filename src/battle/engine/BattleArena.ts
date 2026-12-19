@@ -465,7 +465,6 @@ export class BattleArena {
   }
 
   private renderStatusScreen(title: string, message: string, isError: boolean): void {
-    const canHeal = message.toLowerCase().includes('desmaiados');
     this.root.innerHTML = `
       <div class="arena-status-screen">
         <div class="arena-status-card">
@@ -474,7 +473,6 @@ export class BattleArena {
           ${
             isError
               ? `<div class="ah-end-actions">
-                  ${canHeal ? '<button type="button" class="ah-btn ah-btn--primary" data-status-action="heal-retry">Curar Equipe e Tentar Novamente</button>' : ''}
                   <button type="button" class="ah-btn ah-btn--secondary" data-status-action="close-error">Voltar ao Mapa</button>
                 </div>`
               : ''
@@ -485,23 +483,6 @@ export class BattleArena {
 
     this.root.querySelector('[data-status-action="close-error"]')?.addEventListener('click', () => {
       void this.close('CANCELLED');
-    });
-    this.root.querySelector('[data-status-action="heal-retry"]')?.addEventListener('click', () => {
-      void (async () => {
-        try {
-          await battleApi.healTeam();
-          if (this.lastParams && this.onFinishCallback) {
-            const ok = await this.open(this.lastParams, this.onFinishCallback, {
-              ...this.lastOptions,
-              hiddenUntilReveal: false,
-            });
-            if (ok) this.reveal();
-          }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Erro ao curar equipe.';
-          this.renderStatusScreen('Erro ao curar equipe', msg, true);
-        }
-      })();
     });
   }
 

@@ -17,3 +17,5 @@ pokegramRouter.post('/invites/:id/respond', (req, res, next) => pokegramControll
 pokegramRouter.post('/challenges/:id/respond', (req, res, next) => pokegramController.respondChallenge(req, res, next));
 pokegramRouter.get('/global/messages', (req, res, next) => pokegramController.globalMessages(req, res, next));
 pokegramRouter.post('/global/messages', (req, res, next) => pokegramController.sendGlobalMessage(req, res, next));
+pokegramRouter.get('/local/messages', (req, res, next) => pokegramController.localMessages(req, res, next));
+pokegramRouter.post('/local/messages', (req, res, next) => pokegramController.sendLocalMessage(req, res, next));

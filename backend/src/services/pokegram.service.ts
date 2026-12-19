@@ -3,6 +3,25 @@ import { AppError } from '../utils/errors.js';
 
 const cleanMessage = (value: string) => value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
 
+const LOCAL_CHAT_RADIUS_TILES = 10;
+const MAX_LOCAL_CHAT_HISTORY = 250;
+
+type LocalChatEntry = {
+  id: number;
+  channelType: 'LOCAL';
+  groupId: null;
+  senderTrainerId: number;
+  senderName: string;
+  message: string;
+  createdAt: string;
+  location: string;
+  x: number;
+  y: number;
+};
+
+let nextLocalMessageId = 1;
+const localChatEntries: LocalChatEntry[] = [];
+
 export class PokegramService {
   async getOverview(trainerId: number) {
     const [groups, invites, challenges] = await Promise.all([
@@ -79,6 +98,42 @@ export class PokegramService {
       throw new AppError('Você não participa desse grupo.', 404);
     }
     const id = await pokegramRepository.insertMessage(channel, groupId ?? null, trainerId, message);
+    return { id };
+  }
+
+  getLocalMessages(afterId: number, location: string, x: number, y: number) {
+    const messages = localChatEntries
+      .filter((entry) =>
+        entry.id > afterId
+        && entry.location === location
+        && Math.hypot(entry.x - x, entry.y - y) <= LOCAL_CHAT_RADIUS_TILES
+      )
+      .slice(-60)
+      .map(({ location: _loc, x: _x, y: _y, ...msg }) => msg);
+    return { messages };
+  }
+
+  async sendLocalMessage(trainerId: number, rawMessage: string, location: string, x: number, y: number) {
+    const message = cleanMessage(rawMessage);
+    if (!message || message.length > 400) throw new AppError('A mensagem deve ter de 1 a 400 caracteres.', 400);
+    const account = await pokegramRepository.findTrainer(trainerId);
+    const senderName = account?.trainer_name?.trim() || 'Treinador';
+    const id = nextLocalMessageId++;
+    localChatEntries.push({
+      id,
+      channelType: 'LOCAL',
+      groupId: null,
+      senderTrainerId: trainerId,
+      senderName,
+      message,
+      createdAt: new Date().toISOString(),
+      location,
+      x,
+      y,
+    });
+    if (localChatEntries.length > MAX_LOCAL_CHAT_HISTORY) {
+      localChatEntries.splice(0, localChatEntries.length - MAX_LOCAL_CHAT_HISTORY);
+    }
     return { id };
   }
 

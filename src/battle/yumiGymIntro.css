@@ -1,0 +1,249 @@
+@import url('https://fonts.googleapis.com/css2?family=Bungee&family=Press+Start+2P&display=swap');
+
+.yumi-intro-root {
+  --ink: #140c24;
+  --violet: #6b2fa0;
+  --magenta: #c43fa6;
+  --lilac: #e6d4ff;
+  --gold: #ffd86b;
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  overflow: hidden;
+  background: #000;
+}
+
+.yumi-intro-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(circle at 70% 60%, #3a1766 0, var(--ink) 70%);
+  font-family: Bungee, Impact, sans-serif;
+  color: var(--lilac);
+}
+
+.yumi-intro-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: .18;
+  background: radial-gradient(var(--magenta) 1.5px, transparent 2px) 0 0 / 14px 14px;
+}
+
+.yumi-intro-slash {
+  position: absolute;
+  top: -10%;
+  right: -5%;
+  width: 62%;
+  height: 120%;
+  background: linear-gradient(180deg, var(--violet), var(--magenta));
+  clip-path: polygon(28% 0, 100% 0, 100% 100%, 0 100%);
+  transform-origin: 100% 50%;
+  transform: scaleX(0);
+}
+
+.yumi-intro-lines {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: repeating-linear-gradient(100deg, transparent 0 40px, rgba(230, 212, 255, .12) 40px 42px, transparent 42px 120px);
+}
+
+.yumi-intro-bigname {
+  position: absolute;
+  right: 2vw;
+  top: 4vh;
+  font-size: min(26vw, 44vh);
+  line-height: .9;
+  color: transparent;
+  -webkit-text-stroke: 2px rgba(230, 212, 255, .55);
+  opacity: 0;
+  transform: translateX(30vw);
+  pointer-events: none;
+}
+
+.yumi-intro-sprite {
+  position: absolute;
+  right: 8%;
+  bottom: 0;
+  height: min(78%, 54vw);
+  transform: translateX(70vw);
+  opacity: 0;
+}
+
+.yumi-intro-sprite img {
+  height: 100%;
+  image-rendering: pixelated;
+  display: block;
+  filter: drop-shadow(0 0 0 #000) drop-shadow(10px 12px 0 rgba(20, 12, 36, .55));
+}
+
+.yumi-intro-title {
+  position: absolute;
+  left: 6%;
+  top: 8%;
+  font-size: min(2.8vw, 4.4vh);
+  letter-spacing: .06em;
+  opacity: 0;
+  transform: translateX(-8vw);
+}
+
+.yumi-intro-title i {
+  display: block;
+  height: 6px;
+  margin-top: 10px;
+  width: 0;
+  background: var(--gold);
+}
+
+.yumi-intro-vs {
+  position: absolute;
+  left: 44%;
+  top: 40%;
+  font-size: min(12vw, 20vh);
+  color: var(--gold);
+  opacity: 0;
+  text-shadow: 6px 6px 0 var(--ink), -2px -2px 0 var(--ink), 6px -2px 0 var(--ink), -2px 6px 0 var(--ink);
+}
+
+.yumi-intro-player {
+  position: absolute;
+  left: 6%;
+  bottom: 22%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  opacity: 0;
+  transform: translateX(-40vw);
+  background: var(--ink);
+  border: 4px solid var(--lilac);
+  padding: 10px 24px 10px 10px;
+  box-shadow: 8px 8px 0 var(--magenta);
+}
+
+.yumi-intro-player .yumi-intro-ph {
+  width: clamp(52px, 8vw, 86px);
+  height: clamp(52px, 8vw, 86px);
+  flex-shrink: 0;
+  aspect-ratio: 1;
+  background: var(--violet) center / cover no-repeat;
+  display: grid;
+  place-items: center;
+  font-size: 2rem;
+}
+
+.yumi-intro-player small {
+  display: block;
+  font-family: "Press Start 2P", monospace;
+  font-size: clamp(9px, 1vw, 13px);
+  color: var(--gold);
+  margin-bottom: 6px;
+}
+
+.yumi-intro-player b {
+  font-size: clamp(16px, 2.4vw, 30px);
+  font-weight: 400;
+}
+
+.yumi-intro-dialog {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  bottom: 5%;
+  height: 14%;
+  min-height: 68px;
+  background: var(--ink);
+  border: 4px solid var(--lilac);
+  outline: 4px solid var(--violet);
+  padding: 14px 24px;
+  font-family: "Press Start 2P", monospace;
+  font-size: clamp(11px, 1.3vw, 18px);
+  line-height: 1.65;
+  opacity: 0;
+  transform: translateY(20vh);
+}
+
+.yumi-intro-dialog em {
+  font-style: normal;
+  color: var(--gold);
+}
+
+.yumi-intro-dialog::after {
+  content: "▼";
+  position: absolute;
+  right: 18px;
+  bottom: 10px;
+  font-size: .8em;
+  animation: yumi-blink .6s steps(2) infinite;
+}
+
+.yumi-intro-shutter {
+  position: absolute;
+  top: -5%;
+  width: 55%;
+  height: 110%;
+  background: var(--ink);
+  z-index: 5;
+}
+
+.yumi-intro-shutter.l {
+  left: 0;
+  clip-path: polygon(0 0, 100% 0, 82% 100%, 0 100%);
+}
+
+.yumi-intro-shutter.r {
+  right: 0;
+  clip-path: polygon(18% 0, 100% 0, 100% 100%, 0 100%);
+}
+
+.yumi-intro-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  z-index: 9;
+  pointer-events: none;
+}
+
+/* Linha do tempo */
+.yumi-intro-stage.go .yumi-intro-shutter.l { animation: yumi-outL .6s .15s cubic-bezier(.7, 0, .3, 1) forwards; }
+.yumi-intro-stage.go .yumi-intro-shutter.r { animation: yumi-outR .6s .15s cubic-bezier(.7, 0, .3, 1) forwards; }
+.yumi-intro-stage.go .yumi-intro-slash { animation: yumi-grow .5s .55s cubic-bezier(.2, .8, .2, 1) forwards; }
+.yumi-intro-stage.go .yumi-intro-lines { animation: yumi-streak 1.2s .6s linear infinite, yumi-show .1s .6s forwards; }
+.yumi-intro-stage.go .yumi-intro-bigname { animation: yumi-in .6s .8s cubic-bezier(.2, .8, .2, 1) forwards; }
+.yumi-intro-stage.go .yumi-intro-sprite { animation: yumi-dash .55s 1.1s steps(7) forwards; }
+.yumi-intro-stage.go .yumi-intro-sprite img { animation: yumi-bob .9s 1.7s steps(2) infinite; }
+.yumi-intro-stage.go .yumi-intro-title { animation: yumi-inL .5s 1.8s steps(6) forwards; }
+.yumi-intro-stage.go .yumi-intro-title i { animation: yumi-bar .5s 2.2s ease-out forwards; }
+.yumi-intro-stage.go .yumi-intro-vs { animation: yumi-stamp .35s 2.5s cubic-bezier(.2, 1.6, .4, 1) forwards, yumi-shake .3s 2.85s 1; }
+.yumi-intro-stage.go .yumi-intro-player { animation: yumi-inL .5s 2.9s steps(6) forwards; }
+.yumi-intro-stage.go .yumi-intro-dialog { animation: yumi-up .3s 3.5s ease-out forwards; }
+.yumi-intro-stage.go .yumi-intro-flash { animation: yumi-flash .6s 6.1s ease-in forwards; }
+
+@keyframes yumi-outL { to { transform: translateX(-110%); } }
+@keyframes yumi-outR { to { transform: translateX(110%); } }
+@keyframes yumi-grow { to { transform: scaleX(1); } }
+@keyframes yumi-streak { to { background-position: -240px 0; } }
+@keyframes yumi-show { to { opacity: 1; } }
+@keyframes yumi-in { to { opacity: 1; transform: none; } }
+@keyframes yumi-dash { to { opacity: 1; transform: none; } }
+@keyframes yumi-bob { 50% { transform: translateY(-6px); } }
+@keyframes yumi-inL { to { opacity: 1; transform: none; } }
+@keyframes yumi-bar { to { width: 100%; } }
+@keyframes yumi-stamp {
+  0% { opacity: 0; transform: scale(3.5) rotate(-8deg); }
+  100% { opacity: 1; transform: rotate(-4deg); }
+}
+@keyframes yumi-shake {
+  25% { translate: -6px 4px; }
+  50% { translate: 5px -5px; }
+  75% { translate: -3px 3px; }
+}
+@keyframes yumi-up { to { opacity: 1; transform: none; } }
+@keyframes yumi-flash {
+  0% { opacity: 0; }
+  60% { opacity: 1; }
+  100% { opacity: 1; }
+}
+@keyframes yumi-blink { 50% { opacity: 0; } }

@@ -1,4 +1,5 @@
 import './wildEncounterIntro.css';
+import { setYumiGymIntroMuted, startYumiGymIntro } from './yumiGymIntro';
 
 export interface WildEncounterOptions {
   kind: 'WILD' | 'TRAINER' | 'PLAYER';
@@ -317,6 +318,9 @@ function cleanup(run: ActiveRun) {
 
 export function iniciarEncontro(options: WildEncounterOptions): { cancelar: () => void } {
   if (currentRun) cleanup(currentRun);
+  if (options.opponent.isGymLeader) {
+    return startYumiGymIntro(options, muted);
+  }
   const mount = document.getElementById('game') ?? document.body;
   const root = makeMarkup(options);
   mount.appendChild(root);
@@ -368,6 +372,7 @@ export function iniciarEncontro(options: WildEncounterOptions): { cancelar: () =
 export function setWildEncounterAudioMuted(value: boolean) {
   muted = value;
   currentRun?.audio?.setMuted(value);
+  setYumiGymIntroMuted(value);
 }
 
 function finishEncounter(run: ActiveRun, battleReady: boolean, options: WildEncounterOptions) {

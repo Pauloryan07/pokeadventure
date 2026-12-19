@@ -68,6 +68,70 @@ export function ensureCarlosTexture(scene: Phaser.Scene): string {
   const key = 'npc-carlos-henrique';
   if (scene.textures.exists(key)) return key;
 
+  if (scene.textures.exists('professor-carlos-sheet')) {
+    const src = scene.textures.get('professor-carlos-sheet').getSourceImage() as HTMLImageElement;
+    const cropW = Math.floor(src.width * 0.25);
+    const cropH = src.height;
+    if (cropW > 0 && cropH > 0) {
+      const work = document.createElement('canvas');
+      work.width = cropW;
+      work.height = cropH;
+      const wctx = work.getContext('2d');
+      if (wctx) {
+        wctx.drawImage(src, 0, 0, cropW, cropH, 0, 0, cropW, cropH);
+        const imgData = wctx.getImageData(0, 0, cropW, cropH);
+        const d = imgData.data;
+        const visited = new Uint8Array(cropW * cropH);
+        const isWhite = (idx: number) => {
+          const p = idx * 4;
+          return d[p] > 235 && d[p + 1] > 235 && d[p + 2] > 235;
+        };
+        const queue = new Int32Array(cropW * cropH);
+        let head = 0, tail = 0;
+        const enqueue = (x: number, y: number) => {
+          const idx = y * cropW + x;
+          if (visited[idx] || !isWhite(idx)) return;
+          visited[idx] = 1;
+          queue[tail++] = idx;
+        };
+        for (let x = 0; x < cropW; x++) { enqueue(x, 0); enqueue(x, cropH - 1); }
+        for (let y = 0; y < cropH; y++) { enqueue(0, y); enqueue(cropW - 1, y); }
+        while (head < tail) {
+          const idx = queue[head++];
+          d[idx * 4 + 3] = 0;
+          const x = idx % cropW;
+          const y = (idx / cropW) | 0;
+          if (x > 0) enqueue(x - 1, y);
+          if (x + 1 < cropW) enqueue(x + 1, y);
+          if (y > 0) enqueue(x, y - 1);
+          if (y + 1 < cropH) enqueue(x, y + 1);
+        }
+        wctx.putImageData(imgData, 0, 0);
+        let minX = cropW, minY = cropH, maxX = -1, maxY = -1;
+        for (let y = 0; y < cropH; y++) {
+          for (let x = 0; x < cropW; x++) {
+            if (d[(y * cropW + x) * 4 + 3] > 20) {
+              if (x < minX) minX = x;
+              if (y < minY) minY = y;
+              if (x > maxX) maxX = x;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        if (maxX >= minX && maxY >= minY) {
+          const trimW = maxX - minX + 1;
+          const trimH = maxY - minY + 1;
+          const tex = scene.textures.createCanvas(key, trimW, trimH);
+          if (tex) {
+            tex.getContext().drawImage(work, minX, minY, trimW, trimH, 0, 0, trimW, trimH);
+            tex.refresh();
+            return key;
+          }
+        }
+      }
+    }
+  }
+
   const w = CARLOS_SPRITE_ROWS[0].length;
   const h = CARLOS_SPRITE_ROWS.length;
   const canvasTex = scene.textures.createCanvas(key, w, h);
@@ -483,9 +547,12 @@ export function buildLabInterior(
   const carlosX = originX + LAB_CARLOS_POS.x * tile + tile / 2;
   const carlosY = originY + (LAB_CARLOS_POS.y + 1) * tile;
 
-  const carlosShadow = scene.add.ellipse(carlosX, carlosY - 8, 28, 10, 0x263442, 0.35);
+  const carlosShadow = scene.add.ellipse(carlosX, carlosY - 6, 30, 10, 0x263442, 0.35);
+  const carlosTex = scene.textures.get(carlosKey).getSourceImage() as HTMLCanvasElement;
+  const carlosH = Math.round(tile * 1.45);
+  const carlosW = carlosTex.height > 0 ? Math.round(carlosH * (carlosTex.width / carlosTex.height)) : Math.round(tile * 1.15);
   const carlosSprite = scene.add.image(carlosX, carlosY, carlosKey)
-    .setDisplaySize(tile, Math.round(tile * 2.12)) // ligeiramente mais alto que o treinador (alto!)
+    .setDisplaySize(carlosW, carlosH)
     .setOrigin(0.5, 1);
   room.add([carlosShadow, carlosSprite]);
 
