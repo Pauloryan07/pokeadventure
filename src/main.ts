@@ -202,6 +202,7 @@ const WALKABLE_PATH_TILE_GIDS = new Set([
   2488, 2489, 2490, 2601, 2602, 2603, 2714, 2715, 2716,
   2491, 2492, 2493, 2604, 2605, 2606, 2717, 2718, 2719,
 ]);
+const ROUTE104_WALKABLE_BRIDGE_TILE_GIDS = new Set([1463, 1464, 1576, 1689]);
 const SLATEPORT_WALKABLE_PATH_TILE_GIDS = new Set([
   2500, 2501, 2502,
   2613, 2614, 2615,
@@ -2621,6 +2622,7 @@ class RouteScene extends Phaser.Scene {
         const road = roadLayers.some((layer) => {
           const gid = layer.getTileAt(x, y)?.index ?? 0;
           return WALKABLE_PATH_TILE_GIDS.has(gid)
+            || (locationId === 'route104' && ROUTE104_WALKABLE_BRIDGE_TILE_GIDS.has(gid))
             || (locationId === 'slateport' && SLATEPORT_WALKABLE_PATH_TILE_GIDS.has(gid))
             || (locationId === 'rustboro' && RUSTBORO_WALKABLE_PATH_TILE_GIDS.has(gid));
         });
@@ -6507,6 +6509,7 @@ class RouteScene extends Phaser.Scene {
     return (this.mapLayersByGroup['2'] ?? []).some((layer) => {
       const gid = layer.getTileAt(x, y)?.index ?? 0;
       return WALKABLE_PATH_TILE_GIDS.has(gid)
+        || (this.location === 'route104' && ROUTE104_WALKABLE_BRIDGE_TILE_GIDS.has(gid))
         || (this.location === 'slateport' && SLATEPORT_WALKABLE_PATH_TILE_GIDS.has(gid))
         || (this.location === 'rustboro' && RUSTBORO_WALKABLE_PATH_TILE_GIDS.has(gid));
     });
