@@ -48,6 +48,7 @@ const TRAINER_NPC_KEYS = new Set([
   'lass-103',
   'yumi-petalburg-gym',
   'lee-rustboro-gym',
+  'magnus-dewford-gym',
 ]);
 const TRAINER_PAYOUT_BASE = 120;
 const TRAINER_PAYOUT_PER_LEVEL = 5;
@@ -216,6 +217,15 @@ export class BattleService {
         if (budew) customRoster.push({ species: budew, level: 14 });
         if (bounsweet) customRoster.push({ species: bounsweet, level: 17 });
         if (grovyle) customRoster.push({ species: grovyle, level: 24 });
+      } else if (trainerKey === 'magnus-dewford-gym') {
+        const lairon = await pokeApiService.ensureSpecies({ pokedexNumber: 305, name: 'Lairon' });
+        const magneton = await pokeApiService.ensureSpecies({ pokedexNumber: 82, name: 'Magneton' });
+        const pawniard = await pokeApiService.ensureSpecies({ pokedexNumber: 624, name: 'Pawniard' });
+        const metagross = await pokeApiService.ensureSpecies({ pokedexNumber: 376, name: 'Metagross' });
+        if (lairon) customRoster.push({ species: lairon, level: 22 });
+        if (magneton) customRoster.push({ species: magneton, level: 23 });
+        if (pawniard) customRoster.push({ species: pawniard, level: 24 });
+        if (metagross) customRoster.push({ species: metagross, level: 28 });
       }
       const teamPlan =
         customRoster.length > 0
@@ -998,7 +1008,9 @@ export class BattleService {
     if (wasOngoing && input.status === 'PLAYER_WON' && battle.opponent_type === 'TRAINER' && battle.trainer_key) {
       const trainerLevelTotal = trainerOpponentTeam.reduce((total, pokemon) => total + pokemon.level, 0);
       // Keep early trainer prizes modest while scaling up with the team's total level.
-      const requestedReward = TRAINER_PAYOUT_BASE + trainerLevelTotal * TRAINER_PAYOUT_PER_LEVEL;
+      const requestedReward = battle.trainer_key === 'magnus-dewford-gym'
+        ? 1500
+        : TRAINER_PAYOUT_BASE + trainerLevelTotal * TRAINER_PAYOUT_PER_LEVEL;
       const awarded = await battleRepository.awardTrainerVictory({
         battleId: battle.id,
         playerTrainerId: trainerId,
@@ -1016,6 +1028,17 @@ export class BattleService {
             effect_value: 0,
             quantity: 1,
             description: 'Ensina o golpe Bullet Seed a um Pokémon compatível.',
+          });
+          trainerItemReward = { name: itemName };
+        } else if (battle.trainer_key === 'magnus-dewford-gym') {
+          const itemName = 'TM Metal Claw';
+          await inventoryRepository.upsert({
+            trainer_id: trainerId,
+            name: itemName,
+            category: 'STATUS',
+            effect_value: 0,
+            quantity: 1,
+            description: 'Ensina o golpe Metal Claw a um Pokémon compatível.',
           });
           trainerItemReward = { name: itemName };
         }

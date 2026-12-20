@@ -338,6 +338,7 @@ export class PixelArtAssets {
   private rivalTrainerSheet: DrawableImage | null = null;
   private yumiTrainerSheet: DrawableImage | null = null;
   private leeTrainerSheet: DrawableImage | null = null;
+  private magnusTrainerSheet: DrawableImage | null = null;
   private trainerLoadPromise: Promise<void> | null = null;
 
   private directionalCache = new Map<number, DirectionalPokemonPack>();
@@ -365,7 +366,13 @@ export class PixelArtAssets {
         await Promise.all([
           this.preloadYumiTrainerSheet(),
           this.preloadLeeTrainerSheet(),
+          this.preloadMagnusTrainerSheet(),
         ]);
+        const activeCharacter = loadTrainer()?.character;
+        if (activeCharacter) {
+          this.getPlayerTrainerSheet(activeCharacter);
+          await this.playerCharacterPromises.get(getCharacter(activeCharacter).id);
+        }
       } catch {
         // Fallback silencioso
       }
@@ -522,6 +529,54 @@ export class PixelArtAssets {
       void this.preloadLeeTrainerSheet();
     }
     return this.leeTrainerSheet;
+  }
+
+  public async preloadMagnusTrainerSheet(): Promise<void> {
+    if (this.magnusTrainerSheet) return;
+    try {
+      const magnusImg = await loadDecodedImage('/assets/characters/magnus-gym-leader.png', false);
+      const w = magnusImg.naturalWidth;
+      const h = magnusImg.naturalHeight;
+      if (w <= 0 || h <= 0) return;
+
+      // Célula do meio à esquerda (linha 1, coluna 0) olha para a esquerda, de frente para a arena.
+      const cellX = 0;
+      const cellY = Math.floor(h / 3);
+      const cellW = Math.floor(w / 2);
+      const cellH = Math.floor(h * 0.28);
+      if (cellW <= 0 || cellH <= 0) return;
+
+      const [work, wctx] = createOffscreenSurface(cellW, cellH, true);
+      wctx.drawImage(magnusImg, cellX, cellY, cellW, cellH, 0, 0, cellW, cellH);
+      const d = wctx.getImageData(0, 0, cellW, cellH).data;
+
+      let minX = cellW, minY = cellH, maxX = -1, maxY = -1;
+      for (let y = 0; y < cellH; y++) {
+        for (let x = 0; x < cellW; x++) {
+          if (d[(y * cellW + x) * 4 + 3] > 20) {
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY) return;
+      const trimW = maxX - minX + 1;
+      const trimH = maxY - minY + 1;
+      const [trimmed, tctx] = createOffscreenSurface(trimW, trimH, true);
+      tctx.drawImage(work, minX, minY, trimW, trimH, 0, 0, trimW, trimH);
+      this.magnusTrainerSheet = await toFastBitmap(trimmed);
+    } catch {
+      // Fallback silencioso
+    }
+  }
+
+  public getMagnusTrainerSheet(): DrawableImage | null {
+    if (!this.magnusTrainerSheet && !this.trainerLoadPromise) {
+      void this.preloadMagnusTrainerSheet();
+    }
+    return this.magnusTrainerSheet;
   }
 
   public getPlayerTrainerSheet(characterId?: string): DrawableImage | null {

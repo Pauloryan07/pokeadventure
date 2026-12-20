@@ -128,7 +128,7 @@ export class BattleArena {
         ensurePokemonMoves(p);
       }
 
-      await preloadBattleAssets(battleData, params.location);
+      await preloadBattleAssets(battleData, params.location, params.trainerKey);
       if (sessionId !== this.openSessionId || !this.isOpen()) return false;
 
       this.root.innerHTML = `

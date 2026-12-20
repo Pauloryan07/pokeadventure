@@ -10,7 +10,7 @@ export interface WildEncounterOptions {
     spriteUrl?: string;
     fallbackSpriteUrl?: string;
     isGymLeader?: boolean;
-    gymTheme?: 'dark' | 'grass';
+    gymTheme?: 'dark' | 'grass' | 'metal';
     tagLabel?: string;
   };
   prepareBattle: () => Promise<boolean>;

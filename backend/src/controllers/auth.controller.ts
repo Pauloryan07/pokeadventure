@@ -8,6 +8,7 @@ const credentialsSchema = z.object({
   email: z.string().trim().email('Informe um e-mail válido.').max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(8, 'A senha deve ter pelo menos 8 caracteres.').max(128),
 });
+const travelFareSchema = z.object({ amount: z.number().int().min(1).max(5000).default(350) });
 
 const PROFILE_AVATARS = [
   '/assets/profile-avatars/avatar-01.png',
@@ -101,7 +102,8 @@ export class AuthController {
 
   async chargeTravelFare(req: Request, res: Response, next: NextFunction) {
     try {
-      res.json(await authService.chargeTravelFare(req.auth!.trainerId));
+      const { amount } = travelFareSchema.parse(req.body ?? {});
+      res.json(await authService.chargeTravelFare(req.auth!.trainerId, amount));
     } catch (err) { next(err); }
   }
 

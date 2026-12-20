@@ -46,6 +46,7 @@ const CROSSHAIR_PALETTE_BY_THEME: Record<ArenaTheme, CrosshairPalette> = {
   CAVE: { arm: '#FFFFFF', core: '#FFE600', outline: '#000000' },
   DARK_GYM: { arm: '#E879F9', core: '#FFFFFF', outline: '#000000' },
   GRASS_GYM: { arm: '#4ADE80', core: '#FFFFFF', outline: '#000000' },
+  METAL_GYM: { arm: '#ffd36b', core: '#fff4cc', outline: '#171923' },
 };
 
 type RenderSlotKind = 'TRAINER_PLAYER' | 'TRAINER_OPPONENT' | 'OBSTACLE' | 'FIGHTER_PLAYER' | 'FIGHTER_OPPONENT' | 'PROJECTILE';
@@ -72,6 +73,7 @@ function isFighterBehindTree(f: Fighter, obs: Obstacle, halfCanopyW: number, can
 export class ArenaRenderer {
   private pixelAssets = sharedPixelAssets;
   private themeRenderer = sharedThemeRenderer;
+  private metalGymBgCache: { key: string; canvas: HTMLCanvasElement } | null = null;
 
   // Pool reutilizável para Y-Sorting sem alocar arrays nem closures a cada frame
   private renderPool: RenderSlot[] = [];
@@ -132,8 +134,14 @@ export class ArenaRenderer {
     }
 
     // 1. Cenário estático pré-renderizado em OffscreenCanvas (único drawImage!)
-    const terrainPair = this.themeRenderer.getTerrainPair(state.theme, w, h, state.bounds);
-    ctx.drawImage(terrainPair.bg, 0, 0);
+    const isMetalGym = state.theme === 'METAL_GYM';
+    let terrainPair: { bg: CanvasImageSource; fg: CanvasImageSource } | null = null;
+    if (isMetalGym) {
+      ctx.drawImage(this.getMetalGymBg(w, h, state.bounds), 0, 0);
+    } else {
+      terrainPair = this.themeRenderer.getTerrainPair(state.theme, w, h, state.bounds);
+      ctx.drawImage(terrainPair.bg, 0, 0);
+    }
 
     // 2. Marcas temporárias de batalha no solo (decals)
     if (state.decals.length > 0) {
@@ -166,8 +174,8 @@ export class ArenaRenderer {
     if (state.voidHoles.length > 0) {
       this.drawDarkVoidHoles(ctx, state.voidHoles, state.elapsed);
     }
-    if (state.gasClouds.length > 0) {
-      this.drawParalysisGasClouds(ctx, state.gasClouds, state.elapsed);
+    if (state.metalSmokeClouds.length > 0) {
+      this.drawMetalSmokeClouds(ctx, state.metalSmokeClouds, state.elapsed);
     }
     if (state.areaEffects.length > 0) {
       this.drawAreaEffects(ctx, state.areaEffects);
@@ -240,7 +248,9 @@ export class ArenaRenderer {
     }
 
     // 4b. Moldura orgânica de primeiro plano na borda inferior (único drawImage!)
-    ctx.drawImage(terrainPair.fg, 0, 0);
+    if (terrainPair) {
+      ctx.drawImage(terrainPair.fg, 0, 0);
+    }
 
     // 4c. Camada superior de VFX de ataques em pixel art (cortes, mordidas, explosões, auras e partículas)
     if (vfx) {
@@ -334,14 +344,17 @@ export class ArenaRenderer {
 
     const isYumi = side === 'OPPONENT' && trainerKey === 'yumi-petalburg-gym';
     const isLee = side === 'OPPONENT' && trainerKey === 'lee-rustboro-gym';
+    const isMagnus = side === 'OPPONENT' && trainerKey === 'magnus-dewford-gym';
     const sheet =
       side === 'PLAYER'
         ? this.pixelAssets.getPlayerTrainerSheet(playerCharacterId)
-        : isYumi
-          ? this.pixelAssets.getYumiTrainerSheet() ?? this.pixelAssets.getRivalTrainerSheet()
-          : isLee
-            ? this.pixelAssets.getLeeTrainerSheet() ?? this.pixelAssets.getRivalTrainerSheet()
-            : this.pixelAssets.getRivalTrainerSheet();
+        : isMagnus
+          ? this.pixelAssets.getMagnusTrainerSheet() ?? this.pixelAssets.getRivalTrainerSheet()
+          : isYumi
+            ? this.pixelAssets.getYumiTrainerSheet() ?? this.pixelAssets.getRivalTrainerSheet()
+            : isLee
+              ? this.pixelAssets.getLeeTrainerSheet() ?? this.pixelAssets.getRivalTrainerSheet()
+              : this.pixelAssets.getRivalTrainerSheet();
 
     if (!sheet) return;
 
@@ -376,6 +389,21 @@ export class ArenaRenderer {
       return;
     }
 
+    if (isMagnus && sheet === this.pixelAssets.getMagnusTrainerSheet()) {
+      const magnusDrawH = 62;
+      const sw = sheet.width;
+      const sh = sheet.height;
+      const drawW = sh > 0 ? Math.round(magnusDrawH * (sw / sh)) : 36;
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(x + rx, y + 6 + ry);
+      // Sprite recortado já olha para a esquerda; espelha apenas se estiver no lado esquerdo.
+      ctx.scale((isLeftSide ? -1 : 1) * scaleX, scaleY);
+      ctx.drawImage(sheet, 0, 0, sw, sh, -drawW * 0.5, -magnusDrawH, drawW, magnusDrawH);
+      ctx.restore();
+      return;
+    }
+
     if (isLee && sheet === this.pixelAssets.getLeeTrainerSheet()) {
       const leeDrawH = 56;
       const sw = sheet.width;
@@ -396,6 +424,377 @@ export class ArenaRenderer {
     ctx.scale((isLeftSide ? -1 : 1) * scaleX, scaleY);
     ctx.drawImage(sheet, 32, 0, 16, 32, -drawW * 0.5, -drawH, drawW, drawH);
     ctx.restore();
+  }
+
+  private getMetalGymBg(width: number, height: number, bounds: ArenaState['bounds']): HTMLCanvasElement {
+    const key = `${width}x${height}:${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}`;
+    if (this.metalGymBgCache?.key === key) {
+      return this.metalGymBgCache.canvas;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const bgCtx = canvas.getContext('2d');
+    if (bgCtx) {
+      this.drawMetalGymArena(bgCtx, width, height, bounds);
+    }
+    this.metalGymBgCache = { key, canvas };
+    return canvas;
+  }
+
+  private drawGearIcon(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    outerR: number,
+    innerR: number,
+    fill: string,
+    outline: string,
+    holeFill: string
+  ): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    const teeth = 8;
+    const toothW = Math.max(4, outerR * 0.34);
+    const toothH = Math.max(4, outerR * 0.34);
+
+    // Outline pass
+    ctx.fillStyle = outline;
+    for (let i = 0; i < teeth; i++) {
+      ctx.save();
+      ctx.rotate((i * Math.PI) / 4);
+      ctx.fillRect(-toothW * 0.5 - 2, -outerR - 2, toothW + 4, toothH + 4);
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, outerR * 0.78 + 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Main silver body
+    ctx.fillStyle = fill;
+    for (let i = 0; i < teeth; i++) {
+      ctx.save();
+      ctx.rotate((i * Math.PI) / 4);
+      ctx.fillRect(-toothW * 0.5, -outerR, toothW, toothH);
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, outerR * 0.78, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Center hole
+    ctx.fillStyle = outline;
+    ctx.beginPath();
+    ctx.arc(0, 0, innerR + 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = holeFill;
+    ctx.beginPath();
+    ctx.arc(0, 0, innerR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawAmberLight(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    w: number,
+    h: number,
+    glowRadius: number
+  ): void {
+    const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, glowRadius);
+    glow.addColorStop(0, 'rgba(255, 211, 107, 0.52)');
+    glow.addColorStop(0.5, 'rgba(255, 159, 46, 0.18)');
+    glow.addColorStop(1, 'rgba(255, 159, 46, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(cx - glowRadius, cy - glowRadius, glowRadius * 2, glowRadius * 2);
+
+    ctx.fillStyle = '#181924';
+    ctx.fillRect(cx - w / 2 - 2, cy - h / 2 - 2, w + 4, h + 4);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(cx - w / 2 + 2, cy - h / 2 + 2, Math.max(2, w - 4), Math.max(2, h - 4));
+  }
+
+  private drawMetalGymArena(ctx: CanvasRenderingContext2D, width: number, height: number, bounds: ArenaState['bounds']): void {
+    const wallHeight = Math.max(82, Math.round(bounds.top * 0.86));
+    const sideWallW = Math.max(26, Math.round(bounds.left * 0.34));
+    const bottomWallH = Math.max(28, Math.round((height - bounds.bottom) * 0.38));
+
+    // 1. Piso de azulejos quadrados cinza-arroxeados (baseado em dewford-gym-interior.png)
+    ctx.fillStyle = '#2d2f3e';
+    ctx.fillRect(0, 0, width, height);
+
+    const tileSize = 44;
+    for (let y = wallHeight; y < height; y += tileSize) {
+      const row = Math.floor((y - wallHeight) / tileSize);
+      for (let x = sideWallW; x < width - sideWallW; x += tileSize) {
+        const col = Math.floor((x - sideWallW) / tileSize);
+        const checker = (row + col) % 2 === 0;
+        const hash = ((row * 31 + col * 17) & 7);
+        ctx.fillStyle = hash === 0 ? '#2b2d3c' : checker ? '#37394a' : '#313342';
+        ctx.fillRect(x, y, tileSize, tileSize);
+        // Rejunte escuro e leve chanfro superior
+        ctx.strokeStyle = '#21232f';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 1, y + 1, tileSize - 2, tileSize - 2);
+        ctx.fillStyle = 'rgba(205, 212, 232, 0.045)';
+        ctx.fillRect(x + 3, y + 3, tileSize - 6, 2);
+      }
+    }
+
+    // Sombra projetada da parede superior e laterais no piso
+    const topShadow = ctx.createLinearGradient(0, wallHeight, 0, wallHeight + 22);
+    topShadow.addColorStop(0, 'rgba(12, 13, 20, 0.55)');
+    topShadow.addColorStop(1, 'rgba(12, 13, 20, 0)');
+    ctx.fillStyle = topShadow;
+    ctx.fillRect(sideWallW, wallHeight, width - sideWallW * 2, 22);
+
+    // 2. Parede traseira (norte) com recuo escuro, brasão de engrenagem e estandartes
+    ctx.fillStyle = '#181924';
+    ctx.fillRect(0, 0, width, wallHeight);
+
+    // Borda superior metálica clara
+    ctx.fillStyle = '#c5c8d8';
+    ctx.fillRect(0, 4, width, 10);
+    ctx.fillStyle = '#8b90a4';
+    ctx.fillRect(0, 14, width, 6);
+
+    // Recuos escuros esquerdo/direito (onde ficam os estandartes) e central (engrenagem)
+    const centerBayW = Math.min(width * 0.28, 280);
+    const centerBayX = (width - centerBayW) / 2;
+    const pillarW = Math.max(42, Math.round(width * 0.048));
+
+    ctx.fillStyle = '#525669';
+    ctx.fillRect(sideWallW, 20, width - sideWallW * 2, wallHeight - 28);
+
+    // Alcoves laterais para os estandartes
+    const sideAlcoveW = Math.max(90, centerBayX - pillarW - sideWallW - 12);
+    for (const alcoveX of [sideWallW + 8, width - sideWallW - 8 - sideAlcoveW]) {
+      ctx.fillStyle = '#2a2c3a';
+      ctx.fillRect(alcoveX, 22, sideAlcoveW, wallHeight - 30);
+      ctx.strokeStyle = '#181924';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(alcoveX, 22, sideAlcoveW, wallHeight - 30);
+    }
+
+    // Pilares centrais com luzes âmbar
+    for (const px of [centerBayX - pillarW, centerBayX + centerBayW]) {
+      ctx.fillStyle = '#8d92a6';
+      ctx.fillRect(px, 6, pillarW, wallHeight - 10);
+      ctx.fillStyle = '#c5c8d8';
+      ctx.fillRect(px + 3, 6, pillarW - 6, 12);
+      ctx.strokeStyle = '#181924';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(px, 6, pillarW, wallHeight - 10);
+      this.drawAmberLight(ctx, px + pillarW / 2, wallHeight * 0.42, Math.min(24, pillarW * 0.54), 10, 46);
+    }
+
+    // Baía central com grande engrenagem prateada
+    ctx.fillStyle = '#2a2c3a';
+    ctx.fillRect(centerBayX, 20, centerBayW, wallHeight - 24);
+    ctx.strokeStyle = '#181924';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(centerBayX, 20, centerBayW, wallHeight - 24);
+    const gearR = Math.min(centerBayW * 0.19, wallHeight * 0.34);
+    this.drawGearIcon(ctx, width / 2, wallHeight * 0.44, gearR, gearR * 0.4, '#b8bccb', '#181924', '#2a2c3a');
+
+    // Rodapé da parede norte
+    ctx.fillStyle = '#434658';
+    ctx.fillRect(sideWallW, wallHeight - 8, width - sideWallW * 2, 8);
+    ctx.fillStyle = '#181924';
+    ctx.fillRect(sideWallW, wallHeight - 2, width - sideWallW * 2, 2);
+
+    // Estandartes amarelo-ouro com engrenagem
+    for (const bx of [width * 0.22, width * 0.78]) {
+      const bw = Math.min(54, width * 0.058);
+      const bTop = 24;
+      const bh = Math.max(42, wallHeight - 34);
+      ctx.fillStyle = '#181924';
+      ctx.beginPath();
+      ctx.moveTo(bx - bw / 2 - 3, bTop - 2);
+      ctx.lineTo(bx + bw / 2 + 3, bTop - 2);
+      ctx.lineTo(bx + bw / 2 + 3, bTop + bh - 10);
+      ctx.lineTo(bx, bTop + bh + 4);
+      ctx.lineTo(bx - bw / 2 - 3, bTop + bh - 10);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#252836';
+      ctx.beginPath();
+      ctx.moveTo(bx - bw / 2, bTop);
+      ctx.lineTo(bx + bw / 2, bTop);
+      ctx.lineTo(bx + bw / 2, bTop + bh - 12);
+      ctx.lineTo(bx, bTop + bh);
+      ctx.lineTo(bx - bw / 2, bTop + bh - 12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+
+      this.drawGearIcon(ctx, bx, bTop + bh * 0.44, Math.min(11, bw * 0.24), 4, '#c5c8d8', '#181924', '#252836');
+    }
+
+    // 3. Plataforma elevada central (dais) + escada acima da área de combate
+    const daisW = Math.min(centerBayW * 0.88, 220);
+    const daisH = 26;
+    const daisX = (width - daisW) / 2;
+    const daisY = wallHeight - 16;
+
+    // Face frontal do dais
+    ctx.fillStyle = '#181924';
+    ctx.fillRect(daisX - 3, daisY - 3, daisW + 6, daisH + 14);
+    ctx.fillStyle = '#6c7084';
+    ctx.fillRect(daisX, daisY + daisH - 4, daisW, 12);
+    // Tampo prateado do dais
+    ctx.fillStyle = '#a8acc0';
+    ctx.fillRect(daisX, daisY, daisW, daisH);
+    ctx.strokeStyle = '#c5c8d8';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(daisX + 2, daisY + 2, daisW - 4, daisH - 4);
+    // 4 luzes âmbar nos cantos do dais
+    for (const [lx, ly] of [
+      [daisX + 10, daisY + 7],
+      [daisX + daisW - 10, daisY + 7],
+      [daisX + 10, daisY + daisH - 7],
+      [daisX + daisW - 10, daisY + daisH - 7],
+    ]) {
+      this.drawAmberLight(ctx, lx, ly, 7, 5, 18);
+    }
+    // Escadinha central descendo do dais
+    const stairW = Math.round(daisW * 0.36);
+    const stairX = (width - stairW) / 2;
+    for (let s = 0; s < 3; s++) {
+      const sy = daisY + daisH + s * 6;
+      ctx.fillStyle = '#181924';
+      ctx.fillRect(stairX - 2, sy, stairW + 4, 7);
+      ctx.fillStyle = s % 2 === 0 ? '#9aa0b4' : '#787d91';
+      ctx.fillRect(stairX, sy + 1, stairW, 5);
+    }
+
+    // 4. Paredes laterais (oeste e leste) com pilares e luzes âmbar verticais
+    for (const isRight of [false, true]) {
+      const wx = isRight ? width - sideWallW : 0;
+      ctx.fillStyle = '#181924';
+      ctx.fillRect(wx, 0, sideWallW, height);
+      ctx.fillStyle = '#6e7386';
+      ctx.fillRect(isRight ? wx + 4 : wx + 2, 12, sideWallW - 6, height - 24);
+      ctx.fillStyle = '#b4b8c8';
+      ctx.fillRect(isRight ? wx + 4 : wx + sideWallW - 10, 12, 6, height - 24);
+
+      // Contraforte central lateral (como no interior do ginásio)
+      const buttressY = height * 0.44;
+      const buttressH = 54;
+      ctx.fillStyle = '#181924';
+      ctx.fillRect(wx, buttressY - 3, sideWallW + 4 * (isRight ? 0 : 1), buttressH + 6);
+      ctx.fillStyle = '#a8acc0';
+      ctx.fillRect(wx + 2, buttressY, sideWallW - 4, buttressH * 0.55);
+      ctx.fillStyle = '#5a5e70';
+      ctx.fillRect(wx + 2, buttressY + buttressH * 0.55, sideWallW - 4, buttressH * 0.45);
+
+      // 2 luzes âmbar verticais em cada parede lateral
+      for (const ly of [height * 0.3, height * 0.68]) {
+        this.drawAmberLight(ctx, wx + sideWallW * 0.5, ly, 8, 20, 44);
+      }
+    }
+
+    // 5. Parede sul (inferior) com tapete de entrada Pokébola
+    const botY = height - bottomWallH;
+    ctx.fillStyle = '#181924';
+    ctx.fillRect(0, botY, width, bottomWallH);
+    ctx.fillStyle = '#b4b8c8';
+    ctx.fillRect(sideWallW, botY + 3, width - sideWallW * 2, 7);
+    ctx.fillStyle = '#5e6274';
+    ctx.fillRect(sideWallW, botY + 10, width - sideWallW * 2, bottomWallH - 12);
+
+    const matW = 68;
+    const matH = bottomWallH - 2;
+    const matX = (width - matW) / 2;
+    ctx.fillStyle = '#181924';
+    ctx.fillRect(matX - 3, botY - 2, matW + 6, matH + 4);
+    ctx.fillStyle = '#c5c8d8';
+    ctx.fillRect(matX, botY, matW, matH);
+    ctx.fillStyle = '#9aa0b4';
+    ctx.fillRect(matX + 4, botY + 3, matW - 8, matH - 6);
+    ctx.strokeStyle = '#6e7386';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(width / 2, botY + matH * 0.52, Math.min(10, matH * 0.32), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 6. Anel metálico central de batalha (referência visual limpa no piso)
+    ctx.save();
+    const centerX = (bounds.left + bounds.right) / 2;
+    const centerY = (bounds.top + bounds.bottom) / 2;
+    ctx.strokeStyle = 'rgba(24, 25, 36, 0.72)';
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.ellipse(centerX, centerY, bounds.width * 0.34, bounds.height * 0.33, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(180, 184, 200, 0.45)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(centerX, centerY, bounds.width * 0.34, bounds.height * 0.33, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 211, 107, 0.46)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(centerX, centerY, bounds.width * 0.29, bounds.height * 0.27, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 211, 107, 0.78)';
+    for (const side of [-1, 1]) {
+      ctx.fillRect(centerX + side * bounds.width * 0.32 - 6, centerY - 3, 12, 6);
+      ctx.fillRect(centerX - 3, centerY + side * bounds.height * 0.31 - 6, 6, 12);
+    }
+    ctx.restore();
+
+    // 7. 4 caixotes metálicos 3D com "X" nos cantos (como no interior do ginásio)
+    const crateSize = Math.max(30, Math.min(44, Math.round(width * 0.042)));
+    for (const [cx, cy] of [
+      [bounds.left + 32, bounds.top + 38],
+      [bounds.right - 32, bounds.top + 38],
+      [bounds.left + 42, bounds.bottom - 34],
+      [bounds.right - 42, bounds.bottom - 34],
+    ]) {
+      const x0 = Math.round(cx - crateSize / 2);
+      const y0 = Math.round(cy - crateSize / 2);
+      // Sombra
+      ctx.fillStyle = 'rgba(12, 13, 20, 0.45)';
+      ctx.fillRect(x0 + 3, y0 + 6, crateSize, crateSize);
+      // Contorno
+      ctx.fillStyle = '#181924';
+      ctx.fillRect(x0 - 2, y0 - 2, crateSize + 4, crateSize + 8);
+      // Face frontal 3D
+      ctx.fillStyle = '#565a6e';
+      ctx.fillRect(x0, y0 + crateSize - 4, crateSize, 8);
+      // Tampo superior
+      ctx.fillStyle = '#b4b8c8';
+      ctx.fillRect(x0, y0, crateSize, crateSize - 4);
+      // Miolo rebaixado
+      ctx.fillStyle = '#8e93a6';
+      ctx.fillRect(x0 + 5, y0 + 5, crateSize - 10, crateSize - 14);
+      ctx.strokeStyle = '#5e6273';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x0 + 5, y0 + 5, crateSize - 10, crateSize - 14);
+      // X metálico
+      ctx.strokeStyle = '#c8ccd8';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(x0 + 8, y0 + 8);
+      ctx.lineTo(x0 + crateSize - 8, y0 + crateSize - 12);
+      ctx.moveTo(x0 + crateSize - 8, y0 + 8);
+      ctx.lineTo(x0 + 8, y0 + crateSize - 12);
+      ctx.stroke();
+      // 4 rebites nos cantos
+      ctx.fillStyle = '#434658';
+      ctx.fillRect(x0 + 2, y0 + 2, 3, 3);
+      ctx.fillRect(x0 + crateSize - 5, y0 + 2, 3, 3);
+      ctx.fillRect(x0 + 2, y0 + crateSize - 9, 3, 3);
+      ctx.fillRect(x0 + crateSize - 5, y0 + crateSize - 9, 3, 3);
+    }
   }
 
   private drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle, state: ArenaState): void {
@@ -1169,14 +1568,14 @@ export class ArenaRenderer {
     ctx.restore();
   }
 
-  private drawParalysisGasClouds(
+  private drawMetalSmokeClouds(
     ctx: CanvasRenderingContext2D,
-    clouds: ArenaState['gasClouds'],
+    clouds: ArenaState['metalSmokeClouds'],
     elapsed: number
   ): void {
     for (const cloud of clouds) {
       const fadeIn = Math.min(1, cloud.age / 0.55);
-      const fadeOut = Math.min(1, Math.max(0, (cloud.duration - cloud.age) / 0.5));
+      const fadeOut = cloud.persistent ? 1 : Math.min(1, Math.max(0, (cloud.duration - cloud.age) / 0.5));
       const alpha = fadeIn * fadeOut;
       if (alpha <= 0.01) continue;
 
@@ -1184,17 +1583,17 @@ export class ArenaRenderer {
       ctx.globalAlpha = alpha;
       const r = cloud.radius;
 
-      // Névoa base rente ao chão
+      // Fumaça escura rente ao chão
       const baseGrad = ctx.createRadialGradient(cloud.x, cloud.y + 4, r * 0.1, cloud.x, cloud.y + 4, r * 1.15);
-      baseGrad.addColorStop(0, 'rgba(190, 242, 100, 0.34)');
-      baseGrad.addColorStop(0.55, 'rgba(250, 204, 21, 0.20)');
-      baseGrad.addColorStop(1, 'rgba(132, 204, 22, 0)');
+      baseGrad.addColorStop(0, 'rgba(8, 9, 13, 0.78)');
+      baseGrad.addColorStop(0.55, 'rgba(20, 22, 29, 0.62)');
+      baseGrad.addColorStop(1, 'rgba(30, 32, 40, 0)');
       ctx.fillStyle = baseGrad;
       ctx.beginPath();
       ctx.ellipse(cloud.x, cloud.y + 4, r * 1.15, r * 0.78, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Bolsões de gás ondulantes e sobrepostos (efeito de fumaça/nuvem orgânica)
+      // Volutas de fumaça preta com movimento lento.
       const puffCount = 8;
       for (let i = 0; i < puffCount; i++) {
         const seedAng = cloud.id * 1.37 + (i * Math.PI * 2) / puffCount;
@@ -1209,13 +1608,13 @@ export class ArenaRenderer {
 
         const pGrad = ctx.createRadialGradient(px, py, puffR * 0.12, px, py, puffR);
         if (i % 2 === 0) {
-          pGrad.addColorStop(0, 'rgba(254, 240, 138, 0.42)');
-          pGrad.addColorStop(0.5, 'rgba(234, 179, 8, 0.24)');
-          pGrad.addColorStop(1, 'rgba(234, 179, 8, 0)');
+          pGrad.addColorStop(0, 'rgba(11, 12, 16, 0.84)');
+          pGrad.addColorStop(0.5, 'rgba(28, 30, 38, 0.64)');
+          pGrad.addColorStop(1, 'rgba(34, 36, 44, 0)');
         } else {
-          pGrad.addColorStop(0, 'rgba(217, 249, 157, 0.40)');
-          pGrad.addColorStop(0.5, 'rgba(132, 204, 22, 0.22)');
-          pGrad.addColorStop(1, 'rgba(101, 163, 13, 0)');
+          pGrad.addColorStop(0, 'rgba(17, 18, 23, 0.76)');
+          pGrad.addColorStop(0.5, 'rgba(38, 40, 48, 0.58)');
+          pGrad.addColorStop(1, 'rgba(44, 46, 54, 0)');
         }
         ctx.fillStyle = pGrad;
         ctx.beginPath();
@@ -1223,13 +1622,13 @@ export class ArenaRenderer {
         ctx.fill();
       }
 
-      // Fiapos de vapor subindo + faíscas elétricas de paralisia
+      // Fiapos cinzentos que sobem e se dissolvem no topo.
       for (let i = 0; i < 6; i++) {
         const phase = (elapsed * 0.9 + i * 0.21 + (cloud.id % 7) * 0.13) % 1;
         const sx = cloud.x + Math.sin(elapsed * 2.2 + i * 2.4 + cloud.id) * (r * 0.55);
         const sy = cloud.y + 8 - phase * (r * 0.95);
-        const wispAlpha = Math.sin(phase * Math.PI) * 0.7;
-        ctx.fillStyle = `rgba(254, 249, 195, ${wispAlpha.toFixed(2)})`;
+        const wispAlpha = Math.sin(phase * Math.PI) * 0.34;
+        ctx.fillStyle = `rgba(112, 116, 126, ${wispAlpha.toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(sx, sy, 2.2 + (1 - phase) * 2.2, 0, Math.PI * 2);
         ctx.fill();

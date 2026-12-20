@@ -246,11 +246,15 @@ function buildProfile(root: HTMLElement, ctx: InventoryViewContext) {
   ctx.badges.forEach((name) => {
     const earned = ctx.earnedBadges?.has(name) ?? false;
     const badge = el('span', `badge-gem${earned ? ' is-earned' : ' is-locked'}`);
-    badge.title = earned ? `Insígnia da ${name} · conquistada` : `${name} · bloqueada`;
-    if (earned && (name === 'Lua' || name === 'Flora')) {
+    badge.title = earned ? `Insígnia ${name} · conquistada` : `${name} · bloqueada`;
+    if (earned && (name === 'Lua' || name === 'Flora' || name === 'Engrenagem')) {
       const img = document.createElement('img');
       img.className = 'badge-moon-img';
-      img.src = name === 'Flora' ? '/assets/badges/flora-badge.png' : '/assets/badges/moon-badge.png';
+      img.src = name === 'Flora'
+        ? '/assets/badges/flora-badge.png'
+        : name === 'Engrenagem'
+          ? '/assets/badges/metal-badge.png'
+          : '/assets/badges/moon-badge.png';
       img.alt = `Insígnia ${name}`;
       badge.append(img);
     }
@@ -555,11 +559,12 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
     );
     const normalizedItemName = chosen.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const isRepel = chosen.category === 'STATUS' && normalizedItemName.includes('repel');
+    const isPollutionMask = normalizedItemName.includes('mascara de poluicao');
     const isRevive = chosen.category === 'STATUS' && normalizedItemName.includes('reviv');
     const canUse = chosen.quantity > 0 && (
       (chosen.category === 'POTION' && ctx.team.some((pokemon) => pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp))
       || (isRevive && ctx.team.some((pokemon) => pokemon.current_hp <= 0))
-      || isRepel
+      || isRepel || isPollutionMask
     );
     const eligiblePokemon = ctx.team.filter((pokemon) => bagActionMode === 'use'
       ? isRevive ? pokemon.current_hp <= 0 : pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp
@@ -679,7 +684,7 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
       detail.append(cancel);
     } else {
       const actions = el('div', 'bag-actions');
-      if (canUse && isRepel) {
+      if (canUse && (isRepel || isPollutionMask)) {
         const use = button('bag-action-button is-primary', 'USAR');
         use.addEventListener('click', () => {
           ctx.onClick();
@@ -701,7 +706,7 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
         use.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'use'; rerender(); });
         actions.append(use);
       }
-      if (pocket.id !== 'tmhm' && chosen.category !== 'POKEBALL' && !isRepel && !isRevive && chosen.quantity > 0) {
+      if (pocket.id !== 'tmhm' && chosen.category !== 'POKEBALL' && !isRepel && !isPollutionMask && !isRevive && chosen.quantity > 0) {
         const give = button('bag-action-button', 'DAR');
         give.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'give'; rerender(); });
         actions.append(give);

@@ -117,6 +117,7 @@ const staticPokemonSpriteFallbackUrl = (pokedexNumber: number) =>
 const itemSpriteUrl = (name: string) => {
   const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  if (slug === 'mascara-de-poluicao') return '/assets/items/pollution-mask.png';
   const machine = /^(tm|hm)-?\d/.exec(slug);
   if (machine) return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${machine[1]}-normal.png`;
   const aliases: Record<string, string> = {
@@ -201,6 +202,11 @@ const WALKABLE_PATH_TILE_GIDS = new Set([
   2488, 2489, 2490, 2601, 2602, 2603, 2714, 2715, 2716,
   2491, 2492, 2493, 2604, 2605, 2606, 2717, 2718, 2719,
 ]);
+const SLATEPORT_WALKABLE_PATH_TILE_GIDS = new Set([
+  2500, 2501, 2502,
+  2613, 2614, 2615,
+  2726, 2727, 2728,
+]);
 const RUSTBORO_WALKABLE_PATH_TILE_GIDS = new Set([
   2, 3, 115,
   2503, 2504, 2505,
@@ -244,7 +250,10 @@ const LOCATIONS: Record<string, { file: string; title: string }> = {
   ...Object.fromEntries(Array.from({ length: 34 }, (_, index) => {
     const number = index + 101;
     const id = `route${number}`;
-    return [id, { file: `hoenn-route-${number}`, title: number === 102 ? 'Floresta Escura' : `Rota ${number}` }];
+    return [id, {
+      file: `hoenn-route-${number}`,
+      title: number === 102 ? 'Floresta Escura' : number === 107 ? 'Dewford Town' : `Rota ${number}`,
+    }];
   })),
 };
 
@@ -315,9 +324,7 @@ connect('route111', 'north', 'route112', 'south');
 connect('route112', 'east', 'route113', 'west');
 connect('route113', 'east', 'fallarbor', 'south');
 connect('route105', 'east', 'route106', 'west');
-connect('route106', 'east', 'dewford', 'west');
 connect('dewford', 'east', 'route107', 'west');
-connect('route107', 'east', 'route108', 'west');
 connect('route108', 'east', 'route109', 'west');
 
 const LOCAL_POKEMON_SPRITES = new Set([
@@ -477,6 +484,7 @@ class RouteScene extends Phaser.Scene {
   private pvpUi?: PvpUiController;
   private player!: Phaser.GameObjects.Container;
   private playerSprite!: Phaser.GameObjects.Sprite;
+  private playerLight?: Phaser.GameObjects.Image;
   private gridX = 10;
   private gridY = 11;
   private facingFrame = 0;
@@ -497,6 +505,8 @@ class RouteScene extends Phaser.Scene {
   private menuOpen = true;
   private gameDayStartedAt = 0;
   private gameClockTimer?: number;
+  private nextPollutionDamageAt = 0;
+  private pollutionDamagePending = false;
   private worldLightingTint = 0xffffff;
   private pokegramTab: 'global' | 'local' = 'global';
   private pokegramGroups: PokegramGroup[] = [];
@@ -541,6 +551,12 @@ class RouteScene extends Phaser.Scene {
   private pokeimoveisSelectedFurnitureId: string | null = null;
   private currentHouseFurniture: HouseFurniture[] = [];
   private pendingMessageConfirm?: () => void;
+  private pendingMessageChoices?: Array<{ label: string; onSelect: () => void }>;
+  private pendingMessageChoiceIndex = 0;
+  private pendingMessageChoiceButtons?: Array<{
+    container: Phaser.GameObjects.Container;
+    background: Phaser.GameObjects.Graphics;
+  }>;
   private interiorOrigin = { x: 0, y: 0 };
   private inventoryOpen = false;
   private storageOpen = false;
@@ -580,6 +596,7 @@ class RouteScene extends Phaser.Scene {
   private teamReorderNotice = '';
   private playerTeam: PlayerPokemon[] = [];
   private inventoryItems: InventoryItem[] = [];
+  private activeHudItemTimeout?: number;
   private hasChosenStarter = false;
   private starterPokemonName: string | null = null;
   private starterModalOpen = false;
@@ -637,6 +654,7 @@ class RouteScene extends Phaser.Scene {
   private mapLayers: Phaser.Tilemaps.TilemapLayer[] = [];
   private mapLayersByGroup: Record<string, Phaser.Tilemaps.TilemapLayer[]> = {};
   private collisionLayer!: Phaser.Tilemaps.TilemapLayer;
+  private dewfordDecorationCollisionTiles = new Set<string>();
   private grassLayer?: Phaser.Tilemaps.TilemapLayer;
   private tallGrassTiles = new Set<string>();
   private wildPokemon: Roamer[] = [];
@@ -652,6 +670,12 @@ class RouteScene extends Phaser.Scene {
 
   preload() {
     this.load.image('hoenn-overworld', '/assets/gracidea/tileset.png');
+    this.load.image('dewford-metal-floor', '/assets/gracidea/hoenn/dewford-metal-floor.png');
+    this.load.image('dewford-road-plate', '/assets/gracidea/hoenn/dewford-road-plate.png');
+    this.load.image('dewford-gym-exterior', '/assets/gyms/dewford-gym-exterior.png');
+    this.load.image('dewford-gym-interior', '/assets/gyms/dewford-gym-interior.png');
+    this.load.image('magnus-gym-leader', '/assets/characters/magnus-gym-leader.png');
+    this.load.image('dewford-city-decorations', '/assets/overworld/dewford-city-decorations.png');
     this.load.image('nurse-joy-source', '/assets/characters/nurse-joy-sheet.png');
     this.load.image('pokemart-floor-pokeball', itemSpriteUrl('Pokébola'));
     this.load.image('house-furniture-atlas', '/assets/housing/furniture-atlas.png');
@@ -662,15 +686,20 @@ class RouteScene extends Phaser.Scene {
     this.load.image('petalburg-gym-exterior', '/assets/gyms/petalburg-gym-exterior.png');
     this.load.image('lee-gym-leader', '/assets/characters/lee-gym-leader.png');
     this.load.image('flora-badge', '/assets/badges/flora-badge.png');
+    this.load.image('metal-badge', '/assets/badges/metal-badge.png');
     this.load.image('rustboro-gym-exterior', '/assets/gyms/rustboro-gym-exterior.png');
     this.load.image('vines-sheet', '/assets/overworld/vines-sheet.png');
     this.load.image('route116-helicopter', '/assets/overworld/helicopter-side.png');
     this.load.image('slateport-ferryman', '/assets/characters/slateport-ferryman.png');
+    this.load.image('route107-train', '/assets/overworld/route107-train.png');
+    this.load.image('route107-station', '/assets/overworld/route107-station.png');
+    this.load.image('route107-conductor', '/assets/characters/route107-conductor.png');
     this.load.image('rustboro-pokecenter-overgrown', '/assets/overworld/rustboro-pokecenter-overgrown.png');
     this.load.image('rustboro-pokemart-overgrown', '/assets/overworld/rustboro-pokemart-overgrown.png');
     this.load.image('yumi-gym-leader', '/assets/characters/yumi-gym-leader.jpg');
     this.load.image('yumi-vs-portrait', '/assets/characters/yumi-vs-portrait.jpg');
     this.load.image('professor-carlos-sheet', '/assets/characters/professor-carlos.png');
+    this.load.image('karl-npc', '/assets/characters/karl.png');
     for (const [id, location] of Object.entries(LOCATIONS)) {
       this.load.tilemapTiledJSON(`map-${id}`, `/assets/gracidea/hoenn/${location.file}.json`);
     }
@@ -761,6 +790,14 @@ class RouteScene extends Phaser.Scene {
         this.interact();
       });
       for (const key of ['LEFT', 'RIGHT', 'A', 'D']) this.input.keyboard.on(`keydown-${key}`, (event: KeyboardEvent) => {
+        if (this.pendingMessageChoices?.length && this.messageBox && !this.isTextEntry(event.target)) {
+          event.preventDefault();
+          const direction = key === 'LEFT' || key === 'A' ? -1 : 1;
+          this.pendingMessageChoiceIndex = (this.pendingMessageChoiceIndex + direction + this.pendingMessageChoices.length)
+            % this.pendingMessageChoices.length;
+          this.updateMessageChoiceButtons();
+          return;
+        }
         if (!this.healConfirmBox || this.isTextEntry(event.target)) return;
         this.healConfirmChoice = key === 'LEFT' || key === 'A' ? 'YES' : 'NO';
         this.updateHealConfirmVisual();
@@ -796,6 +833,8 @@ class RouteScene extends Phaser.Scene {
           this.messageBox.destroy(true);
           this.messageBox = undefined;
           this.pendingMessageConfirm = undefined;
+          this.pendingMessageChoices = undefined;
+          this.pendingMessageChoiceButtons = undefined;
           document.getElementById('game')?.classList.remove('has-message');
           return;
         }
@@ -813,7 +852,8 @@ class RouteScene extends Phaser.Scene {
       });
     }
     this.setOverworldCameraBounds();
-    this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+    if (this.location === 'route107') this.cameras.main.stopFollow();
+    else this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.refreshWildPokemon();
     this.spawnTrainers();
     this.multiplayerPollTimer = window.setInterval(() => void this.syncMultiplayerPresence(), 500);
@@ -1450,7 +1490,8 @@ class RouteScene extends Phaser.Scene {
       this.gridX * TILE + TILE / 2,
       (this.gridY + 1) * TILE,
     ).setDepth(4 + this.gridY / Math.max(1, this.mapHeight));
-    this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+      if (this.location === 'route107') this.cameras.main.stopFollow();
+      else this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.lastEncounter = this.time.now;
     this.clearWildPokemon();
     this.clearTrainers();
@@ -2506,6 +2547,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private createLocationMap(locationId: LocationId) {
+    this.dewfordDecorationCollisionTiles.clear();
     this.clearOnlineTrainers();
     for (const object of this.mapArt) object.destroy();
     this.mapArt = [];
@@ -2524,6 +2566,7 @@ class RouteScene extends Phaser.Scene {
     this.clearWildPokemon();
     this.clearTrainers();
     this.location = locationId;
+    this.playerLight?.setVisible(locationId === 'dewford' || locationId === 'route107');
     this.visitedLocations.add(locationId);
 
     const tilemap = this.make.tilemap({ key: `map-${locationId}` });
@@ -2542,7 +2585,9 @@ class RouteScene extends Phaser.Scene {
       if (!layer) continue;
       const offset = layerOffsets[layerGroup] ?? 0;
       layerOffsets[layerGroup] = offset + 0.01;
-      layer.setScale(MAP_SCALE).setDepth(layerDepths[layerGroup] + offset);
+      const dewfordLayerDepths: Record<string, number> = { '1': 4.1, '2': 4.2, '3': 4.3, '4': 6 };
+      const depth = locationId === 'dewford' ? dewfordLayerDepths[layerGroup] : layerDepths[layerGroup];
+      layer.setScale(MAP_SCALE).setDepth(depth + offset);
       this.mapLayers.push(layer);
       (this.mapLayersByGroup[layerGroup] ??= []).push(layer);
       if (layerGroup === '2' && !this.grassLayer
@@ -2571,6 +2616,7 @@ class RouteScene extends Phaser.Scene {
         const road = roadLayers.some((layer) => {
           const gid = layer.getTileAt(x, y)?.index ?? 0;
           return WALKABLE_PATH_TILE_GIDS.has(gid)
+            || (locationId === 'slateport' && SLATEPORT_WALKABLE_PATH_TILE_GIDS.has(gid))
             || (locationId === 'rustboro' && RUSTBORO_WALKABLE_PATH_TILE_GIDS.has(gid));
         });
         const objectGids = obstacleLayers.map((layer) => layer.getTileAt(x, y)?.index ?? 0);
@@ -2587,6 +2633,10 @@ class RouteScene extends Phaser.Scene {
         }
         if (road) this.collisionLayer.removeTileAt(x, y, true, false);
       }
+    }
+    if (locationId === 'slateport') {
+      // Keep the approach to the hangar doorway clear for the interaction trigger.
+      for (const x of [28, 29]) this.collisionLayer.removeTileAt(x, 13, true, false);
     }
     if (locationId === 'oldale') {
       const treeLayer = this.mapLayersByGroup['3']?.[0];
@@ -2653,6 +2703,8 @@ class RouteScene extends Phaser.Scene {
         layersByGroup: this.mapLayersByGroup,
         collisionLayer: this.collisionLayer,
         grassIndex: GRASS_INDEX,
+        skipOrganicBaseGround: locationId === 'dewford',
+        hideNaturalDecorations: locationId === 'dewford',
         extraDirtRects: locationId === 'oldale'
           ? [{ x: 8, y: this.mapHeight - 2, w: 3, h: 2 }]
           : locationId === 'route102'
@@ -2663,6 +2715,9 @@ class RouteScene extends Phaser.Scene {
                 ? [{ x: 12, y: 14, w: 5, h: 2 }, { x: 27, y: 16, w: 3, h: 3 }]
                 : undefined,
       });
+      // Keep partially built city art owned by the scene before custom Dewford
+      // decorations are added, so a failed map transition can clean it up.
+      this.mapArt = art;
       if (locationId === 'petalburg') {
         for (const group of ['3', '4']) {
           for (const layer of this.mapLayersByGroup[group] ?? []) {
@@ -2713,6 +2768,35 @@ class RouteScene extends Phaser.Scene {
         this.addRustboroPokemonCenter(art);
         this.addRustboroPokemart(art);
       }
+      if (locationId === 'dewford') {
+        // Optional city dressing must never cancel the route transition. Keep
+        // the Tiled town playable if a generated decoration texture fails.
+        for (const addDecoration of [
+          () => this.addDewfordMetalGround(art),
+          () => this.addDewfordGymExterior(art),
+          () => this.addDewfordRoads(art),
+          () => this.addDewfordIndustrialDecorations(art),
+          () => this.addKarlNpc(art),
+          () => this.addDewfordSmog(art),
+        ]) {
+          try {
+            addDecoration();
+          } catch (error) {
+            console.error('Falha ao carregar decoração de Dewford.', error);
+          }
+        }
+      }
+      if (locationId === 'route107') {
+        try {
+          // Remove stylized route water and beach overlays before laying the city floor.
+          for (const object of art) object.destroy();
+          art.length = 0;
+          this.addDewfordExtension(art);
+          this.addDewfordSmog(art, this.mapWidth, this.mapHeight);
+        } catch (error) {
+          console.error('Falha ao carregar a extensão urbana de Dewford.', error);
+        }
+      }
       this.mapArt = art;
       this.tallGrassTiles = tallGrassCells;
     }
@@ -2722,6 +2806,573 @@ class RouteScene extends Phaser.Scene {
     this.applyWorldTimeTint();
     this.updateLocationLabel();
     this.applyWorldTimeTint();
+  }
+
+  private addDewfordMetalGround(art: Phaser.GameObjects.GameObject[]) {
+    if (this.textures.exists('dewford-metal-floor')) {
+      const camera = this.cameras.main;
+      const standardZoom = Math.max(0.6, camera.width / VIEW_WIDTH * OVERWORLD_CAMERA_DISTANCE);
+      const worldWidth = this.mapWidth * TILE;
+      const sidePadding = Math.max(TILE, (camera.width / standardZoom - worldWidth) / 2 + TILE);
+      art.push(
+        this.add.tileSprite(
+          -sidePadding,
+          0,
+          worldWidth + sidePadding * 2,
+          this.mapHeight * TILE,
+          'dewford-metal-floor',
+        ).setOrigin(0, 0).setTileScale(0.5).setDepth(-1),
+      );
+    }
+
+    for (const layer of this.mapLayers) {
+      for (let y = 0; y < this.mapHeight; y++) {
+        for (let x = 0; x < this.mapWidth; x++) {
+          const gid = layer.getTileAt(x, y)?.index ?? 0;
+          if (gid === 4978 || gid === 4979) layer.removeTileAt(x, y, true, false);
+        }
+      }
+    }
+
+    const naturalAndBridgeGids = new Set<number>([
+      99, 100, 115, 212, 213, 216, 217, 218, 219, 220, 221,
+      228, 229, 315, 316, 325, 326, 329, 330, 331, 333,
+      342, 438, 439, 551, 552, 907, 1577, 1690, 1691,
+      4864, 4865, 5203, 5204,
+      144, 145, 146, 147, 148, 149, 257, 258, 259, 260, 261, 262,
+      370, 371, 372, 373, 374, 375, 483, 484, 485, 486, 487, 488, 489,
+    ]);
+    const removedCells = new Set<string>();
+    for (const group of ['1', '2', '3', '4']) {
+      for (const layer of this.mapLayersByGroup[group] ?? []) {
+        for (let y = 0; y < this.mapHeight; y++) {
+          for (let x = 0; x < this.mapWidth; x++) {
+            const gid = layer.getTileAt(x, y)?.index ?? 0;
+            if (!naturalAndBridgeGids.has(gid)) continue;
+            layer.removeTileAt(x, y, true, false);
+            removedCells.add(`${x},${y}`);
+          }
+        }
+      }
+    }
+    for (const cell of removedCells) {
+      const [x, y] = cell.split(',').map(Number);
+      this.collisionLayer.removeTileAt(x, y, true, false);
+    }
+    // The old wooden bridge occupied this 7-by-4 footprint, including blank bridge tiles.
+    for (let y = 14; y <= 17; y++) {
+      for (let x = 5; x <= 11; x++) this.collisionLayer.removeTileAt(x, y, true, false);
+    }
+
+    // Dewford's north edge is closed; the east connection to Route 107 stays open.
+    for (let x = 0; x < this.mapWidth; x++) this.collisionLayer.putTileAt(1, x, 0, false);
+
+  }
+
+  private addDewfordGymExterior(art: Phaser.GameObjects.GameObject[]) {
+    const left = 5;
+    const top = 13;
+    const right = 10;
+    const bottom = 17;
+    for (const group of ['1', '2', '3', '4']) {
+      for (const layer of this.mapLayersByGroup[group] ?? []) {
+        for (let y = top; y <= bottom; y++) {
+          for (let x = left; x <= right; x++) layer.removeTileAt(x, y, true, false);
+        }
+      }
+    }
+
+    if (!this.textures.exists('dewford-gym-exterior')) return;
+    const widthTiles = 8;
+    const heightTiles = widthTiles * 1024 / 1536;
+    const imageX = (8 - widthTiles * 0.503) * TILE;
+    const imageY = (15.23 - heightTiles * 0.485) * TILE;
+    const imageWidth = widthTiles * TILE;
+    const imageHeight = heightTiles * TILE;
+    const image = this.add.image(0, 0, 'dewford-gym-exterior')
+      .setOrigin(0)
+      .setDisplaySize(imageWidth, imageHeight)
+      .setPosition(imageX, imageY)
+      .setDepth(4 + (top + 4.5) / Math.max(1, this.mapHeight));
+    art.push(image);
+
+    // Remove the previous broad rectangle, then block only tiles touched by
+    // opaque pixels in the new sprite so the surrounding plaza stays walkable.
+    for (let y = 12; y <= 18; y++) {
+      for (let x = 4; x <= 12; x++) this.collisionLayer.removeTileAt(x, y, true, false);
+    }
+    const source = this.textures.get('dewford-gym-exterior').getSourceImage() as HTMLImageElement;
+    const alphaCanvas = document.createElement('canvas');
+    alphaCanvas.width = source.naturalWidth;
+    alphaCanvas.height = source.naturalHeight;
+    const context = alphaCanvas.getContext('2d', { willReadFrequently: true });
+    if (!context) return;
+    context.drawImage(source, 0, 0);
+    const alpha = context.getImageData(0, 0, alphaCanvas.width, alphaCanvas.height).data;
+    const firstX = Math.max(0, Math.floor(imageX / TILE));
+    const lastX = Math.min(this.mapWidth - 1, Math.ceil((imageX + imageWidth) / TILE) - 1);
+    const firstY = Math.max(0, Math.floor(imageY / TILE));
+    const lastY = Math.min(this.mapHeight - 1, Math.ceil((imageY + imageHeight) / TILE) - 1);
+    for (let y = firstY; y <= lastY; y++) {
+      for (let x = firstX; x <= lastX; x++) {
+        const sourceLeft = Math.max(0, Math.floor((x * TILE - imageX) / imageWidth * source.naturalWidth));
+        const sourceRight = Math.min(source.naturalWidth, Math.ceil(((x + 1) * TILE - imageX) / imageWidth * source.naturalWidth));
+        const sourceTop = Math.max(0, Math.floor((y * TILE - imageY) / imageHeight * source.naturalHeight));
+        const sourceBottom = Math.min(source.naturalHeight, Math.ceil(((y + 1) * TILE - imageY) / imageHeight * source.naturalHeight));
+        let touchesSprite = false;
+        for (let py = sourceTop; py < sourceBottom && !touchesSprite; py += 4) {
+          for (let px = sourceLeft; px < sourceRight; px += 4) {
+            if (alpha[(py * source.naturalWidth + px) * 4 + 3] >= 160) {
+              touchesSprite = true;
+              break;
+            }
+          }
+        }
+        if (touchesSprite) this.collisionLayer.putTileAt(1, x, y, false);
+      }
+    }
+  }
+
+  private addDewfordRoads(art: Phaser.GameObjects.GameObject[]) {
+    if (!this.textures.exists('dewford-road-plate')) return;
+    // Every plate is exactly 2x2 map tiles and snapped to the same grid so
+    // joins stay continuous at corners and branches.
+    for (let y = -2; y < this.mapHeight + 2; y += 2) {
+      for (let x = -4; x < this.mapWidth + 4; x += 2) {
+      art.push(
+        this.add.image(x * TILE, y * TILE, 'dewford-road-plate')
+          .setOrigin(0, 0)
+          .setDisplaySize(TILE * 2, TILE * 2)
+          .setDepth(3.6),
+      );
+      }
+    }
+  }
+
+  private addDewfordExtension(art: Phaser.GameObjects.GameObject[]) {
+    for (const layer of this.mapLayers) {
+      for (let y = 0; y < this.mapHeight; y++) for (let x = 0; x < this.mapWidth; x++) {
+        layer.removeTileAt(x, y, true, false);
+      }
+    }
+    for (let y = 0; y < this.mapHeight; y++) for (let x = 0; x < this.mapWidth; x++) {
+      this.collisionLayer.removeTileAt(x, y, true, false);
+    }
+    if (this.textures.exists('dewford-metal-floor')) {
+      art.push(this.add.tileSprite(0, 0, this.scale.width, this.scale.height, 'dewford-metal-floor')
+        .setOrigin(0, 0).setTileScale(0.5).setScrollFactor(0).setDepth(-2));
+      art.push(this.add.tileSprite(0, 0, this.mapWidth * TILE, this.mapHeight * TILE, 'dewford-metal-floor')
+        .setOrigin(0, 0).setTileScale(0.5).setDepth(-1));
+    }
+    this.addDewfordRoads(art);
+
+    const stationWidth = 18;
+    const stationHeight = stationWidth * 887 / 1774;
+    const stationCenterX = 14;
+    const stationTopY = 0.35;
+    if (this.textures.exists('route107-station')) {
+      art.push(this.add.image(stationCenterX * TILE, stationTopY * TILE, 'route107-station')
+        .setOrigin(0.5, 0).setDisplaySize(stationWidth * TILE, stationHeight * TILE)
+        .setDepth(3.8));
+      const stationSource = this.textures.get('route107-station').getSourceImage() as HTMLImageElement;
+      const maskCanvas = document.createElement('canvas');
+      maskCanvas.width = stationSource.naturalWidth || stationSource.width;
+      maskCanvas.height = stationSource.naturalHeight || stationSource.height;
+      const maskContext = maskCanvas.getContext('2d', { willReadFrequently: true });
+      maskContext?.drawImage(stationSource, 0, 0);
+      const stationAlpha = maskContext?.getImageData(0, 0, maskCanvas.width, maskCanvas.height).data;
+      const stationLeft = Math.floor(stationCenterX - stationWidth / 2);
+      const stationRight = Math.ceil(stationCenterX + stationWidth / 2) - 1;
+      const stationBottom = Math.ceil(stationTopY + stationHeight) - 1;
+      if (stationAlpha) {
+        const samplePoints = [0.2, 0.5, 0.8];
+        for (let y = 0; y <= stationBottom; y++) {
+          for (let x = stationLeft; x <= stationRight; x++) {
+            let opaqueSamples = 0;
+            for (const sampleY of samplePoints) for (const sampleX of samplePoints) {
+              const imageX = Math.floor((x + sampleX - (stationCenterX - stationWidth / 2)) / stationWidth * maskCanvas.width);
+              const imageY = Math.floor((y + sampleY - stationTopY) / stationHeight * maskCanvas.height);
+              if (imageX < 0 || imageX >= maskCanvas.width || imageY < 0 || imageY >= maskCanvas.height) continue;
+              if (stationAlpha[(imageY * maskCanvas.width + imageX) * 4 + 3] >= 64) opaqueSamples++;
+            }
+            if (opaqueSamples >= 3) this.collisionLayer.putTileAt(1, x, y, false);
+          }
+        }
+      }
+    }
+
+    const trainCenterX = this.mapWidth / 2;
+    const trainOffsetX = -18;
+    const trainWidth = 22;
+    const trainTexture = this.textures.get('route107-train')?.getSourceImage() as HTMLImageElement | undefined;
+    const trainHeight = trainTexture ? trainWidth * trainTexture.height / trainTexture.width : trainWidth / 5.6;
+    const trainBottomY = this.mapHeight - 2.0;
+    if (this.textures.exists('route107-train')) {
+      art.push(this.add.image((trainCenterX + trainOffsetX) * TILE, trainBottomY * TILE, 'route107-train')
+        .setOrigin(0.5, 1).setDisplaySize(trainWidth * TILE, trainHeight * TILE)
+        .setDepth(4.8));
+      for (let y = Math.floor(trainBottomY - trainHeight) + 2; y <= this.mapHeight - 3; y++) {
+        for (let x = Math.floor(trainCenterX + trainOffsetX - trainWidth / 2) + 1; x < Math.ceil(trainCenterX + trainOffsetX + trainWidth / 2); x++) {
+          if (x >= 45 && y >= this.mapHeight - 5) continue;
+          this.collisionLayer.putTileAt(1, x, y, false);
+        }
+      }
+    }
+    const conductorX = 21;
+    const conductorY = this.mapHeight - 7;
+    if (this.textures.exists('route107-conductor')) {
+      const footX = (conductorX + 0.5) * TILE;
+      const footY = (conductorY + 1) * TILE;
+      const depth = 6.2;
+      art.push(this.add.image((conductorX + 0.5) * TILE, (conductorY + 1) * TILE, 'route107-conductor')
+        .setOrigin(0.5, 1).setDisplaySize(TILE * 0.75, TILE * 1.2)
+        .setDepth(depth));
+      art.push(this.createNpcNameTag('Condutor', footX, footY, 1.2, depth));
+      this.collisionLayer.putTileAt(1, conductorX, conductorY, false);
+    }
+
+    const lampAssets = {
+      lampPost: { x: 174, y: 360, width: 78, height: 205 },
+      lampArm: { x: 282, y: 315, width: 104, height: 250 },
+      lampTriple: { x: 622, y: 310, width: 145, height: 260 },
+    } as const;
+    for (const [key, crop] of Object.entries(lampAssets)) {
+      this.createDewfordDecorationTexture(`dewford-decoration-${key}`, crop);
+    }
+    this.createDewfordLampGlowTexture();
+    this.createDewfordDecorationTexture('dewford-extension-barrier', {
+      x: 666, y: 93, width: 282, height: 174,
+    });
+    const northBarrierY = 1;
+    const southBarrierY = this.mapHeight - 2;
+    const eastBarrierX = this.mapWidth - 2;
+    for (let x = 0; x < this.mapWidth; x += 2) {
+      for (const y of [northBarrierY, southBarrierY]) {
+        art.push(this.add.image(x * TILE, (y + 0.5) * TILE, 'dewford-extension-barrier')
+          .setOrigin(0, 0.5).setDisplaySize(TILE * 2, TILE * 0.9).setDepth(5));
+        this.collisionLayer.putTileAt(1, x, y, false);
+        this.collisionLayer.putTileAt(1, Math.min(x + 1, this.mapWidth - 1), y, false);
+      }
+    }
+    for (let y = northBarrierY; y <= southBarrierY; y += 2) {
+      art.push(this.add.image((eastBarrierX + 0.5) * TILE, y * TILE, 'dewford-extension-barrier')
+        .setOrigin(0.5, 0).setDisplaySize(TILE * 0.9, TILE * 2).setDepth(5));
+      this.collisionLayer.putTileAt(1, eastBarrierX, y, false);
+      this.collisionLayer.putTileAt(1, eastBarrierX, Math.min(y + 1, southBarrierY), false);
+    }
+    const lampXs = [6, 15, 24, 33, 42, 51];
+    for (const [index, x] of lampXs.entries()) {
+      const y = index % 2 === 0 ? 4 : this.mapHeight - 5;
+      const lampKey = index % 2 === 0 ? 'lampTriple' : 'lampArm';
+      const cx = (x + 0.5) * TILE;
+      const footY = (y + 1) * TILE;
+      const lampHeight = 1.6 * TILE;
+      art.push(
+        this.add.image(cx, footY - lampHeight * 0.68, 'dewford-lamp-glow')
+          .setDisplaySize(3.4 * TILE, 3.4 * TILE).setAlpha(0.76)
+          .setBlendMode(Phaser.BlendModes.ADD).setDepth(2.2),
+        this.add.image(cx, footY, `dewford-decoration-${lampKey}`)
+          .setOrigin(0.5, 1).setDisplaySize(0.72 * TILE, lampHeight)
+          .setDepth(4 + y / this.mapHeight),
+      );
+      this.collisionLayer.putTileAt(1, x, y, false);
+    }
+  }
+
+  private addDewfordIndustrialDecorations(art: Phaser.GameObjects.GameObject[]) {
+    const assets = {
+      fenceRail: { x: 55, y: 92, width: 280, height: 175 },
+      fenceMesh: { x: 666, y: 93, width: 282, height: 174 },
+      fenceHazard: { x: 952, y: 93, width: 246, height: 174 },
+      lampPost: { x: 174, y: 360, width: 78, height: 205 },
+      lampArm: { x: 282, y: 315, width: 104, height: 250 },
+      lampTriple: { x: 622, y: 310, width: 145, height: 260 },
+      shrub: { x: 48, y: 707, width: 166, height: 192 },
+      treeGreen: { x: 644, y: 590, width: 181, height: 306 },
+      treePink: { x: 879, y: 628, width: 201, height: 275 },
+      treeGold: { x: 1092, y: 628, width: 205, height: 275 },
+      treePine: { x: 1307, y: 602, width: 184, height: 301 },
+    } as const;
+    for (const [key, crop] of Object.entries(assets)) {
+      this.createDewfordDecorationTexture(`dewford-decoration-${key}`, crop);
+    }
+
+    const fences = [
+      { key: 'fenceRail', x: 0.25, y: 4.4, width: 2.05, height: 1.28, blocks: [[0, 5], [1, 5]] },
+      { key: 'fenceMesh', x: 16.45, y: 18.1, width: 2.05, height: 1.27, blocks: [[16, 18], [17, 18]] },
+      { key: 'fenceHazard', x: 0.2, y: 16.75, width: 1.85, height: 1.3, blocks: [[0, 17], [1, 17]] },
+      { key: 'fenceMesh', x: 4.1, y: 3.8, width: 2.05, height: 1.27, blocks: [[4, 4], [5, 4]] },
+      { key: 'fenceRail', x: 13.6, y: 18.1, width: 2.05, height: 1.28, blocks: [[13, 19], [14, 19]] },
+    ];
+    for (const fence of fences) {
+      art.push(
+        this.add.image(fence.x * TILE, fence.y * TILE, `dewford-decoration-${fence.key}`)
+          .setOrigin(0)
+          .setDisplaySize(fence.width * TILE, fence.height * TILE)
+          .setDepth(3.2 + fence.y / this.mapHeight),
+      );
+      for (const [x, y] of fence.blocks) this.addDewfordDecorationCollision(x, y);
+    }
+
+    const trees = [
+      { key: 'treePink', x: 0.55, y: 2.6, width: 1.3, height: 2.05, block: [0, 3] },
+      { key: 'treePine', x: 18.1, y: 7.5, width: 2.05, height: 3.35, block: [18, 7] },
+      { key: 'treePink', x: 1.3, y: 18.7, width: 2.25, height: 3.08, block: [1, 18] },
+      { key: 'treeGold', x: 18.15, y: 3.1, width: 1.62, height: 2.18, block: [18, 4] },
+      { key: 'treeGold', x: 18.2, y: 18.5, width: 1.8, height: 2.35, block: [18, 18] },
+      { key: 'treePine', x: 14.7, y: 12.0, width: 1.7, height: 2.8, block: [15, 13] },
+      { key: 'treePink', x: 15.0, y: 3.4, width: 1.55, height: 2.25, block: [15, 5] },
+    ];
+    for (const tree of trees) {
+      art.push(
+        this.add.image((tree.x + 0.5) * TILE, (tree.y + 1) * TILE, `dewford-decoration-${tree.key}`)
+          .setOrigin(0.5, 1)
+          .setDisplaySize(tree.width * TILE, tree.height * TILE)
+          .setDepth(4 + tree.y / this.mapHeight),
+      );
+      this.addDewfordDecorationCollision(tree.block[0], tree.block[1]);
+    }
+
+    const lamps = [
+      { key: 'lampPost', x: 3.35, y: 10, width: 0.58, height: 1.55, radius: 3.5 },
+      { key: 'lampTriple', x: 13.8, y: 10, width: 0.88, height: 1.62, radius: 4.0 },
+      { key: 'lampArm', x: 18.25, y: 10, width: 0.72, height: 1.58, radius: 3.8 },
+      { key: 'lampPost', x: 3.2, y: 17, width: 0.58, height: 1.55, radius: 3.5 },
+      { key: 'lampTriple', x: 6.2, y: 8.4, width: 0.88, height: 1.62, radius: 4.0 },
+      { key: 'lampArm', x: 11.0, y: 11.0, width: 0.72, height: 1.58, radius: 3.8 },
+      { key: 'lampPost', x: 16.2, y: 14.0, width: 0.58, height: 1.55, radius: 3.5 },
+      { key: 'lampTriple', x: 2.2, y: 12.0, width: 0.88, height: 1.62, radius: 4.0 },
+    ];
+    this.createDewfordLampGlowTexture();
+    for (const lamp of lamps) {
+      const centerX = (lamp.x + 0.5) * TILE;
+      const footY = (lamp.y + 1) * TILE;
+      const bulbY = footY - lamp.height * TILE * 0.68;
+      art.push(
+        this.add.image(centerX, bulbY, 'dewford-lamp-glow')
+          .setDisplaySize(lamp.radius * TILE, lamp.radius * TILE)
+          .setAlpha(0.82)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(2.2),
+        this.add.image(centerX, footY, `dewford-decoration-${lamp.key}`)
+          .setOrigin(0.5, 1)
+          .setDisplaySize(lamp.width * TILE, lamp.height * TILE)
+          .setDepth(4 + lamp.y / this.mapHeight),
+      );
+      this.addDewfordDecorationCollision(Math.floor(lamp.x), lamp.y);
+    }
+
+    const shrubs = [
+      { x: 4.3, y: 7.7, width: 1.8, height: 1.45 },
+      { x: 14.2, y: 11.0, width: 1.9, height: 1.5 },
+      { x: 2.0, y: 3.1, width: 0.85, height: 0.78 },
+      { x: 16.8, y: 4.3, width: 1.22, height: 1.05 },
+      { x: 2.15, y: 14.4, width: 1.3, height: 1.1 },
+      { x: 6.0, y: 3.1, width: 1.15, height: 0.95 },
+      { x: 12.2, y: 5.0, width: 1.35, height: 1.05 },
+      { x: 16.4, y: 10.5, width: 1.4, height: 1.1 },
+      { x: 5.0, y: 18.3, width: 1.25, height: 1.0 },
+      { x: 13.0, y: 8.2, width: 1.3, height: 1.05 },
+    ];
+    for (const shrub of shrubs) {
+      art.push(
+        this.add.image(shrub.x * TILE, (shrub.y + 1) * TILE, 'dewford-decoration-shrub')
+          .setOrigin(0, 1)
+          .setDisplaySize(shrub.width * TILE, shrub.height * TILE)
+          .setDepth(4 + shrub.y / this.mapHeight),
+      );
+      this.addDewfordDecorationCollision(Math.floor(shrub.x), shrub.y);
+    }
+
+    // Soft spill light makes nearby houses, the gym and tree canopies catch
+    // the warm glow without washing out the darker metal town palette.
+    const ambientLights = [
+      { x: 4.2, y: 2.9, radius: 4.2, alpha: 0.38 },
+      { x: 9.0, y: 8.2, radius: 4.2, alpha: 0.38 },
+      { x: 16.2, y: 14.8, radius: 4.2, alpha: 0.4 },
+      { x: 8.0, y: 16.3, radius: 4.7, alpha: 0.4 },
+      { x: 1.2, y: 8.0, radius: 3.3, alpha: 0.32 },
+      { x: 18.3, y: 8.3, radius: 3.3, alpha: 0.32 },
+      { x: 1.0, y: 19.0, radius: 3.2, alpha: 0.32 },
+      { x: 18.4, y: 19.0, radius: 3.2, alpha: 0.32 },
+    ];
+    for (const light of ambientLights) {
+      art.push(
+        this.add.image(light.x * TILE, light.y * TILE, 'dewford-lamp-glow')
+          .setDisplaySize(light.radius * TILE, light.radius * TILE)
+          .setAlpha(light.alpha)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(5.15),
+      );
+    }
+  }
+
+  private addKarlNpc(art: Phaser.GameObjects.GameObject[]) {
+    const textureKey = 'karl-npc';
+    if (!this.textures.exists(textureKey)) return;
+    const spot = { x: 5, y: 10 };
+    const footX = (spot.x + 0.5) * TILE;
+    const footY = (spot.y + 1) * TILE;
+    const depth = 4 + spot.y / this.mapHeight;
+    art.push(this.add.image((spot.x + 0.5) * TILE, (spot.y + 1) * TILE, 'karl-npc')
+      .setOrigin(0.5, 1).setDisplaySize(TILE * 0.9, TILE * 1.35)
+      .setDepth(depth));
+    art.push(this.createNpcNameTag('Karl', footX, footY, 1.35, depth));
+    this.collisionLayer.putTileAt(1, spot.x, spot.y, false);
+  }
+
+  private addDewfordDecorationCollision(x: number, y: number) {
+    this.collisionLayer.putTileAt(1, x, y, false);
+    this.dewfordDecorationCollisionTiles.add(`${x},${y}`);
+  }
+
+  private addDewfordSmog(art: Phaser.GameObjects.GameObject[], gridWidth = 20, gridHeight = 20) {
+    const textureKey = 'dewford-smog-cloud-v2';
+    if (!this.textures.exists(textureKey)) {
+      const texture = this.textures.createCanvas(textureKey, 256, 144);
+      if (!texture) return;
+      const context = texture.getContext();
+      context.beginPath();
+      context.moveTo(27, 112);
+      context.bezierCurveTo(12, 108, 10, 91, 20, 81);
+      context.bezierCurveTo(26, 73, 36, 71, 46, 73);
+      context.bezierCurveTo(42, 54, 57, 38, 77, 40);
+      context.bezierCurveTo(87, 17, 119, 14, 137, 31);
+      context.bezierCurveTo(148, 7, 184, 7, 196, 34);
+      context.bezierCurveTo(220, 29, 240, 47, 237, 69);
+      context.bezierCurveTo(260, 76, 261, 104, 241, 113);
+      context.bezierCurveTo(224, 121, 57, 122, 27, 112);
+      context.closePath();
+      context.fillStyle = 'rgba(103, 108, 114, 0.94)';
+      context.strokeStyle = 'rgba(16, 19, 23, 0.96)';
+      context.lineWidth = 9;
+      context.lineJoin = 'round';
+      context.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      context.shadowBlur = 8;
+      context.fill();
+      context.stroke();
+      context.shadowBlur = 0;
+      context.beginPath();
+      context.moveTo(47, 91);
+      context.bezierCurveTo(83, 79, 115, 86, 144, 73);
+      context.bezierCurveTo(170, 62, 197, 70, 222, 61);
+      context.strokeStyle = 'rgba(157, 161, 165, 0.48)';
+      context.lineWidth = 6;
+      context.lineCap = 'round';
+      context.stroke();
+      texture.refresh();
+    }
+
+    const wisps = [
+      { x: 0.7, y: 1.1, width: 3.1, height: 1.7, alpha: 0.78, drift: 0.7, duration: 10500 },
+      { x: 5.0, y: 2.2, width: 3.4, height: 1.8, alpha: 0.72, drift: -0.6, duration: 13000 },
+      { x: 10.0, y: 1.0, width: 3.5, height: 1.9, alpha: 0.76, drift: 0.6, duration: 11800 },
+      { x: 15.7, y: 1.8, width: 3.4, height: 1.8, alpha: 0.74, drift: -0.7, duration: 14200 },
+      { x: 17.0, y: 5.0, width: 3.0, height: 1.7, alpha: 0.78, drift: -0.6, duration: 11200 },
+      { x: 12.6, y: 6.3, width: 3.3, height: 1.8, alpha: 0.72, drift: 0.7, duration: 13700 },
+      { x: 7.0, y: 5.0, width: 3.1, height: 1.7, alpha: 0.76, drift: -0.6, duration: 12500 },
+      { x: 1.5, y: 6.0, width: 3.2, height: 1.8, alpha: 0.72, drift: 0.7, duration: 14900 },
+      { x: 0.8, y: 10.1, width: 3.0, height: 1.7, alpha: 0.78, drift: 0.6, duration: 12100 },
+      { x: 5.0, y: 9.0, width: 3.4, height: 1.9, alpha: 0.72, drift: -0.7, duration: 11600 },
+      { x: 10.3, y: 10.4, width: 3.1, height: 1.7, alpha: 0.76, drift: 0.6, duration: 13400 },
+      { x: 16.0, y: 9.0, width: 3.4, height: 1.8, alpha: 0.74, drift: -0.6, duration: 12800 },
+      { x: 17.1, y: 14.2, width: 3.0, height: 1.7, alpha: 0.78, drift: -0.7, duration: 10900 },
+      { x: 12.0, y: 15.1, width: 3.3, height: 1.8, alpha: 0.72, drift: 0.6, duration: 14500 },
+      { x: 6.0, y: 14.0, width: 3.2, height: 1.8, alpha: 0.76, drift: -0.6, duration: 12200 },
+      { x: 0.7, y: 17.3, width: 3.0, height: 1.7, alpha: 0.72, drift: 0.7, duration: 13900 },
+      { x: 5.2, y: 18.1, width: 3.4, height: 1.8, alpha: 0.76, drift: -0.6, duration: 13100 },
+      { x: 10.4, y: 17.4, width: 3.2, height: 1.7, alpha: 0.74, drift: 0.7, duration: 12600 },
+      { x: 16.1, y: 18.0, width: 3.1, height: 1.7, alpha: 0.78, drift: -0.6, duration: 14300 },
+      { x: 3.0, y: 3.7, width: 5.1, height: 2.8, alpha: 0.68, drift: 0.8, duration: 15600 },
+      { x: 12.8, y: 8.0, width: 5.4, height: 2.9, alpha: 0.66, drift: -0.8, duration: 16200 },
+      { x: 6.8, y: 11.8, width: 5.2, height: 2.8, alpha: 0.68, drift: 0.7, duration: 15100 },
+      { x: 14.0, y: 15.7, width: 5.3, height: 2.9, alpha: 0.66, drift: -0.7, duration: 15900 },
+    ];
+    const scaleY = gridHeight / 20;
+    const expandedWisps = gridWidth > 20
+      ? Array.from({ length: Math.ceil(gridWidth / 20) }, (_, section) => wisps.map((wisp) => ({ ...wisp, x: wisp.x + section * 20 }))).flat()
+      : wisps;
+    for (const wisp of expandedWisps) {
+      if (wisp.x > gridWidth - 1) continue;
+      const cloud = this.add.image(wisp.x * TILE, wisp.y * scaleY * TILE, textureKey)
+        .setDisplaySize(wisp.width * TILE, wisp.height * scaleY * TILE)
+        .setAlpha(wisp.alpha)
+        .setDepth(5.25);
+      art.push(cloud);
+      this.tweens.add({
+        targets: cloud,
+        x: cloud.x + wisp.drift * TILE,
+        y: cloud.y - 0.35 * TILE,
+        alpha: wisp.alpha * 0.72,
+        duration: wisp.duration,
+        ease: 'Sine.InOut',
+        yoyo: true,
+        repeat: -1,
+      });
+    }
+  }
+
+  private createDewfordDecorationTexture(
+    key: string,
+    crop: { x: number; y: number; width: number; height: number },
+  ) {
+    if (this.textures.exists(key)) return;
+    const source = this.textures.get('dewford-city-decorations').getSourceImage() as HTMLImageElement;
+    const texture = this.textures.createCanvas(key, crop.width, crop.height);
+    if (!texture) return;
+    const context = texture.getContext();
+    context.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, crop.width, crop.height);
+    const pixels = context.getImageData(0, 0, crop.width, crop.height);
+    const { data } = pixels;
+    const foreground = new Uint8Array(crop.width * crop.height);
+    for (let i = 0; i < foreground.length; i++) {
+      const offset = i * 4;
+      const red = data[offset], green = data[offset + 1], blue = data[offset + 2];
+      const high = Math.max(red, green, blue);
+      const low = Math.min(red, green, blue);
+      if (data[offset + 3] > 90 && (high >= 82 || (high >= 55 && high - low >= 36))) foreground[i] = 1;
+    }
+    const horizontal = new Uint8Array(foreground.length);
+    const expanded = new Uint8Array(foreground.length);
+    const radius = 4;
+    for (let y = 0; y < crop.height; y++) {
+      for (let x = 0; x < crop.width; x++) {
+        let keep = false;
+        for (let dx = -radius; dx <= radius && !keep; dx++) {
+          const sampleX = x + dx;
+          if (sampleX >= 0 && sampleX < crop.width && foreground[y * crop.width + sampleX]) keep = true;
+        }
+        if (keep) horizontal[y * crop.width + x] = 1;
+      }
+    }
+    for (let y = 0; y < crop.height; y++) {
+      for (let x = 0; x < crop.width; x++) {
+        let keep = false;
+        for (let dy = -radius; dy <= radius && !keep; dy++) {
+          const sampleY = y + dy;
+          if (sampleY >= 0 && sampleY < crop.height && horizontal[sampleY * crop.width + x]) keep = true;
+        }
+        if (keep) expanded[y * crop.width + x] = 1;
+        else data[(y * crop.width + x) * 4 + 3] = 0;
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+    texture.refresh();
+  }
+
+  private createDewfordLampGlowTexture() {
+    if (this.textures.exists('dewford-lamp-glow')) return;
+    const texture = this.textures.createCanvas('dewford-lamp-glow', 128, 128);
+    if (!texture) return;
+    const context = texture.getContext();
+    const glow = context.createRadialGradient(64, 64, 3, 64, 64, 64);
+    glow.addColorStop(0, 'rgba(255, 238, 176, 0.95)');
+    glow.addColorStop(0.2, 'rgba(255, 211, 116, 0.72)');
+    glow.addColorStop(0.55, 'rgba(255, 178, 74, 0.28)');
+    glow.addColorStop(1, 'rgba(255, 156, 55, 0)');
+    context.fillStyle = glow;
+    context.fillRect(0, 0, 128, 128);
+    texture.refresh();
   }
 
   private addRoute116Helicopter(art: Phaser.GameObjects.GameObject[]) {
@@ -2766,7 +3417,6 @@ class RouteScene extends Phaser.Scene {
   private ferryNpcSpot(location: LocationId = this.location) {
     if (location === 'route116') return { manX: 51, manY: 12 };
     if (location === 'mauville') return { manX: 15, manY: 14 };
-    if (location === 'slateport') return { manX: 31, manY: 11 };
     return undefined;
   }
 
@@ -2775,11 +3425,13 @@ class RouteScene extends Phaser.Scene {
     if (!spot || !this.textures.exists('slateport-ferryman')) return;
     const manX = (spot.manX + 0.5) * TILE;
     const manY = (spot.manY + 1) * TILE;
+    const depth = 4 + spot.manY / Math.max(1, this.mapHeight);
     art.push(
       this.add.image(manX, manY, 'slateport-ferryman')
         .setOrigin(0.5, 1)
         .setDisplaySize(TILE * 0.8, TILE * 1.25)
-        .setDepth(4 + spot.manY / Math.max(1, this.mapHeight)),
+        .setDepth(depth),
+      this.createNpcNameTag('Piloto', manX, manY, 1.25, depth),
     );
     // Keep collision only on the ferryman's feet tile.
     this.collisionLayer.putTileAt(1, spot.manX, spot.manY, false);
@@ -2791,6 +3443,92 @@ class RouteScene extends Phaser.Scene {
     const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
     const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
     return frontX === spot.manX && frontY === spot.manY;
+  }
+
+  private isFacingSlateportHangarDoor() {
+    if (this.location !== 'slateport') return false;
+    const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
+    const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
+    return frontY === 12 && (frontX === 28 || frontX === 29);
+  }
+
+  private isFacingRoute107Conductor() {
+    if (this.location !== 'route107') return false;
+    const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
+    const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
+    return frontX === 21 && frontY === this.mapHeight - 7;
+  }
+
+  private speakWithRoute107Conductor() {
+    if (!this.earnedBadges.has('Engrenagem')) {
+      this.showMessage('MAQUINISTA', 'Derrote Magnus no Ginásio de Dewford primeiro. Depois, posso levar você para Slateport City.');
+      return;
+    }
+    this.showMessage('MAQUINISTA', 'Muito bem, garoto! Você derrotou Magnus. Se quiser prosseguir, basta pagar ₽ 500 pela passagem.', {
+      prompt: 'ESPAÇO · PAGAR ₽ 500 E IR PARA SLATEPORT CITY ›',
+      titleColor: '#f2d18a',
+      borderColor: 0xf2d18a,
+      onConfirm: () => { void this.takeRoute107Train(); },
+    });
+  }
+
+  private async takeRoute107Train() {
+    if (this.changingMap) return;
+    if (!this.account && this.money < 500) {
+      this.showMessage('PASSAGEM DE TREM', 'Você precisa de ₽ 500 para pagar a passagem.');
+      return;
+    }
+    this.changingMap = true;
+    const hud = document.getElementById('game-hud');
+    if (hud) hud.inert = true;
+    this.stopPlayer();
+    try {
+      if (this.account) {
+        const result = await authApi.payTravelFare(500);
+        this.money = result.money;
+        this.account = { ...this.account, money: result.money };
+        this.loadMoney();
+        this.updateAccountControls();
+      } else {
+        this.money -= 500;
+        this.loadMoney();
+      }
+    } catch (error) {
+      this.changingMap = false;
+      if (hud) hud.inert = false;
+      this.showMessage('VIAGEM NÃO REALIZADA', error instanceof Error ? error.message : 'Não foi possível pagar a passagem.');
+      return;
+    }
+    await this.playTrainTravelLoading('SLATEPORT CITY');
+    this.changingMap = false;
+    if (hud) hud.inert = false;
+    this.changeLocation('slateport', 'south', 16, 40, { x: 28, y: 16 });
+  }
+
+  private isFacingKarl() {
+    if (this.location !== 'dewford') return false;
+    const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
+    const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
+    return frontX === 5 && frontY === 10;
+  }
+
+  private async speakWithKarl() {
+    const hasMask = this.inventoryItems.some((item) => item.name === 'Máscara de Poluição' && item.quantity > 0);
+    if (hasMask) {
+      this.showMessage('KARL', 'Opa, você já está com sua máscara. Use-a sempre que andar por Dewford!');
+      return;
+    }
+    this.showMessage('KARL', 'O que você está fazendo aqui sem máscara?! Dewford antes era uma cidade praiana, mas, graças a Registeel, a cidade inteira ficou feita de aço e poluição. Ande, tome esta máscara. Você e seus Pokémon vão ficar fracos se ficarem expostos a isso!', {
+      onConfirm: () => {
+        void battleApi.receivePollutionMask().then((item) => {
+          const existing = this.inventoryItems.findIndex((entry) => entry.name === item.name);
+          if (existing >= 0) this.inventoryItems[existing] = item;
+          else this.inventoryItems.push(item);
+          this.showMessage('KARL', 'Pronto! A Máscara de Poluição foi adicionada à sua mochila.');
+          this.renderInventoryTab();
+        }).catch((error) => this.showMessage('KARL', error instanceof Error ? error.message : 'Não consegui entregar a máscara. Tente falar comigo de novo.'));
+      },
+    });
   }
 
   private speakWithFerryPilot() {
@@ -2808,9 +3546,7 @@ class RouteScene extends Phaser.Scene {
       'VELHO DO HELICÓPTERO',
       outbound
         ? 'Olá, jovem! Você conseguiu derrotar meu filho? Muito bem! Se quiser prosseguir, por ₽ 350 eu levo você para Dewford Town.'
-        : this.location === 'slateport'
-          ? 'Olá, jovem! Quer viajar para Rustboro? Por ₽ 350, eu levo você de volta no helicóptero.'
-          : 'Olá, jovem! Quer voltar para Rustboro? Por ₽ 350, eu levo você de volta no helicóptero.',
+        : 'Olá, jovem! Quer voltar para Rustboro? Por ₽ 350, eu levo você de volta no helicóptero.',
       {
         prompt: `ESPAÇO · PAGAR ₽ 350 E IR PARA ${destinationName.toUpperCase()} ›`,
         titleColor: '#f2d18a',
@@ -2820,10 +3556,26 @@ class RouteScene extends Phaser.Scene {
     );
   }
 
+  private openSlateportFlightMenu() {
+    const destinations: Array<{ location: LocationId; x: number; y: number }> = [
+      { location: 'petalburg', x: 1, y: 12 },
+      { location: 'rustboro', x: 35, y: 30 },
+      { location: 'dewford', x: 1, y: 12 },
+    ];
+    this.showMessage('HANGAR DE SLATEPORT', 'Cada voo custa ₽ 350. Clique na cidade desejada ou use ←/→ e Espaço.', {
+      choices: destinations.map(({ location, x, y }) => ({
+        label: LOCATIONS[location].title.toUpperCase(),
+        onSelect: () => { void this.takeFerry(location, x, y); },
+      })),
+      titleColor: '#f2d18a',
+      borderColor: 0xf2d18a,
+    });
+  }
+
   private async takeFerry(destination: LocationId, arrivalX: number, arrivalY: number) {
     if (this.changingMap) return;
     if (!this.account && this.money < 350) {
-      this.showMessage('VIAGEM DE PELIPPER', 'Você precisa de ₽ 350 para pagar a viagem.');
+      this.showMessage('VIAGEM DE HELICÓPTERO', 'Você precisa de ₽ 350 para pagar a viagem.');
       return;
     }
     this.changingMap = true;
@@ -2848,13 +3600,168 @@ class RouteScene extends Phaser.Scene {
       return;
     }
 
-    const destinationLabel = destination === 'dewford'
-      ? 'DEWFORD TOWN'
-      : destination === 'mauville' ? 'MAUVILLE CITY' : 'RUSTBORO CITY';
+    const destinationLabel = LOCATIONS[destination].title.toUpperCase();
     await this.playFerryLoading(destinationLabel);
     this.changingMap = false;
     if (hud) hud.inert = false;
     this.changeLocation(destination, 'west', arrivalY, 1, { x: arrivalX, y: arrivalY });
+  }
+
+  private playTrainTravelLoading(destination: string) {
+    const overlay = document.createElement('section');
+    overlay.className = 'train-travel';
+    overlay.setAttribute('role', 'status');
+    overlay.setAttribute('aria-live', 'polite');
+    overlay.innerHTML = `
+      <canvas class="train-travel__canvas" aria-hidden="true"></canvas>
+      <div class="train-travel__train-wrap" aria-hidden="true">
+        <img class="train-travel__train" src="/assets/overworld/route107-train.png" alt="" />
+      </div>
+      <div class="train-travel__bar train-travel__top">
+        <small>PRÓXIMA PARADA</small><strong></strong>
+      </div>
+      <div class="train-travel__bar train-travel__bottom">
+        <div class="train-travel__meter"><span></span></div>
+        <div class="train-travel__status"><span>O trem está saindo da estação...</span><b>0%</b></div>
+      </div>
+      <div class="train-travel__fade" aria-hidden="true"></div>
+    `;
+    const heading = overlay.querySelector<HTMLElement>('.train-travel__top strong')!;
+    heading.textContent = destination;
+    document.body.append(overlay);
+
+    const canvas = overlay.querySelector<HTMLCanvasElement>('.train-travel__canvas')!;
+    canvas.width = 320;
+    canvas.height = 180;
+    const context = canvas.getContext('2d');
+    const fill = overlay.querySelector<HTMLElement>('.train-travel__meter span')!;
+    const percent = overlay.querySelector<HTMLElement>('.train-travel__status b')!;
+    const status = overlay.querySelector<HTMLElement>('.train-travel__status span')!;
+    const train = overlay.querySelector<HTMLElement>('.train-travel__train-wrap')!;
+    void overlay.offsetWidth;
+    overlay.classList.add('train-travel--run');
+
+    const start = performance.now();
+    const duration = 6000;
+    let last = start;
+    let scroll = 0;
+    let speed = 0;
+    let departed = false;
+    const hash = (n: number) => {
+      const value = Math.sin(n * 127.1) * 43758.5453;
+      return value - Math.floor(value);
+    };
+    const ridge = (x: number, seed: number) => Math.sin(x * 0.021 + seed) * 0.5
+      + Math.sin(x * 0.047 + seed * 2.3) * 0.3 + Math.sin(x * 0.11 + seed * 0.7) * 0.2;
+    const mix = (from: number[], to: number[], amount: number) => from.map((value, index) => value + (to[index] - value) * amount);
+    const rgb = (values: number[]) => `rgb(${values.map(Math.round).join(',')})`;
+
+    const draw = (progress: number, seconds: number) => {
+      if (!context) return;
+      const sky = mix([38, 45, 86], [102, 177, 222], progress);
+      const horizon = mix([244, 151, 113], [221, 238, 231], progress);
+      const gradient = context.createLinearGradient(0, 0, 0, 125);
+      gradient.addColorStop(0, rgb(sky));
+      gradient.addColorStop(1, rgb(horizon));
+      context.fillStyle = gradient;
+      context.fillRect(0, 0, 320, 180);
+
+      if (progress < 0.45) {
+        for (let i = 0; i < 32; i++) {
+          context.fillStyle = `rgba(255,245,210,${0.7 - progress})`;
+          context.fillRect(hash(i) * 320 | 0, hash(i + 80) * 82 | 0, 1, 1);
+        }
+      }
+      const sunX = 259 - progress * 24;
+      context.fillStyle = '#ffe1a1';
+      context.beginPath();
+      context.arc(sunX, 49, 9, 0, Math.PI * 2);
+      context.fill();
+
+      const drawLand = (parallax: number, base: number, amplitude: number, color: string, topColor: string, seed: number, trees = false) => {
+        for (let x = 0; x < 320; x++) {
+          const worldX = x + scroll * parallax;
+          const y = base - (ridge(worldX, seed) * 0.5 + 0.5) * amplitude;
+          context.fillStyle = color;
+          context.fillRect(x, y, 1, 180 - y);
+          context.fillStyle = topColor;
+          context.fillRect(x, y, 1, 2);
+          if (trees) {
+            const tree = Math.floor(worldX / 8);
+            const distance = worldX - (tree * 8 + 4);
+            if (hash(tree + seed) > 0.38 && Math.abs(distance) < 3) {
+              const height = (5 + hash(tree * 2) * 9) * (1 - Math.abs(distance) / 3.4) | 0;
+              context.fillStyle = '#28543e';
+              context.fillRect(x, y - height, 1, height);
+            }
+          }
+        }
+      };
+      drawLand(0.12, 111, 28, '#536f82', '#8093a0', 1);
+      drawLand(0.34, 132, 24, '#427a55', '#72a967', 5, true);
+      drawLand(0.82, 150, 20, '#28563b', '#4f8a4b', 9, true);
+
+      // Track sleepers slide faster than the distant hills to sell the train's speed.
+      context.fillStyle = '#403d48';
+      context.fillRect(0, 150, 320, 30);
+      context.fillStyle = '#9a8e9b';
+      context.fillRect(0, 151, 320, 3);
+      context.fillStyle = '#66616e';
+      context.fillRect(0, 160, 320, 4);
+      context.fillRect(0, 174, 320, 4);
+      context.fillStyle = '#282832';
+      for (let x = -16; x < 336; x += 18) {
+        const sleeperX = ((x - scroll * 2.8) % 18 + 18) % 18;
+        context.fillRect(sleeperX, 155, 8, 20);
+      }
+
+      // Fast light streaks and small dust pixels make the moving landscape read clearly.
+      context.fillStyle = 'rgba(255,232,170,.75)';
+      for (let i = 0; i < 8; i++) {
+        const x = ((hash(i + 30) * 360 - scroll * (1.5 + hash(i) * 0.8)) % 360 + 360) % 360;
+        context.fillRect(x | 0, 70 + hash(i + 20) * 67 | 0, 20 + hash(i) * 24 | 0, 1);
+      }
+      context.fillStyle = 'rgba(255,255,255,.24)';
+      for (let i = 0; i < 7; i++) {
+        const x = ((hash(i + 90) * 320 - scroll * 3.2) % 320 + 320) % 320;
+        context.fillRect(x | 0, 115 + hash(i + 20) * 28 | 0, 12, 1);
+      }
+      void seconds;
+    };
+
+    return new Promise<void>((resolve) => {
+      const finish = () => {
+        overlay.remove();
+        resolve();
+      };
+      const tick = (now: number) => {
+        if (!overlay.isConnected) { resolve(); return; }
+        const delta = Math.min(0.05, (now - last) / 1000 || 0);
+        const elapsed = now - start;
+        const progress = Math.min(1, elapsed / duration);
+        last = now;
+        speed += ((progress > 0.78 ? 430 : 115) - speed) * Math.min(1, delta * 1.8);
+        scroll += speed * delta;
+        draw(progress, elapsed / 1000);
+        fill.style.width = `${Math.floor(progress * 100)}%`;
+        percent.textContent = `${Math.floor(progress * 100)}%`;
+        status.textContent = progress < 0.2
+          ? 'O trem está saindo da estação...'
+          : progress < 0.78 ? 'Viajando pelos trilhos de Hoenn...'
+            : `Chegando a ${destination}...`;
+        if (progress > 0.78 && !departed) {
+          departed = true;
+          train.classList.add('train-travel__train-wrap--depart');
+        }
+        if (progress < 1) {
+          requestAnimationFrame(tick);
+          return;
+        }
+        overlay.classList.add('train-travel--arriving');
+        window.setTimeout(finish, 500);
+      };
+      requestAnimationFrame(tick);
+    });
   }
 
   private playFerryLoading(destination: string) {
@@ -3238,7 +4145,12 @@ class RouteScene extends Phaser.Scene {
       for (let x = 2; x < this.mapWidth - 2; x++) {
         // Reserve the sprite's transparent margins too, so added trees cannot cover its sign or roof.
         const overlapsGymSprite = x <= 17 && x + 1 >= 5 && y <= 15 && y + 1 >= 6;
-        if (overlapsGymSprite) continue;
+        // Large tree canopies extend well past their 2x2 trunk tiles. Reserve
+        // the full roof and a small margin so trees and props stay behind and
+        // to the sides of both replacement building sprites.
+        const overlapsPokemonCenterSprite = x <= 21 && x + 1 >= 12 && y <= 42 && y + 1 >= 31;
+        const overlapsPokemartSprite = x <= 21 && x + 1 >= 12 && y <= 48 && y + 1 >= 39;
+        if (overlapsGymSprite || overlapsPokemonCenterSprite || overlapsPokemartSprite) continue;
         let occupied = false;
         for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
           if (this.collisionLayer.getTileAt(x + dx, y + dy)?.index) occupied = true;
@@ -3308,14 +4220,29 @@ class RouteScene extends Phaser.Scene {
   }
 
   private addRustboroPokemonCenter(art: Phaser.GameObjects.GameObject[]) {
-    // Clear the old 4x4 facade so its tiles do not show around the replacement art.
-    for (const layer of [...(this.mapLayersByGroup['3'] ?? []), ...(this.mapLayersByGroup['4'] ?? [])]) {
+    // Remove the two map-layer planters that were drawn over the Center roof.
+    const objectLayers = [...(this.mapLayersByGroup['3'] ?? []), ...(this.mapLayersByGroup['4'] ?? [])];
+    for (const layer of objectLayers) {
+      for (const x of [19, 22, 23, 26]) {
+        for (const y of [35, 36, 37, 38]) layer.removeTileAt(x, y, true, false);
+      }
+    }
+    for (const x of [19, 22, 23, 26]) {
+      for (const y of [36, 38]) this.collisionLayer.removeTileAt(x, y, true, false);
+    }
+
+    // Clear the old facade and nearby object tiles hidden by the replacement art.
+    for (const layer of objectLayers) {
       for (let y = 35; y <= 38; y++) {
-        for (let x = 15; x <= 18; x++) layer.removeTileAt(x, y, true, false);
+        for (let x = 15; x <= 19; x++) layer.removeTileAt(x, y, true, false);
       }
     }
     for (let y = 35; y <= 38; y++) {
       for (let x = 15; x <= 18; x++) this.collisionLayer.putTileAt(1, x, y, false);
+    }
+    // Leave a two-tile clear approach and return spot directly in front of the door.
+    for (const x of [16, 17]) for (const y of [39, 40]) {
+      this.collisionLayer.removeTileAt(x, y, true, false);
     }
 
     if (!this.textures.exists('rustboro-pokecenter-overgrown')) return;
@@ -3425,6 +4352,8 @@ class RouteScene extends Phaser.Scene {
       ? 0xffffff
       : this.location === 'rustboro' || this.location === 'route116'
         ? this.getWorldLightingTint(17 * 60)
+        : this.location === 'dewford' || this.location === 'route107'
+          ? 0x424b61
         : this.location === 'petalburg' || this.location === 'route102'
           ? 0x524675
           : this.worldLightingTint;
@@ -3437,7 +4366,10 @@ class RouteScene extends Phaser.Scene {
       }
     };
     for (const object of this.mapArt) {
-      if (object.texture?.key?.startsWith('ow-dark-forest-veil')) continue;
+      const textureKey = object.texture?.key ?? '';
+      if (textureKey.startsWith('ow-dark-forest-veil')
+        || textureKey === 'dewford-lamp-glow'
+        || textureKey.startsWith('dewford-decoration-lamp')) continue;
       tintSprite(object);
     }
     if (this.playerSprite) tintSprite(this.playerSprite);
@@ -3453,8 +4385,35 @@ class RouteScene extends Phaser.Scene {
   private updateMapZoom() {
     if (this.inBuildingInterior || !this.mapWidth || !this.scale.width) return;
     const camera = this.cameras.main;
-    const mapFit = Math.max(camera.width / (this.mapWidth * TILE), camera.height / (this.mapHeight * TILE));
-    camera.setZoom(Math.max(0.6, mapFit, camera.width / VIEW_WIDTH * OVERWORLD_CAMERA_DISTANCE));
+    const worldWidth = this.mapWidth * TILE;
+    const worldHeight = this.mapHeight * TILE;
+    const standardZoom = Math.max(0.6, camera.width / VIEW_WIDTH * OVERWORLD_CAMERA_DISTANCE);
+    const mapFit = Math.max(camera.width / worldWidth, camera.height / worldHeight);
+    if (this.location === 'route107') {
+      const fixedZoom = standardZoom;
+      camera.stopFollow().setZoom(fixedZoom);
+      if (this.player) camera.centerOn(this.player.x, this.player.y);
+      else camera.centerOn(worldWidth / 2, worldHeight / 2);
+      camera.setBounds(0, 0, worldWidth, worldHeight);
+      this.positionHudLabels();
+      return;
+    }
+    const zoom = this.location === 'dewford' || this.location === 'route107'
+      ? standardZoom
+      : Math.max(0.6, mapFit, standardZoom);
+    camera.setZoom(zoom);
+    if (this.location === 'dewford' || this.location === 'route107') {
+      const viewWidth = camera.width / zoom;
+      const viewHeight = camera.height / zoom;
+      camera.setBounds(
+        Math.min(0, (worldWidth - viewWidth) / 2),
+        Math.min(0, (worldHeight - viewHeight) / 2),
+        Math.max(worldWidth, viewWidth),
+        Math.max(worldHeight, viewHeight),
+      );
+    } else {
+      camera.setBounds(0, 0, worldWidth, worldHeight);
+    }
     camera.setScroll(camera.clampX(camera.scrollX), camera.clampY(camera.scrollY));
     this.positionHudLabels();
   }
@@ -4950,6 +5909,14 @@ class RouteScene extends Phaser.Scene {
       this.showLocationLabel('PETALBURG CITY', 'CIDADE SOMBRIA');
       return;
     }
+    if (this.location === 'dewford' || this.location === 'route107') {
+      this.showLocationLabel('DEWFORD TOWN', 'CIDADE POLUÍDA');
+      return;
+    }
+    if (this.location === 'slateport') {
+      this.showLocationLabel('SLATEPORT CITY', 'A CIDADE SEGURA');
+      return;
+    }
     this.showLocationLabel(LOCATIONS[this.location].title.toUpperCase());
   }
 
@@ -5051,6 +6018,13 @@ class RouteScene extends Phaser.Scene {
 
   private createPlayer(x: number, y: number) {
     // Feet are the sprite anchor; dual-layer ground shadow matches the battle arena standard.
+    this.createDewfordLampGlowTexture();
+    const glow = this.add.image(0, -13, 'dewford-lamp-glow')
+      .setDisplaySize(TILE * 2.2, TILE * 2.2)
+      .setAlpha(0.3)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setVisible(this.location === 'dewford' || this.location === 'route107');
+    this.playerLight = glow;
     const outerShadow = this.add.ellipse(1, -11, 28, 9, 0x0a1a0e, 0.22);
     const innerShadow = this.add.ellipse(0, -11, 19, 6, 0x08140c, 0.36);
     const figure = this.add.sprite(0, 0, 'player-brendan', 0)
@@ -5058,7 +6032,26 @@ class RouteScene extends Phaser.Scene {
     this.playerSprite = figure;
     this.gridX = Math.floor(x / TILE);
     this.gridY = Math.floor(y / TILE);
-    this.player = this.add.container(x, y + TILE / 2, [outerShadow, innerShadow, figure]).setDepth(5);
+    this.player = this.add.container(x, y + TILE / 2, [glow, outerShadow, innerShadow, figure]).setDepth(5);
+  }
+
+  private createNpcNameTag(
+    name: string,
+    x: number,
+    feetY: number,
+    spriteHeightTiles: number,
+    depth: number
+  ): Phaser.GameObjects.Text {
+    return this.add.text(x, feetY - TILE * spriteHeightTiles - 5, name, {
+      fontFamily: "'Montserrat', system-ui, -apple-system, sans-serif",
+      fontSize: '10px',
+      fontStyle: 'bold',
+      color: '#ffffff',
+      backgroundColor: '#111714',
+      padding: { x: 5, y: 3 },
+      align: 'center',
+      shadow: { offsetX: 1, offsetY: 1, color: '#000000', blur: 0, fill: true },
+    }).setOrigin(0.5, 1).setDepth(depth + 0.02);
   }
 
   private async syncMultiplayerPresence() {
@@ -5176,6 +6169,35 @@ class RouteScene extends Phaser.Scene {
 
   update(time: number) {
     this.updateBreedingMachineVisuals(time);
+    if (this.gameStarted && (this.location === 'dewford' || this.location === 'route107')
+      && !this.inBuildingInterior && !this.changingMap
+      && time >= this.nextPollutionDamageAt && !this.pollutionDamagePending) {
+      this.nextPollutionDamageAt = time + 5000;
+      this.pollutionDamagePending = true;
+      const maskActive = this.inventoryItems.some((item) =>
+        item.name === 'Máscara de Poluição' && item.quantity > 0 && item.effect_value > 0);
+      if (!maskActive) {
+        this.playerTeam = this.playerTeam.map((pokemon) => pokemon.current_hp <= 0
+          ? pokemon
+          : { ...pokemon, current_hp: Math.max(0, pokemon.current_hp - Math.max(1, Math.ceil(pokemon.max_hp * 0.1))) });
+        this.renderPartyIndicator();
+      }
+      void battleApi.applyDewfordPollutionDamage().then((result) => {
+        if (result.protected) {
+          void this.refreshPartyIndicator();
+          return;
+        }
+        if (!result.damaged?.length) return;
+        const damagedHp = new Map(result.damaged.map((entry) => [entry.id, entry.current_hp]));
+        this.playerTeam = this.playerTeam.map((pokemon) => {
+          const currentHp = damagedHp.get(pokemon.id);
+          return currentHp === undefined ? pokemon : { ...pokemon, current_hp: currentHp };
+        });
+        this.renderPartyIndicator();
+      }).catch((error) => {
+        console.warn('[Dewford] Não foi possível aplicar o dano da poluição.', error);
+      }).finally(() => { this.pollutionDamagePending = false; });
+    }
     if (this.changingMap || !this.gameStarted || this.menuOpen || this.pvpUi?.isModalOpen() || this.inventoryOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || document.getElementById('pokemart-screen')?.hidden === false || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
     if (this.waitForMovementRelease) {
       if (this.isMovementKeyDown()) return;
@@ -5284,8 +6306,21 @@ class RouteScene extends Phaser.Scene {
       this.movePlayerTo(nextGridX, nextGridY, direction);
       return;
     }
+    // The beach landing is a narrow passable strip along the west shore.
+    // Start the transition as soon as the player reaches it so shore collision
+    // and the camera edge cannot make the city entrance feel blocked.
+    if (this.location === 'route107' && dx === -1 && this.gridX <= 5
+      && this.gridY >= 8 && this.gridY <= 12) {
+      this.changeLocation('dewford', 'east', this.gridY, this.mapHeight, { x: 18, y: 8 });
+      return;
+    }
     const nextGridX = this.gridX + dx;
     const nextGridY = this.gridY + dy;
+    if (this.location === 'route107'
+      && (nextGridX >= this.mapWidth - 1 || nextGridY <= 0 || nextGridY >= this.mapHeight - 1)) {
+      this.stopPlayer();
+      return;
+    }
     const side = this.outsideSide(nextGridX, nextGridY);
     if (side) {
       if (this.location === 'petalburg' && side === 'west' && !this.earnedBadges.has('Lua')) {
@@ -5308,15 +6343,21 @@ class RouteScene extends Phaser.Scene {
       }
       const exit = EXITS[this.location]?.[side];
       const vertical = side === 'north' || side === 'south';
-      if (exit && this.isExitCell(side, this.gridX, this.gridY) && this.cache.tilemap.exists(`map-${exit.location}`)) {
-        this.changeLocation(exit.location, exit.entry, vertical ? this.gridX : this.gridY, vertical ? this.mapWidth : this.mapHeight);
+      if (exit && this.isExitCell(side, this.gridX, this.gridY)
+        && this.cache.tilemap.exists(`map-${exit.location}`)) {
+        this.changeLocation(
+          exit.location,
+          exit.entry,
+          vertical ? this.gridX : this.gridY,
+          vertical ? this.mapWidth : this.mapHeight,
+        );
       } else {
         this.stopPlayer();
       }
       return;
     }
     // Warp direto ao caminhar para cima na porta do Pokémon Center (prédio vermelho P.C)
-    if (dy === -1 && this.isPokecenterDoorTile(nextGridX, nextGridY)) {
+    if (this.isPokecenterDoorTile(nextGridX, nextGridY)) {
       this.stopPlayer();
       this.enterBuilding('CENTRO POKÉMON');
       return;
@@ -5349,6 +6390,11 @@ class RouteScene extends Phaser.Scene {
   }
 
   private movePlayerTo(nextGridX: number, nextGridY: number, direction: 'down' | 'up' | 'side') {
+    if (this.location === 'route107'
+      && (nextGridX >= this.mapWidth - 2 || nextGridY <= 1 || nextGridY >= this.mapHeight - 2)) {
+      this.stopPlayer();
+      return;
+    }
     const running = this.runningToggle;
     this.playerSprite.play(`${this.trainer?.character ?? 'brendan'}-${running ? 'run' : 'walk'}-${direction}`, true);
     const nx = this.inBuildingInterior
@@ -5452,6 +6498,7 @@ class RouteScene extends Phaser.Scene {
     return (this.mapLayersByGroup['2'] ?? []).some((layer) => {
       const gid = layer.getTileAt(x, y)?.index ?? 0;
       return WALKABLE_PATH_TILE_GIDS.has(gid)
+        || (this.location === 'slateport' && SLATEPORT_WALKABLE_PATH_TILE_GIDS.has(gid))
         || (this.location === 'rustboro' && RUSTBORO_WALKABLE_PATH_TILE_GIDS.has(gid));
     });
   }
@@ -5468,6 +6515,10 @@ class RouteScene extends Phaser.Scene {
 
   private isBlocked(x: number, y: number) {
     if (this.trainers.some((t) => t.gridX === x && t.gridY === y)) return true;
+    if (this.location === 'route107'
+      && (x >= this.mapWidth - 2 || y <= 1 || y >= this.mapHeight - 2)) return true;
+    if (this.location === 'dewford' && y === 0) return true;
+    if (this.location === 'dewford' && this.dewfordDecorationCollisionTiles.has(`${x},${y}`)) return true;
     if (this.location === 'rustboro' && y === 0) return true;
     // Helicopter cabin and landing skids block the player even on tiles that
     // the route's pavement rules would otherwise mark as walkable.
@@ -5580,6 +6631,7 @@ class RouteScene extends Phaser.Scene {
         this.gridX = arrival.x;
         this.gridY = arrival.y;
         this.facePlayer(entry === 'west' ? 1 : entry === 'east' ? -1 : 0, entry === 'south' ? -1 : 1);
+        this.player.setPosition((this.gridX + 0.5) * TILE, (this.gridY + 1) * TILE);
       } catch (error) {
         console.error('Falha ao trocar o mapa.', error);
         this.createLocationMap(source.location);
@@ -5588,7 +6640,10 @@ class RouteScene extends Phaser.Scene {
       }
       this.stopPlayer();
       this.player.setDepth(4 + this.gridY / this.mapHeight);
-      camera.startFollow(this.player, true, 0.12, 0.12);
+      if (this.location === 'route107') {
+        camera.stopFollow();
+        this.updateMapZoom();
+      } else camera.startFollow(this.player, true, 0.12, 0.12);
       this.lastEncounter = this.time.now;
       this.refreshWildPokemon();
       this.spawnTrainers();
@@ -5615,6 +6670,13 @@ class RouteScene extends Phaser.Scene {
   }
 
   private findEntryPoint(side: Side, sourceAlong: number, sourceEdgeLength: number) {
+    // Route 107 enters Dewford through its east edge, beside the open plaza.
+    if (this.location === 'dewford' && side === 'east') {
+      return this.isBlocked(18, 8) ? undefined : { x: 18, y: 8 };
+    }
+    if (this.location === 'route107' && side === 'west') {
+      return this.isBlocked(4, 10) ? undefined : { x: 4, y: 10 };
+    }
     // Route 116 returns to the upper stretch of Rustboro's eastbound path.
     if (this.location === 'rustboro' && side === 'east' && !this.isBlocked(34, 8)) {
       return { x: 34, y: 8 };
@@ -5936,8 +6998,11 @@ class RouteScene extends Phaser.Scene {
       this.messageBox = undefined;
       document.getElementById('game')?.classList.remove('has-message');
 
-      const onConfirm = this.pendingMessageConfirm;
+      const choice = this.pendingMessageChoices?.[this.pendingMessageChoiceIndex];
+      const onConfirm = choice?.onSelect ?? this.pendingMessageConfirm;
       this.pendingMessageConfirm = undefined;
+      this.pendingMessageChoices = undefined;
+      this.pendingMessageChoiceButtons = undefined;
       if (onConfirm) {
         onConfirm();
         return;
@@ -5966,6 +7031,18 @@ class RouteScene extends Phaser.Scene {
       }
       if (this.isFacingFerryNpc()) {
         this.speakWithFerryPilot();
+        return;
+      }
+      if (this.isFacingSlateportHangarDoor()) {
+        this.openSlateportFlightMenu();
+        return;
+      }
+      if (this.isFacingRoute107Conductor()) {
+        this.speakWithRoute107Conductor();
+        return;
+      }
+      if (this.isFacingKarl()) {
+        void this.speakWithKarl();
         return;
       }
     }
@@ -6070,15 +7147,17 @@ class RouteScene extends Phaser.Scene {
         if (this.gridY >= 8 && (this.gridX === 9 || this.gridX === 10)) {
           this.exitBuilding();
         } else if (this.gridY <= 4 && this.gridX >= 8 && this.gridX <= 11) {
-          if (this.location === 'rustboro') void this.challengeGymLeaderLee();
+          if (this.location === 'dewford') void this.challengeGymLeaderMagnus();
+          else if (this.location === 'rustboro') void this.challengeGymLeaderLee();
           else void this.challengeGymLeaderYumi();
         } else {
-          this.showMessage(
-            this.location === 'rustboro' ? 'GINÁSIO DE RUSTBORO' : 'GINÁSIO DE PETALBURG',
-            this.location === 'rustboro'
-              ? 'Caminhe até o tapete ao sul para sair ou fale com o Líder Lee no altar.'
-              : 'Caminhe até o tapete ao sul para sair automaticamente ou fale com a líder Yumi no altar.'
-          );
+          const gymName = this.location === 'rustboro' ? 'GINÁSIO DE RUSTBORO' : this.location === 'dewford' ? 'GINÁSIO METAL' : 'GINÁSIO DE PETALBURG';
+          const guidance = this.location === 'rustboro'
+            ? 'Caminhe até o tapete ao sul para sair ou fale com o Líder Lee no altar.'
+            : this.location === 'dewford'
+              ? 'Caminhe até o altar ao norte para desafiar Magnus ou até o tapete ao sul para sair.'
+              : 'Caminhe até o tapete ao sul para sair automaticamente ou fale com a líder Yumi no altar.';
+          this.showMessage(gymName, guidance);
         }
         return;
       }
@@ -6141,7 +7220,14 @@ class RouteScene extends Phaser.Scene {
   private showMessage(
     title: string,
     message: string,
-    options: { prompt?: string; titleColor?: string; promptColor?: string; borderColor?: number; onConfirm?: () => void } = {},
+    options: {
+      prompt?: string;
+      titleColor?: string;
+      promptColor?: string;
+      borderColor?: number;
+      onConfirm?: () => void;
+      choices?: Array<{ label: string; onSelect: () => void }>;
+    } = {},
   ) {
     const { width: viewWidth } = this.getHudViewport();
     const zoom = Math.max(0.01, this.cameras.main.zoom);
@@ -6170,7 +7256,8 @@ class RouteScene extends Phaser.Scene {
       shadow: { offsetX: 1, offsetY: 1, color: '#000000', blur: 0, fill: true },
     });
     const spacing = 8 * uiUnit;
-    const panelHeight = Math.max(88 * uiUnit, paddingY * 2 + titleText.height + spacing + messageText.height + 12 * uiUnit);
+    const choicesHeight = options.choices?.length ? 30 * uiUnit : 0;
+    const panelHeight = Math.max(88 * uiUnit, paddingY * 2 + titleText.height + spacing + messageText.height + choicesHeight + 12 * uiUnit);
     const panelTop = panelBottom - panelHeight;
 
     const bg = this.add.graphics();
@@ -6190,9 +7277,60 @@ class RouteScene extends Phaser.Scene {
     titleText.setPosition(panelLeft + paddingX, panelTop + paddingY);
     messageText.setPosition(panelLeft + paddingX, panelTop + paddingY + titleText.height + spacing);
     box.add([bg, titleText, messageText, tri]);
+    this.pendingMessageChoiceButtons = undefined;
+    this.pendingMessageChoices = options.choices;
+    this.pendingMessageChoiceIndex = 0;
+    if (options.choices?.length) {
+      const choiceGap = 10 * uiUnit;
+      const availableWidth = panelWidth - paddingX * 2 - choiceGap * (options.choices.length - 1);
+      const buttonWidth = Math.min(178 * uiUnit, availableWidth / options.choices.length);
+      const buttonHeight = 30 * uiUnit;
+      const rowWidth = buttonWidth * options.choices.length + choiceGap * (options.choices.length - 1);
+      const rowLeft = panelLeft + (panelWidth - rowWidth) / 2;
+      const rowTop = panelTop + paddingY + titleText.height + spacing + messageText.height + 4 * uiUnit;
+      this.pendingMessageChoiceButtons = options.choices.map((choice, index) => {
+        const container = this.add.container(rowLeft + index * (buttonWidth + choiceGap), rowTop);
+        const background = this.add.graphics();
+        const label = this.add.text(buttonWidth / 2, buttonHeight / 2, choice.label, {
+          fontFamily: "'Montserrat', system-ui, -apple-system, sans-serif",
+          fontSize: `${Math.min(13, buttonWidth / 12) * uiUnit}px`,
+          fontStyle: 'bold',
+          color: '#f7e8bc',
+          align: 'center',
+        }).setOrigin(0.5);
+        container.add([background, label]);
+        container.setSize(buttonWidth, buttonHeight)
+          .setInteractive(new Phaser.Geom.Rectangle(0, 0, buttonWidth, buttonHeight), Phaser.Geom.Rectangle.Contains);
+        container.on('pointerover', () => {
+          this.pendingMessageChoiceIndex = index;
+          this.updateMessageChoiceButtons();
+        });
+        container.on('pointerdown', () => {
+          this.pendingMessageChoiceIndex = index;
+          this.updateMessageChoiceButtons();
+          this.interact();
+        });
+        box.add(container);
+        return { container, background };
+      });
+      this.updateMessageChoiceButtons();
+    }
     this.messageBox = box;
     this.pendingMessageConfirm = options.onConfirm;
     document.getElementById('game')?.classList.add('has-message');
+  }
+
+  private updateMessageChoiceButtons() {
+    if (!this.pendingMessageChoiceButtons?.length) return;
+    this.pendingMessageChoiceButtons.forEach(({ background, container }, index) => {
+      const selected = index === this.pendingMessageChoiceIndex;
+      const width = container.width;
+      const height = container.height;
+      background.clear();
+      background.fillStyle(selected ? 0x8a4e20 : 0x202832, 0.98).fillRoundedRect(0, 0, width, height, 4);
+      background.lineStyle(selected ? 2 : 1, selected ? 0xf2d18a : 0x647184, 1)
+        .strokeRoundedRect(0, 0, width, height, 4);
+    });
   }
 
   private getHudViewport() {
@@ -6203,7 +7341,11 @@ class RouteScene extends Phaser.Scene {
   private isPokecenterDoorTile(x: number, y: number): boolean {
     if (x < 0 || y <= 0 || x >= this.mapWidth || y >= this.mapHeight) return false;
     if (this.location === 'oldale' && x === 6 && y === 16) return true;
-    if (this.location === 'rustboro' && x === 16 && y === 38) return true;
+    if (this.location === 'rustboro' && (y === 38 || y === 39) && (x === 16 || x === 17)) return true;
+    // Dewford's PokéCenter door is at (2, 10) in the town TMX. Keep an
+    // explicit entrance because its layered facade tiles can be obscured by
+    // the custom town dressing and fail the generic tile-pair check.
+    if (this.location === 'dewford' && x === 2 && y === 10) return true;
     for (const layer of this.mapLayersByGroup['3'] ?? []) {
       const doorIdx = layer.getTileAt(x, y)?.index ?? 0;
       const aboveIdx = layer.getTileAt(x, y - 1)?.index ?? 0;
@@ -6229,6 +7371,7 @@ class RouteScene extends Phaser.Scene {
     if (x < 0 || y <= 0 || x >= this.mapWidth || y >= this.mapHeight) return false;
     if (this.location === 'rustboro' && y === 19 && (x === 26 || x === 27)) return true;
     if (this.location === 'petalburg' && y === 8 && x >= 14 && x <= 16) return true;
+    if (this.location === 'dewford' && y === 17 && (x === 7 || x === 8)) return true;
     return false;
   }
 
@@ -6357,6 +7500,13 @@ class RouteScene extends Phaser.Scene {
     if (this.location === 'littleroot') {
       const { x, y } = LITTLEROOT_LAB_DOOR;
       return frontX === x && frontY === y && this.gridY === y + 1 ? { title: 'LABORATÓRIO' } : undefined;
+    }
+    // The replacement Center sprite is not represented by a facade tile, so
+    // recognize its actual doorway directly for the standard interact key too.
+    if (this.location === 'rustboro'
+      && (frontX === 16 || frontX === 17)
+      && (frontY === 38 || frontY === 39)) {
+      return { title: 'CENTRO POKÉMON' };
     }
     const isBuildingTile = (x: number, y: number) => this.collisionLayer.getTileAt(x, y)?.index === 1
       || this.hasSolidMapObjectAt(x, y);
@@ -6502,12 +7652,15 @@ class RouteScene extends Phaser.Scene {
       this.showLocationLabel('POKÉ MART  ·  LOJA DE ITENS');
     } else if (isGym) {
       const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
-      if (this.location === 'rustboro') this.drawPetalburgGymInterior(room, 'grass');
-      else this.drawPetalburgGymInterior(room);
+          if (this.location === 'rustboro') this.drawPetalburgGymInterior(room, 'grass');
+          else if (this.location === 'dewford') this.drawDewfordGymInterior(room);
+          else this.drawPetalburgGymInterior(room);
       this.frontierInterior = room;
       this.showLocationLabel(this.location === 'rustboro'
         ? 'GINÁSIO DE RUSTBORO  ·  LÍDER LEE'
-        : 'GINÁSIO DE PETALBURG  ·  LÍDER YUMI');
+        : this.location === 'dewford'
+          ? 'GINÁSIO METAL  ·  LÍDER MAGNUS'
+          : 'GINÁSIO DE PETALBURG  ·  LÍDER YUMI');
     } else {
       const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
       const g = this.add.graphics();
@@ -6648,6 +7801,7 @@ class RouteScene extends Phaser.Scene {
       .setOrigin(0.5, 1);
     room.add(clerk);
     room.add(counterArt);
+    room.add(this.createNpcNameTag('Atendente', clerk.x, clerk.y, 1.95, 6));
 
     const title = this.add.text(x + width / 2, signY + 13, 'POKÉ MART', {
       fontFamily: 'monospace', fontSize: '15px', fontStyle: 'bold', color: '#244f70',
@@ -6710,6 +7864,79 @@ class RouteScene extends Phaser.Scene {
     const yumiTagBg = this.add.graphics().setScrollFactor(0);
     yumiTagBg.fillStyle(0x111714, 0.78).fillRoundedRect(yumiX - (yumiTag.width + 14) / 2, yumiY - TILE * 1.05 - 9, yumiTag.width + 14, 18, 4);
     room.add([yumiTagBg, yumiTag]);
+  }
+
+  private drawDewfordGymInterior(room: Phaser.GameObjects.Container) {
+    const x = this.interiorOrigin.x;
+    const y = this.interiorOrigin.y;
+    const width = GYM_GRID.width * TILE;
+    const height = GYM_GRID.height * TILE;
+    const artWidth = height * 1.5;
+    const artX = x + (width - artWidth) / 2;
+    const bg = this.add.graphics();
+    bg.fillStyle(0x050509).fillRect(0, 0, this.scale.width, this.scale.height);
+    room.add(bg);
+    if (this.textures.exists('dewford-gym-interior')) {
+      room.add(this.add.image(artX, y, 'dewford-gym-interior').setOrigin(0).setDisplaySize(artWidth, height));
+    }
+
+    const leaderKey = this.ensureMagnusFrontTexture();
+    const leaderX = x + width / 2;
+    const leaderY = y + TILE * 4.02;
+    room.add(this.add.ellipse(leaderX, leaderY - 2, TILE * 0.62, TILE * 0.2, 0x090812, 0.62).setScrollFactor(0));
+    if (leaderKey) {
+      const source = this.textures.get(leaderKey).getSourceImage() as HTMLCanvasElement;
+      const leaderHeight = Math.round(TILE * 1.08);
+      const leaderWidth = source.height ? Math.round(leaderHeight * source.width / source.height) : TILE;
+      room.add(this.add.image(leaderX, leaderY, leaderKey).setOrigin(0.5, 1).setDisplaySize(leaderWidth, leaderHeight).setScrollFactor(0));
+    }
+    const label = this.add.text(leaderX, leaderY - TILE * 1.4, 'Líder Magnus', {
+      fontFamily: "'Montserrat', system-ui, -apple-system, sans-serif",
+      fontSize: '11px', fontStyle: 'bold', color: '#ffffff',
+      shadow: { offsetX: 1, offsetY: 1, color: '#000000', blur: 0, fill: true },
+    }).setOrigin(0.5).setScrollFactor(0);
+    const labelBg = this.add.graphics().setScrollFactor(0);
+    labelBg.fillStyle(0x111318, 0.86).fillRoundedRect(leaderX - (label.width + 14) / 2, leaderY - TILE * 1.4 - 9, label.width + 14, 18, 4);
+    room.add([labelBg, label]);
+  }
+
+  private ensureMagnusFrontTexture(): string | null {
+    const key = 'magnus-front';
+    if (this.textures.exists(key)) return key;
+    if (!this.textures.exists('magnus-gym-leader')) return null;
+    const source = this.textures.get('magnus-gym-leader').getSourceImage() as HTMLImageElement;
+    const frameWidth = Math.floor(source.width / 2);
+    const frameHeight = Math.floor(source.height / 3);
+    if (!frameWidth || !frameHeight) return null;
+    const texture = this.textures.createCanvas(key, frameWidth, frameHeight);
+    if (!texture) return null;
+    const context = texture.getContext();
+    context.drawImage(source, 0, 0, frameWidth, frameHeight, 0, 0, frameWidth, frameHeight);
+    const alpha = context.getImageData(0, 0, frameWidth, frameHeight).data;
+    let minX = frameWidth, minY = frameHeight, maxX = -1, maxY = -1;
+    for (let py = 0; py < frameHeight; py++) {
+      for (let px = 0; px < frameWidth; px++) {
+        if (alpha[(py * frameWidth + px) * 4 + 3] <= 20) continue;
+        minX = Math.min(minX, px);
+        minY = Math.min(minY, py);
+        maxX = Math.max(maxX, px);
+        maxY = Math.max(maxY, py);
+      }
+    }
+    if (maxX >= minX && maxY >= minY) {
+      const trimmed = document.createElement('canvas');
+      trimmed.width = maxX - minX + 1;
+      trimmed.height = maxY - minY + 1;
+      const trimmedContext = trimmed.getContext('2d');
+      if (trimmedContext) {
+        trimmedContext.drawImage(texture.getSourceImage() as HTMLCanvasElement, minX, minY, trimmed.width, trimmed.height, 0, 0, trimmed.width, trimmed.height);
+        texture.setSize(trimmed.width, trimmed.height);
+        context.clearRect(0, 0, frameWidth, frameHeight);
+        context.drawImage(trimmed, 0, 0);
+      }
+    }
+    texture.refresh();
+    return key;
   }
 
   private ensureYumiFrontTexture(): string | null {
@@ -6818,7 +8045,10 @@ class RouteScene extends Phaser.Scene {
       if (raw) {
         const list = JSON.parse(raw);
         if (Array.isArray(list)) {
-          for (const item of list) if (typeof item === 'string') this.earnedBadges.add(item);
+          for (const item of list) {
+            if (typeof item !== 'string') continue;
+            this.earnedBadges.add(item === 'Metal' ? 'Engrenagem' : item);
+          }
         }
       }
       const resetFlag = `${this.badgeStorageKey()}-moon-reset-v2`;
@@ -6929,6 +8159,32 @@ class RouteScene extends Phaser.Scene {
         'Você viu as plantas, né? Celebi causou tudo isso e fez a floresta crescer na nossa cidade. Agora temos que viver assim. Para continuar, vai ter que me derrotar... e tome cuidado com os gases paralisantes, garoto! Hehehe!',
         { prompt: 'ESPAÇO · BATALHAR ›', titleColor: '#7cc94d' }
       );
+    } finally {
+      this.trainerCooldownCheckPending = false;
+    }
+  }
+
+  private async challengeGymLeaderMagnus() {
+    if (this.trainerCooldownCheckPending || this.messageBox) return;
+    this.trainerCooldownCheckPending = true;
+    try {
+      const cooldown = await battleApi.getTrainerCooldown('magnus-dewford-gym');
+      if (!this.gameStarted || this.changingMap || this.battleOpen || !this.inBuildingInterior) return;
+      if (cooldown.remainingMs > 0) {
+        const seconds = Math.ceil(cooldown.remainingMs / 1000);
+        this.showMessage('LÍDER DE GINÁSIO · MAGNUS', `Magnus está ajustando o equipamento do ginásio. Você poderá desafiá-lo novamente em ${seconds} segundo${seconds === 1 ? '' : 's'}.`);
+        return;
+      }
+      this.pendingEncounter = { type: 'TRAINER', trainerKey: 'magnus-dewford-gym', trainerName: 'Líder Magnus', trainerCharacter: 'magnus' };
+      this.showMessage(
+        'LÍDER DE GINÁSIO · MAGNUS',
+        'Olá, garoto! Espero que esteja pronto para nossa batalha. Registeel fez isso com nossa cidade, e venho pesquisando há anos como reverter. Vou pôr em prática agora minhas pesquisas. Tome cuidado com os gases! Hahahahahaha!',
+        { prompt: 'ESPAÇO · BATALHAR ›', titleColor: '#b8bdc7' },
+      );
+    } catch {
+      if (!this.gameStarted || this.changingMap || this.battleOpen || !this.inBuildingInterior) return;
+      this.pendingEncounter = { type: 'TRAINER', trainerKey: 'magnus-dewford-gym', trainerName: 'Líder Magnus', trainerCharacter: 'magnus' };
+      this.showMessage('LÍDER DE GINÁSIO · MAGNUS', 'Olá, garoto! Espero que esteja pronto para nossa batalha. Registeel fez isso com nossa cidade, e venho pesquisando há anos como reverter. Vou pôr em prática agora minhas pesquisas. Tome cuidado com os gases! Hahahahahaha!', { prompt: 'ESPAÇO · BATALHAR ›', titleColor: '#b8bdc7' });
     } finally {
       this.trainerCooldownCheckPending = false;
     }
@@ -7874,7 +9130,8 @@ class RouteScene extends Phaser.Scene {
     const character = getCharacter(this.trainer?.character ?? this.selectedCharacter);
     const nonTm = this.inventoryItems.filter((item) => !tmHmKind(item));
     const isBall = (item: InventoryItem) => item.category === 'POKEBALL';
-    const isMedicine = (item: InventoryItem) => item.category === 'POTION' || item.category === 'STATUS';
+    const isMedicine = (item: InventoryItem) => item.category === 'POTION'
+      || (item.category === 'STATUS' && item.name !== 'Máscara de Poluição');
     const tmItems = this.inventoryItems
       .map((item) => ({ item, kind: tmHmKind(item) }))
       .filter((entry): entry is { item: InventoryItem; kind: 'TM' | 'HM' } => entry.kind !== null);
@@ -7927,14 +9184,26 @@ class RouteScene extends Phaser.Scene {
       teamReorderNotice: this.teamReorderNotice,
       onCloseInventory: () => this.closeInventory(),
       onUseBagItem: async (itemId, pokemonId) => {
+        const usedItem = this.inventoryItems.find((item) => item.id === itemId);
         const result = await battleApi.useInventoryItem(itemId, pokemonId);
+        if (usedItem) this.showHudActiveItem(usedItem.name);
         this.playPotionHealingSound();
         await this.refreshPartyIndicator();
         this.renderInventoryTab();
         return result.message;
       },
       onUseRepelItem: async (itemId) => {
+        const mask = this.inventoryItems.find((item) => item.id === itemId && item.name === 'Máscara de Poluição');
         const result = await battleApi.useInventoryItem(itemId);
+        this.showHudActiveItem(
+          mask?.name ?? this.inventoryItems.find((item) => item.id === itemId)?.name ?? 'Item',
+          Boolean(mask),
+        );
+        if (mask) {
+          mask.effect_value = 1;
+          this.renderInventoryTab();
+          return result.message;
+        }
         this.repelStepsRemaining += result.repelSteps ?? 0;
         await this.refreshPartyIndicator();
         this.renderInventoryTab();
@@ -8750,6 +10019,30 @@ class RouteScene extends Phaser.Scene {
     this.stopPokegramPolling();
   }
 
+  private showHudActiveItem(itemName: string, staysActive = false) {
+    const indicator = document.getElementById('hud-active-item');
+    if (!indicator) return;
+    if (this.activeHudItemTimeout !== undefined) {
+      window.clearTimeout(this.activeHudItemTimeout);
+      this.activeHudItemTimeout = undefined;
+    }
+    indicator.replaceChildren();
+    indicator.dataset.itemName = itemName;
+    indicator.setAttribute('aria-label', `Item em uso: ${itemName}`);
+    const image = document.createElement('img');
+    image.src = itemSpriteUrl(itemName);
+    image.alt = itemName;
+    image.onerror = () => { indicator.hidden = true; };
+    indicator.append(image);
+    indicator.hidden = false;
+    if (!staysActive) {
+      this.activeHudItemTimeout = window.setTimeout(() => {
+        indicator.hidden = true;
+        this.activeHudItemTimeout = undefined;
+      }, 5000);
+    }
+  }
+
   private openBattle(speciesId?: number) {
     if (!this.hasStarter() || this.battleOpen) return;
     const species = WILD_BY_LOCATION[this.location] ?? [];
@@ -8795,9 +10088,9 @@ class RouteScene extends Phaser.Scene {
           kind: 'TRAINER' as const,
           name: encounter.trainerName,
           avatarUrl: await this.getTrainerPortraitUrl(encounter.trainerCharacter ?? 'youngster'),
-          isGymLeader: encounter.trainerCharacter === 'yumi' || encounter.trainerCharacter === 'lee',
-          gymTheme: encounter.trainerCharacter === 'lee' ? 'grass' as const : 'dark' as const,
-          tagLabel: encounter.trainerCharacter === 'yumi' || encounter.trainerCharacter === 'lee' ? 'LÍDER DE GINÁSIO' : undefined,
+          isGymLeader: encounter.trainerCharacter === 'yumi' || encounter.trainerCharacter === 'lee' || encounter.trainerCharacter === 'magnus',
+          gymTheme: encounter.trainerCharacter === 'lee' ? 'grass' as const : encounter.trainerCharacter === 'magnus' ? 'metal' as const : 'dark' as const,
+          tagLabel: encounter.trainerCharacter === 'yumi' || encounter.trainerCharacter === 'lee' || encounter.trainerCharacter === 'magnus' ? 'LÍDER DE GINÁSIO' : undefined,
         };
     if (this.pendingBattleIntro !== encounter) return;
 
@@ -8818,6 +10111,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private getTrainerPortraitUrl(characterId: string): Promise<string> {
+    if (characterId === 'magnus') return Promise.resolve('/assets/characters/magnus-battle-sprite.png');
     if (characterId === 'lee') {
       return Promise.resolve('/assets/characters/lee-battle-entrance.png');
     }
@@ -8966,6 +10260,28 @@ class RouteScene extends Phaser.Scene {
         } else if (result.trainerItemReward) {
           this.showMessage('RECOMPENSA DO GINÁSIO', 'Você recebeu a TM Bullet Seed e a recompensa em Pokédolares.');
         }
+      } else if (encounter.type === 'TRAINER' && encounter.trainerKey === 'magnus-dewford-gym' && result.status === 'PLAYER_WON') {
+        const isFirstWin = !this.earnedBadges.has('Engrenagem');
+        this.earnedBadges.add('Engrenagem');
+        this.saveEarnedBadges();
+        if (result.trainerReward) void this.refreshMoneyAfterTrainerBattle();
+        if (result.trainerItemReward) {
+          void battleApi.getInventory().then((items) => { this.inventoryItems = items; }).catch(() => undefined);
+        }
+        const amount = result.trainerReward?.amount ?? 0;
+        const amountText = new Intl.NumberFormat('pt-BR').format(amount);
+        const prizeCopy = result.trainerReward && result.trainerItemReward
+          ? `Você recebeu a TM Metal Claw e ₽ ${amountText}.`
+          : result.trainerReward
+            ? `Você recebeu ₽ ${amountText}.`
+            : result.trainerItemReward
+              ? 'Você recebeu a TM Metal Claw.'
+              : '';
+        this.showMessage(
+          isFirstWin ? 'MAGNUS · INSÍGNIA DA ENGRENAGEM' : 'LÍDER MAGNUS',
+          `${isFirstWin ? 'Parabéns, garoto! Você conquistou a Insígnia da Engrenagem! ' : 'Foi uma boa batalha, amigo! '}${prizeCopy} A insígnia está no seu Trainer Card. Para prosseguir, fale com o maquinista a leste da cidade.`,
+          { titleColor: '#cbd1dc' },
+        );
       } else if (result.trainerReward) {
         void this.refreshMoneyAfterTrainerBattle();
         const amount = new Intl.NumberFormat('pt-BR').format(result.trainerReward.amount);
@@ -8995,8 +10311,11 @@ class RouteScene extends Phaser.Scene {
           this.setOverworldCameraBounds();
           this.updateMapZoom();
     this.applyWorldTimeTint();
-          this.cameras.main.centerOn(this.player.x, this.player.y);
-          this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+          if (this.location === 'route107') this.updateMapZoom();
+          else {
+            this.cameras.main.centerOn(this.player.x, this.player.y);
+            this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+          }
         }
       });
     }, {
@@ -9052,8 +10371,11 @@ class RouteScene extends Phaser.Scene {
             this.setOverworldCameraBounds();
             this.updateMapZoom();
     this.applyWorldTimeTint();
-            this.cameras.main.centerOn(this.player.x, this.player.y);
-            this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+            if (this.location === 'route107') this.updateMapZoom();
+            else {
+              this.cameras.main.centerOn(this.player.x, this.player.y);
+              this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+            }
           }
         });
       },

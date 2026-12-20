@@ -218,6 +218,12 @@ export class ResourceController {
     }
   }
 
+  async receivePollutionMask(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json(await inventoryRepository.grantPollutionMask(req.auth!.trainerId));
+    } catch (err) { next(err); }
+  }
+
   async getShopCatalog(_req: Request, res: Response, next: NextFunction) {
     try {
       res.json({ products: shopService.catalog() });
@@ -245,6 +251,12 @@ export class ResourceController {
       if (item.quantity <= 0) throw new AppError(`Você não possui mais ${item.name}.`, 400);
 
       const normalizedName = item.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      if (item.name === 'Máscara de Poluição') {
+        const activated = await inventoryRepository.activatePollutionMask(item.id, trainerId);
+        if (!activated) throw new AppError('Não foi possível vestir a máscara.', 409);
+        res.json({ message: 'Você vestiu a Máscara de Poluição. Seu time está protegido em Dewford.' });
+        return;
+      }
       if (item.category === 'STATUS' && normalizedName.includes('repel')) {
         const consumed = await inventoryRepository.decrementQuantity(item.id);
         if (!consumed) throw new AppError('O item não está mais disponível na mochila.', 409);
@@ -282,6 +294,25 @@ export class ResourceController {
     } catch (err) {
       next(err);
     }
+  }
+
+  async applyDewfordPollutionDamage(req: Request, res: Response, next: NextFunction) {
+    try {
+      const trainerId = req.auth!.trainerId;
+      const mask = (await inventoryRepository.findByTrainer(trainerId))
+        .some((item) => item.name === 'Máscara de Poluição' && item.quantity > 0 && item.effect_value > 0);
+      if (mask) { res.json({ protected: true }); return; }
+      const team = await pokemonRepository.findByTrainer(trainerId);
+      const damaged: Array<{ id: number; current_hp: number }> = [];
+      for (const pokemon of team) {
+        if (pokemon.current_hp <= 0) continue;
+        const damage = Math.max(1, Math.ceil(pokemon.max_hp * 0.1));
+        const current_hp = Math.max(0, pokemon.current_hp - damage);
+        await pokemonRepository.updateHp(pokemon.id, current_hp);
+        damaged.push({ id: pokemon.id, current_hp });
+      }
+      res.json({ protected: false, damaged });
+    } catch (err) { next(err); }
   }
 
   async giveInventoryItem(req: Request, res: Response, next: NextFunction) {

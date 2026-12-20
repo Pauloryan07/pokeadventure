@@ -21,6 +21,29 @@ export interface ShopPurchaseInput {
 }
 
 export class InventoryRepository {
+  async activatePollutionMask(itemId: number, trainerId: number): Promise<boolean> {
+    const result = await execute(
+      `UPDATE inventory_items SET effect_value = 1, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND trainer_id = ? AND name = 'Máscara de Poluição' AND quantity > 0`,
+      [itemId, trainerId]
+    );
+    return result.changes > 0;
+  }
+  async grantPollutionMask(trainerId: number): Promise<InventoryItem> {
+    await execute(
+      `INSERT INTO inventory_items (trainer_id, name, category, effect_value, quantity, description)
+       VALUES (?, 'Máscara de Poluição', 'STATUS', 0, 1, 'Máscara entregue por Karl em Dewford para se proteger da poluição.')
+       ON CONFLICT(trainer_id, name) DO UPDATE SET effect_value = 0, quantity = 1, updated_at = CURRENT_TIMESTAMP`,
+      [trainerId]
+    );
+    const item = await queryOne<InventoryItem>(
+      `SELECT id, trainer_id, name, category, effect_value, quantity, description
+       FROM inventory_items WHERE trainer_id = ? AND name = 'Máscara de Poluição'`, [trainerId]
+    );
+    if (!item) throw new Error('Não foi possível adicionar a máscara ao inventário.');
+    return item;
+  }
+
   async copyStarterInventory(sourceTrainerId: number, targetTrainerId: number): Promise<void> {
     await execute(
       `INSERT INTO inventory_items (trainer_id, name, category, effect_value, quantity, description)

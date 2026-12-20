@@ -219,6 +219,17 @@ const ROCK_PALETTES: Record<ArenaTheme, Record<string, string>> = {
     y: '#a6eb68',
     e: '#2e7d32',
   },
+  METAL_GYM: {
+    k: '#181924',
+    h: '#c5c8d8',
+    l: '#9aa0b4',
+    m: '#6e7386',
+    d: '#4a4e60',
+    s: '#2c2f3d',
+    g: '#eab308',
+    y: '#ffd36b',
+    e: '#92400e',
+  },
 };
 
 const BROADLEAF_TRUNK = [

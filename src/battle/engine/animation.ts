@@ -164,16 +164,16 @@ export function updateFighterAnimation(
 
   // IDLE: respiração e balanço orgânico suaves ancorados nos pés
   a.state = 'IDLE';
-  fighter.bobPhase += dt * 3.4;
+  fighter.bobPhase += dt * 3.8;
   const breath = Math.sin(fighter.bobPhase);
   const sway = Math.sin(fighter.bobPhase * 0.5);
-  const targetSY = 1 + breath * 0.032;
-  const targetSX = 1 - breath * 0.024;
+  const targetSY = 1 + breath * 0.065;
+  const targetSX = 1 - breath * 0.045;
   a.scaleY += (targetSY - a.scaleY) * smoothScale;
   a.scaleX += (targetSX - a.scaleX) * smoothScale;
   a.offsetX *= Math.max(0, 1 - dt * 14);
-  a.offsetY += (-Math.max(0, breath) * 0.9 - a.offsetY) * Math.min(1, dt * 12);
-  a.rotation += (sway * 0.02 - a.rotation) * Math.min(1, dt * 10);
+  a.offsetY += (-Math.max(0, breath) * 2.0 - a.offsetY) * Math.min(1, dt * 12);
+  a.rotation += (sway * 0.032 - a.rotation) * Math.min(1, dt * 10);
   fighter.z += (0 - fighter.z) * Math.min(1, dt * 16);
 }
 

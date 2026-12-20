@@ -266,6 +266,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const battleApi = {
+  receivePollutionMask(): Promise<InventoryItem> {
+    return request<InventoryItem>('/inventory/karl-mask', { method: 'POST' });
+  },
   getInventory(): Promise<InventoryItem[]> {
     return request<InventoryItem[]>('/inventory');
   },
@@ -286,6 +289,10 @@ export const battleApi = {
       method: 'POST',
       body: JSON.stringify(pokemonId ? { pokemonId } : {}),
     });
+  },
+
+  applyDewfordPollutionDamage(): Promise<{ protected: boolean; damaged?: Array<{ id: number; current_hp: number }> }> {
+    return request('/team/dewford-pollution', { method: 'POST' });
   },
 
   giveInventoryItem(itemId: number, pokemonId: number): Promise<{ message: string }> {
@@ -502,8 +509,8 @@ export const authApi = {
       body: JSON.stringify({ recipientTrainerId, amount }),
     });
   },
-  payTravelFare(): Promise<{ money: number }> {
-    return request('/auth/travel-fare', { method: 'POST', body: JSON.stringify({}) });
+  payTravelFare(amount = 350): Promise<{ money: number }> {
+    return request('/auth/travel-fare', { method: 'POST', body: JSON.stringify({ amount }) });
   },
   updateProfile(payload: {
     currentPassword?: string;

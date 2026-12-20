@@ -21,6 +21,19 @@
   --gold: #ffd86b;
 }
 
+.yumi-intro-root.is-metal {
+  --ink: #11151d;
+  --violet: #626d7c;
+  --magenta: #aeb8c6;
+  --lilac: #e7edf5;
+  --gold: #f1c75b;
+}
+
+.yumi-intro-root.is-metal .yumi-intro-bigname {
+  right: 3vw;
+  font-size: min(15vw, 40vh);
+}
+
 .yumi-intro-stage {
   position: relative;
   width: 100%;

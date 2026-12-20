@@ -212,6 +212,7 @@ export class ArenaGameLoop {
   private dashBufferTimer = 0;
   private voidHoleSpawnTimer = 2.2;
   private voidHoleHitCooldown = { PLAYER: 0, OPPONENT: 0 };
+  private metalSmokeHitCooldown = { PLAYER: 0, OPPONENT: 0 };
   private bufferedMove: { slotIndex: number; aimAtOpponent: boolean; timer: number } | null = null;
   private endEmitted = false;
   private hpLevelBonusByPokemonId = new Map<number, number>();
@@ -239,8 +240,10 @@ export class ArenaGameLoop {
     const worldHeight = Math.max(420, window.innerHeight);
     const bounds = computeArenaBounds(worldWidth, worldHeight);
 
-    const theme = pvpConfig ? pvpConfig.arenaTheme : resolveArenaTheme(location);
-    const obstacles = generateObstacles(theme, bounds);
+    const theme = trainerKey === 'magnus-dewford-gym'
+      ? 'METAL_GYM'
+      : pvpConfig ? pvpConfig.arenaTheme : resolveArenaTheme(location);
+    const obstacles = theme === 'METAL_GYM' ? [] : generateObstacles(theme, bounds);
 
     const normalizedPlayerTeam = initialData.playerTeam.map(normalizePokemonStats);
     const normalizedOpponentTeam = initialData.opponentTeam.map(normalizePokemonStats);
@@ -334,8 +337,8 @@ export class ArenaGameLoop {
       projectiles: [],
       areaEffects: [],
       voidHoles: [],
-      gasClouds: [],
-      gasSpawnTimer: 2.2,
+      metalSmokeClouds: [],
+      metalSmokeSpawnTimer: 2.2,
       telegraphs: [],
       decals: [],
       particles: [],
@@ -2198,11 +2201,11 @@ export class ArenaGameLoop {
       resolveFighterSeparation(s.player, s.opponent);
       resolveFighterCollisions(s.player, s.obstacles, s.bounds);
       resolveFighterCollisions(s.opponent, s.obstacles, s.bounds);
-      if (s.theme === 'DARK_GYM') {
+      if (s.theme === 'DARK_GYM' && s.trainerKey !== 'magnus-dewford-gym') {
         this.updateDarkVoidHoles(dt);
       }
-      if (s.trainerKey === 'lee-rustboro-gym') {
-        this.updateParalysisGasClouds(dt);
+      if (s.trainerKey === 'magnus-dewford-gym') {
+        this.updateMetalSmokeClouds(dt);
       }
 
       if (this.pvp) {
@@ -2501,10 +2504,10 @@ export class ArenaGameLoop {
     }
   }
 
-  private updateParalysisGasClouds(dt: number): void {
+  private updateMetalSmokeClouds(dt: number): void {
     const s = this.state;
-    s.gasSpawnTimer -= dt;
-    if (s.gasSpawnTimer <= 0 && s.gasClouds.length < 3) {
+    s.metalSmokeSpawnTimer -= dt;
+    if (s.metalSmokeSpawnTimer <= 0 && s.metalSmokeClouds.length < 3) {
       const margin = 64;
       const minX = s.bounds.left + margin;
       const maxX = Math.max(minX + 20, s.bounds.right - margin);
@@ -2519,48 +2522,57 @@ export class ArenaGameLoop {
         const cy = minY + Math.random() * (maxY - minY);
         const dPlayer = Math.hypot(cx - s.player.x, cy - s.player.y);
         const dOpp = Math.hypot(cx - s.opponent.x, cy - s.opponent.y);
-        if (dPlayer > 85 && dOpp > 85) {
+        const nearCloud = s.metalSmokeClouds.some((cloud) => Math.hypot(cx - cloud.x, cy - cloud.y) < cloud.radius + 64);
+        if (dPlayer > 85 && dOpp > 85 && !nearCloud) {
           gx = cx;
           gy = cy;
           break;
         }
       }
 
-      s.gasClouds.push({
-        id: Math.floor(s.elapsed * 1000) + s.gasClouds.length + Math.floor(Math.random() * 1000),
+      s.metalSmokeClouds.push({
+        id: Math.floor(s.elapsed * 1000) + s.metalSmokeClouds.length + Math.floor(Math.random() * 1000),
         x: gx,
         y: gy,
         radius: 82 + Math.random() * 24,
         age: 0,
-        duration: 5.0 + Math.random() * 2.5,
+        duration: 999_999,
+        persistent: true,
       });
-      s.gasSpawnTimer = 2.4 + Math.random() * 1.6;
+      s.metalSmokeSpawnTimer = 3.0 + Math.random() * 2.0;
     }
 
-    for (let i = s.gasClouds.length - 1; i >= 0; i--) {
-      const cloud = s.gasClouds[i];
+    this.metalSmokeHitCooldown.PLAYER = Math.max(0, this.metalSmokeHitCooldown.PLAYER - dt);
+    this.metalSmokeHitCooldown.OPPONENT = Math.max(0, this.metalSmokeHitCooldown.OPPONENT - dt);
+    for (let i = s.metalSmokeClouds.length - 1; i >= 0; i--) {
+      const cloud = s.metalSmokeClouds[i];
       cloud.age += dt;
-      if (cloud.age >= cloud.duration) {
-        s.gasClouds.splice(i, 1);
+      if (!cloud.persistent && cloud.age >= cloud.duration) {
+        s.metalSmokeClouds.splice(i, 1);
         continue;
       }
 
-      // Ativo após 0.55s de surgimento e antes dos últimos 0.45s de dissipação
-      const isActive = cloud.age >= 0.55 && cloud.age <= cloud.duration - 0.45;
+      // A fumaça do ginásio aparece gradualmente e permanece no campo.
+      const isActive = cloud.persistent ? cloud.age >= 0.55 : cloud.age >= 0.55 && cloud.age <= cloud.duration - 0.45;
       if (!isActive) continue;
 
       const fighters = [s.player, s.opponent];
       for (const fighter of fighters) {
-        if (fighter.hp <= 0) continue;
+        if (fighter.hp <= 0 || this.metalSmokeHitCooldown[fighter.side] > 0) continue;
         const dist = Math.hypot(fighter.x - cloud.x, fighter.y - cloud.y);
-        if (dist <= cloud.radius + fighter.radius * 0.45 && fighter.slowTimer <= 0.1) {
-          fighter.slowTimer = 2.8;
-          if (Math.random() < 0.45) {
-            fighter.stunTimer = Math.max(fighter.stunTimer, 1.15);
-            spawnStatusText(s, fighter.x, fighter.y - 64, 'PARALISADO!', '#facc15', 1.0);
-          } else {
-            spawnStatusText(s, fighter.x, fighter.y - 62, 'PARALISADO!', '#facc15', 0.9);
-          }
+        if (dist <= cloud.radius + fighter.radius * 0.45) {
+          const smokeDamage = Math.max(1, Math.ceil(fighter.maxHp * 0.05));
+          this.metalSmokeHitCooldown[fighter.side] = 1.25;
+          this.applyDamageInternal(
+            fighter,
+            smokeDamage,
+            0,
+            0,
+            { moveType: 'steel', movePower: 20, hitShake: 0.22 },
+            undefined,
+            true,
+          );
+          spawnStatusText(s, fighter.x, fighter.y - 62, `FUMAÇA! -${smokeDamage} HP`, '#aeb4c2', 0.9);
         }
       }
     }

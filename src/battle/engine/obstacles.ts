@@ -48,6 +48,7 @@ export function computeArenaBounds(w: number, h: number): ArenaBounds {
 export function resolveArenaTheme(location?: string): ArenaTheme {
   if (!location) return 'GRASS';
   const key = location.toLowerCase();
+  if (key === 'magnus-dewford-gym' || key.includes('metal-gym')) return 'METAL_GYM';
   if (key === 'petalburg-gym' || key.includes('dark-gym')) return 'DARK_GYM';
   if (key === 'rustboro-gym' || key.includes('grass-gym')) return 'GRASS_GYM';
   if (CAVE_LOCATIONS.has(key)) return 'CAVE';

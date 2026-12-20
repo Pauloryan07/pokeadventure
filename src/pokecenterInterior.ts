@@ -323,6 +323,17 @@ export function buildPokecenterInterior(
   } else {
     room.add(joyShadow);
   }
+  const joyNameTag = scene.add.text(joyX, joyY - tile * 1.6 - 5, 'Enfermeira Joy', {
+    fontFamily: "'Montserrat', system-ui, -apple-system, sans-serif",
+    fontSize: '10px',
+    fontStyle: 'bold',
+    color: '#ffffff',
+    backgroundColor: '#111714',
+    padding: { x: 5, y: 3 },
+    align: 'center',
+    shadow: { offsetX: 1, offsetY: 1, color: '#000000', blur: 0, fill: true },
+  }).setOrigin(0.5, 1);
+  room.add(joyNameTag);
 
   // 5. MÁQUINA DE CURA À ESQUERDA DA ENFERMEIRA JOY (atrás do balcão, x = 3.5..4.8)
   const machX = originX + tile * 3.55;

@@ -331,6 +331,7 @@ export function startYumiGymIntro(
   const root = document.createElement('div');
   root.className = 'yumi-intro-root';
   if (options.opponent.gymTheme === 'grass') root.classList.add('is-grass');
+  if (options.opponent.gymTheme === 'metal') root.classList.add('is-metal');
 
   const stage = document.createElement('div');
   stage.className = 'yumi-intro-stage';
@@ -355,7 +356,7 @@ export function startYumiGymIntro(
   (stage.querySelector('.yumi-intro-bigname') as HTMLElement).textContent = leaderName.toUpperCase();
   const spriteImg = stage.querySelector('.yumi-intro-sprite img') as HTMLImageElement;
   spriteImg.alt = `${leaderName}, Líder de Ginásio`;
-  spriteImg.src = options.opponent.gymTheme === 'grass'
+  spriteImg.src = options.opponent.gymTheme === 'grass' || options.opponent.gymTheme === 'metal'
     ? options.opponent.avatarUrl || YUMI_SPRITE_DATA_URI
     : YUMI_SPRITE_DATA_URI;
 
@@ -391,8 +392,8 @@ export function startYumiGymIntro(
 
   const typeTimer = window.setTimeout(() => {
     if (run.cancelled) return;
-    const honorific = options.opponent.gymTheme === 'grass' ? 'O Líder' : 'A Líder';
-    typeText(txtEl, `${honorific} <em>${leaderName}</em> quer batalhar!`, run.timers);
+    const honorific = options.opponent.gymTheme === 'dark' ? 'A Líder' : 'O Líder';
+    typeText(txtEl, `${honorific} <em>${leaderName}</em> quer batalhar!`, run.timers, options.opponent.gymTheme === 'metal' ? 28 : 45);
   }, 3900);
   run.timers.push(typeTimer);
 

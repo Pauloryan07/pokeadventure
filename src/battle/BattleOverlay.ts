@@ -489,10 +489,12 @@ export class BattleOverlay {
   private render() {
     if (!this.isOpen()) return;
     const leeGymBattle = this.lastStartParams?.trainerKey === 'lee-rustboro-gym';
+    const magnusGymBattle = this.lastStartParams?.trainerKey === 'magnus-dewford-gym';
+    const gymClass = leeGymBattle ? ' is-grass-gym' : magnusGymBattle ? ' is-metal-gym' : '';
 
     if (this.loadingText || this.fatalError || !this.state) {
       this.root.innerHTML = `
-        <div class="bo-viewport${leeGymBattle ? ' is-grass-gym' : ''}">
+        <div class="bo-viewport${gymClass}">
           <div class="bo-sky"></div>
           <div class="bo-hills"></div>
           <div class="bo-field"><div class="bo-court-line"></div><div class="bo-center-ring"></div></div>
@@ -588,7 +590,7 @@ export class BattleOverlay {
       `;
 
     this.root.innerHTML = `
-      <div class="bo-viewport${leeGymBattle ? ' is-grass-gym' : ''}">
+      <div class="bo-viewport${gymClass}">
         <div class="bo-sky"></div>
         <div class="bo-hills"></div>
         <div class="bo-field"><div class="bo-court-line"></div><div class="bo-center-ring"></div></div>

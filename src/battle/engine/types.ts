@@ -7,7 +7,7 @@ import {
 } from '../types';
 import type { ProjectileVfxStyle } from './vfxPresets';
 
-export type ArenaTheme = 'GRASS' | 'CAVE' | 'ROUTE' | 'DARK_GYM' | 'GRASS_GYM';
+export type ArenaTheme = 'GRASS' | 'CAVE' | 'ROUTE' | 'DARK_GYM' | 'GRASS_GYM' | 'METAL_GYM';
 export type ObstacleKind = 'TREE' | 'LOG' | 'ROCK' | 'PILLAR';
 export type ObstacleVariant =
   | 'TREE_BROADLEAF'
@@ -437,13 +437,14 @@ export interface DarkVoidHole {
   maxLife: number;
 }
 
-export interface ParalysisGasCloud {
+export interface MetalSmokeCloud {
   id: number;
   x: number;
   y: number;
   radius: number;
   age: number;
   duration: number;
+  persistent?: boolean;
 }
 
 export interface ArenaState {
@@ -476,8 +477,8 @@ export interface ArenaState {
   projectiles: Projectile[];
   areaEffects: AreaEffect[];
   voidHoles: DarkVoidHole[];
-  gasClouds: ParalysisGasCloud[];
-  gasSpawnTimer: number;
+  metalSmokeClouds: MetalSmokeCloud[];
+  metalSmokeSpawnTimer: number;
   telegraphs: Telegraph[];
   decals: GroundDecal[];
   particles: Particle[];

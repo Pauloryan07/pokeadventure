@@ -36,6 +36,20 @@
   background: #b8d98a;
 }
 
+.bo-viewport.is-metal-gym {
+  background: #141722 url('/assets/gyms/dewford-gym-interior.png') center / 100% 100% no-repeat;
+}
+
+.is-metal-gym .bo-sky {
+  inset: 0;
+  background: url('/assets/gyms/dewford-gym-interior.png') center / 100% 100% no-repeat;
+}
+
+.is-metal-gym .bo-hills,
+.is-metal-gym .bo-field {
+  display: none;
+}
+
 .bo-sky {
   position: absolute;
   inset: 0 0 42% 0;

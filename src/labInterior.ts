@@ -554,7 +554,17 @@ export function buildLabInterior(
   const carlosSprite = scene.add.image(carlosX, carlosY, carlosKey)
     .setDisplaySize(carlosW, carlosH)
     .setOrigin(0.5, 1);
-  room.add([carlosShadow, carlosSprite]);
+  const carlosNameTag = scene.add.text(carlosX, carlosY - carlosH - 5, 'Professor Carlos', {
+    fontFamily: "'Montserrat', system-ui, -apple-system, sans-serif",
+    fontSize: '10px',
+    fontStyle: 'bold',
+    color: '#ffffff',
+    backgroundColor: '#111714',
+    padding: { x: 5, y: 3 },
+    align: 'center',
+    shadow: { offsetX: 1, offsetY: 1, color: '#000000', blur: 0, fill: true },
+  }).setOrigin(0.5, 1);
+  room.add([carlosShadow, carlosSprite, carlosNameTag]);
 
   scene.tweens.add({
     targets: carlosSprite,

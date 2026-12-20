@@ -703,7 +703,7 @@ export function createRustboroCityTrees(
   const height = mapHeight * 16;
   const treeScale = 1.25;
 
-  const trunks = getOrCreatePixelImage(scene, 'ow-rustboro-city-large-tree-trunks', width, height, scale, 3.5, (ctx) => {
+  const trunks = getOrCreatePixelImage(scene, 'ow-rustboro-city-large-tree-trunks-v2', width, height, scale, 3.5, (ctx) => {
     for (const tree of anchors) {
       const sprite = sharedNatureSprites.getTree(tree.style);
       drawBattleGroundShadow(ctx, tree.x, tree.y, Math.round(sprite.trunk.width * 0.72), 4);
@@ -712,7 +712,7 @@ export function createRustboroCityTrees(
       ctx.drawImage(sprite.trunk, Math.round(tree.x - trunkWidth / 2), Math.round(tree.y - trunkHeight), trunkWidth, trunkHeight);
     }
   });
-  const canopies = getOrCreatePixelImage(scene, 'ow-rustboro-city-large-tree-canopies', width, height, scale, 6.2, (ctx) => {
+  const canopies = getOrCreatePixelImage(scene, 'ow-rustboro-city-large-tree-canopies-v2', width, height, scale, 6.2, (ctx) => {
     for (const tree of anchors) {
       const sprite = sharedNatureSprites.getTree(tree.style);
       const canopyY = tree.y - sprite.canopyOffsetY;
@@ -731,7 +731,7 @@ export function createRustboroCityProps(
   mapHeight: number,
   props: Array<{ x: number; y: number; kind: 'bush' | 'rock' | 'log'; seed: number }>,
 ): Phaser.GameObjects.Image {
-  return getOrCreatePixelImage(scene, 'ow-rustboro-city-natural-props', mapWidth * 16, mapHeight * 16, tileSize / 16, 3.45, (ctx) => {
+  return getOrCreatePixelImage(scene, 'ow-rustboro-city-natural-props-v2', mapWidth * 16, mapHeight * 16, tileSize / 16, 3.45, (ctx) => {
     const bushVariants = ['ROUND', 'FLOWER_YELLOW', 'FLOWER_WHITE', 'DEEP'] as const;
     const logVariants = ['STUMP', 'LOG_HOLLOW', 'LOG_SPLIT'] as const;
     const rockVariants = ['ROCK_OUTCROP_LOW', 'ROCK_BOULDER_WIDE', 'ROCK_SPLIT_LARGE'] as const;
@@ -799,6 +799,8 @@ export function stylizeHoennMap(params: {
   layersByGroup: Record<string, Phaser.Tilemaps.TilemapLayer[]>;
   collisionLayer: Phaser.Tilemaps.TilemapLayer;
   grassIndex: number;
+  skipOrganicBaseGround?: boolean;
+  hideNaturalDecorations?: boolean;
   extraDirtRects?: Array<{ x: number; y: number; w: number; h: number }>;
 }): StylizeHoennResult {
   const {
@@ -810,6 +812,8 @@ export function stylizeHoennMap(params: {
     layersByGroup,
     collisionLayer,
     grassIndex,
+    skipOrganicBaseGround = false,
+    hideNaturalDecorations = false,
     extraDirtRects,
   } = params;
 
@@ -1118,6 +1122,15 @@ export function stylizeHoennMap(params: {
     }
   }
 
+  if (hideNaturalDecorations) {
+    trees.length = 0;
+    landRocks.length = 0;
+    extraProps.length = 0;
+    flowerCells.length = 0;
+    tallGrassCells.clear();
+    canopyShadeByTile.fill(0);
+  }
+
   trees.sort((a, b) => a.y - b.y);
 
   const scale = tileSize / 16;
@@ -1126,11 +1139,13 @@ export function stylizeHoennMap(params: {
   const art: Phaser.GameObjects.Image[] = [];
 
   // Camada A (depth -0.2): Terreno orgânico dithered sob Layer 1 (água/pontes/cidades ficam intactos acima)
-  art.push(
-    getOrCreatePixelImage(scene, `ow-${locationId}-ground`, pxW, pxH, scale, -0.2, (ctx) => {
-      paintOrganicBaseGround(ctx, mapWidth, mapHeight, theme, seed, terrainByTile, canopyShadeByTile);
-    })
-  );
+  if (!skipOrganicBaseGround) {
+    art.push(
+      getOrCreatePixelImage(scene, `ow-${locationId}-ground`, pxW, pxH, scale, -0.2, (ctx) => {
+        paintOrganicBaseGround(ctx, mapWidth, mapHeight, theme, seed, terrainByTile, canopyShadeByTile);
+      })
+    );
+  }
 
   // Camada B (depth 0.5): Trilhas de terra orgânicas arredondadas (acima de Layer 1, abaixo de cercas/escadas Layer 2)
   if (hasDirt) {

@@ -39,12 +39,13 @@ function withTimeout(promise: Promise<unknown>, ms: number): Promise<void> {
  */
 export async function preloadBattleAssets(
   battleData: BattleStateDTO,
-  location: string | undefined
+  location: string | undefined,
+  trainerKey?: string,
 ): Promise<void> {
   const worldWidth = Math.max(640, window.innerWidth);
   const worldHeight = Math.max(420, window.innerHeight);
   const bounds = computeArenaBounds(worldWidth, worldHeight);
-  const theme = resolveArenaTheme(location);
+  const theme = trainerKey === 'magnus-dewford-gym' ? 'METAL_GYM' : resolveArenaTheme(location);
 
   const activePlayer = battleData.activePlayerPokemon;
   const activeOpp = battleData.activeOpponentPokemon;
@@ -54,7 +55,7 @@ export async function preloadBattleAssets(
   const oppColor = getTypeAccentColor(activeOpp.species.type_primary);
 
   const alreadyWarm =
-    sharedThemeRenderer.hasCachedTerrain(theme, worldWidth, worldHeight, bounds) &&
+    (theme === 'METAL_GYM' || sharedThemeRenderer.hasCachedTerrain(theme, worldWidth, worldHeight, bounds)) &&
     sharedPixelAssets.hasReadyPokemon(playerDex) &&
     sharedPixelAssets.hasReadyPokemon(oppDex) &&
     sharedPixelAssets.getPlayerTrainerSheet() !== null;
@@ -77,7 +78,7 @@ export async function preloadBattleAssets(
 
     // Aguarda 1 frame para garantir que a tela de "Carregando..." já pintou antes do bake offscreen
     await nextFrame();
-    sharedThemeRenderer.warmUp(theme, worldWidth, worldHeight, bounds);
+    if (theme !== 'METAL_GYM') sharedThemeRenderer.warmUp(theme, worldWidth, worldHeight, bounds);
 
     // Timeout de segurança (2.5s) para nunca travar a entrada caso a rede esteja offline/lenta
     await withTimeout(assetLoads, 2500);
