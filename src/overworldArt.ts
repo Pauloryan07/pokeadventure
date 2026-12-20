@@ -25,6 +25,24 @@ export function hash2d(x: number, y: number, seed: number): number {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
 
+export function drawMirroredTreePart(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  x: number,
+  y: number,
+  mirrored: boolean,
+): void {
+  const left = Math.round(x);
+  const top = Math.round(y);
+  ctx.save();
+  if (mirrored) {
+    ctx.translate(left * 2 + 48, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(source, left, top);
+  ctx.restore();
+}
+
 export function valueNoise(x: number, y: number, seed: number): number {
   const xi = Math.floor(x);
   const yi = Math.floor(y);
@@ -308,7 +326,8 @@ export function paintOrganicBaseGround(
   theme: ArenaTheme,
   seed: number,
   terrainByTile?: Uint8Array,
-  canopyShadeByTile?: Float32Array
+  canopyShadeByTile?: Float32Array,
+  authoredGrass?: CanvasImageSource
 ): void {
   const w = tileW * 16;
   const h = tileH * 16;
@@ -447,6 +466,16 @@ export function paintOrganicBaseGround(
 
   ctx.putImageData(imgData, 0, 0);
 
+  // Repetimos a textura feita à mão apenas sobre as células de grama.
+  if (authoredGrass) {
+    for (let ty = 0; ty < tileH; ty++) {
+      for (let tx = 0; tx < tileW; tx++) {
+        if (terrainByTile && terrainByTile[ty * tileW + tx] !== 0) continue;
+        ctx.drawImage(authoredGrass, 0, 0, 16, 16, tx * 16, ty * 16, 16, 16);
+      }
+    }
+  }
+
   // Manchas suaves de luz solar e sombra de copas (mesma direção de arte da arena)
   const dappleCount = Math.min(72, Math.max(12, Math.floor((tileW * tileH) / 36)));
   for (let i = 0; i < dappleCount; i++) {
@@ -500,7 +529,8 @@ export function paintOrganicDirtMask(
   h: number,
   theme: ArenaTheme,
   seed: number,
-  transparentOutside = false
+  transparentOutside = false,
+  authoredDirt?: CanvasImageSource
 ): void {
   const pal = theme === 'ROUTE' ? OVERWORLD_PALETTES.ROUTE : OVERWORLD_PALETTES.GRASS;
 
@@ -595,6 +625,27 @@ export function paintOrganicDirtMask(
   }
 
   ctx.putImageData(imgData, 0, 0);
+
+  // No miolo das trilhas, usa o padrão de terra desenhado pelo usuário;
+  // as bordas continuam com a transição orgânica acima.
+  if (authoredDirt) {
+    for (let ty = 0; ty < Math.ceil(h / 16); ty++) {
+      for (let tx = 0; tx < Math.ceil(w / 16); tx++) {
+        let solid = 0;
+        let area = 0;
+        const x0 = tx * 16, y0 = ty * 16;
+        for (let y = y0; y < Math.min(h, y0 + 16); y++) {
+          for (let x = x0; x < Math.min(w, x0 + 16); x++) {
+            area++;
+            if (mask[y * w + x] && smooth[y * w + x] > 0.72) solid++;
+          }
+        }
+        if (area && solid / area > 0.78) {
+          ctx.drawImage(authoredDirt, 0, 0, 16, 16, x0, y0, Math.min(16, w - x0), Math.min(16, h - y0));
+        }
+      }
+    }
+  }
 
   for (const p of dirtPebbles) {
     drawBattlePebble(ctx, p.x, p.y, '#6b5332', '#b89f74', '#e8d5ad');
@@ -801,6 +852,10 @@ export function stylizeHoennMap(params: {
   grassIndex: number;
   skipOrganicBaseGround?: boolean;
   hideNaturalDecorations?: boolean;
+  authoredGrass?: CanvasImageSource;
+  authoredDirt?: CanvasImageSource;
+  authoredTree?: CanvasImageSource;
+  authoredTreeSlim?: CanvasImageSource;
   extraDirtRects?: Array<{ x: number; y: number; w: number; h: number }>;
 }): StylizeHoennResult {
   const {
@@ -814,6 +869,10 @@ export function stylizeHoennMap(params: {
     grassIndex,
     skipOrganicBaseGround = false,
     hideNaturalDecorations = false,
+    authoredGrass,
+    authoredDirt,
+    authoredTree,
+    authoredTreeSlim,
     extraDirtRects,
   } = params;
 
@@ -1142,7 +1201,7 @@ export function stylizeHoennMap(params: {
   if (!skipOrganicBaseGround) {
     art.push(
       getOrCreatePixelImage(scene, `ow-${locationId}-ground`, pxW, pxH, scale, -0.2, (ctx) => {
-        paintOrganicBaseGround(ctx, mapWidth, mapHeight, theme, seed, terrainByTile, canopyShadeByTile);
+        paintOrganicBaseGround(ctx, mapWidth, mapHeight, theme, seed, terrainByTile, canopyShadeByTile, authoredGrass);
       })
     );
   }
@@ -1160,7 +1219,7 @@ export function stylizeHoennMap(params: {
             }
           }
         }
-        paintOrganicDirtMask(ctx, mask, pxW, pxH, theme, seed + 17, true);
+        paintOrganicDirtMask(ctx, mask, pxW, pxH, theme, seed + 17, true, authoredDirt);
       })
     );
   }
@@ -1216,7 +1275,6 @@ export function stylizeHoennMap(params: {
           const sprite = sharedNatureSprites.getTree(tree.style);
           const shadowRx = tree.style === 'WIDE' ? 18 : tree.style === 'CYPRESS' ? 11 : 15;
           drawBattleGroundShadow(ctx, tree.x + 1, tree.y, shadowRx, 5);
-          ctx.drawImage(sprite.trunk, Math.round(tree.x - sprite.trunk.width / 2), tree.y - sprite.trunk.height);
         }
 
         // Arbustos, troncos caídos e pedrinhas na borda da mata
@@ -1247,8 +1305,15 @@ export function stylizeHoennMap(params: {
       getOrCreatePixelImage(scene, `ow-${locationId}-canopy`, pxW, pxH, scale, 6.2, (ctx) => {
         for (const tree of trees) {
           const sprite = sharedNatureSprites.getTree(tree.style);
-          const cy = tree.y - sprite.canopyOffsetY;
-          ctx.drawImage(sprite.canopy, Math.round(tree.x - sprite.canopy.width / 2), cy - sprite.canopy.height);
+          if (authoredTree) {
+            const mirrored = hash2d(Math.round(tree.x / 16), Math.round(tree.y / 16), seed + 907) > 0.5;
+            const treeSprite = authoredTreeSlim && hash2d(Math.round(tree.x / 16), Math.round(tree.y / 16), seed + 1103) > 0.55
+              ? authoredTreeSlim : authoredTree;
+            drawMirroredTreePart(ctx, treeSprite, tree.x - 24, tree.y - 43, mirrored);
+          } else {
+            const cy = tree.y - sprite.canopyOffsetY;
+            ctx.drawImage(sprite.canopy, Math.round(tree.x - sprite.canopy.width / 2), cy - sprite.canopy.height);
+          }
         }
       })
     );

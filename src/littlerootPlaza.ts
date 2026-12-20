@@ -4,6 +4,7 @@ import type { ArenaTheme } from './battle/engine/types';
 import {
   drawBattleFlowerCluster,
   drawBattleGroundShadow,
+  drawMirroredTreePart,
   drawOrganicTallGrassCell,
   fillPixelEllipse,
   hash2d,
@@ -30,7 +31,20 @@ export const STARTING_PORTALS: Partial<Record<string, Partial<Record<'north' | '
 };
 
 const LAB: Footprint = { x: 3, y: 12, width: 7, height: 5 };
-export const LITTLEROOT_LAB_DOOR: Cell = { x: 7, y: 16 };
+export const LITTLEROOT_LAB_DOOR: Cell = { x: 8, y: 15 };
+const LAB_COLLISION_LEFT = 5;
+const LAB_COLLISION_RIGHT = 10;
+// A fachada ocupa exatamente a largura da colisão; a entrada é feita por interação.
+const LAB_COLLISION_ROWS: { y: number; left: number; right: number }[] = [
+  { y: 12, left: LAB_COLLISION_LEFT, right: LAB_COLLISION_RIGHT },
+  { y: 13, left: LAB_COLLISION_LEFT, right: LAB_COLLISION_RIGHT },
+  { y: 14, left: LAB_COLLISION_LEFT, right: LAB_COLLISION_RIGHT },
+  { y: 15, left: LAB_COLLISION_LEFT, right: LAB_COLLISION_RIGHT },
+];
+const LAB_VISUAL_SCALE_X = (LAB_COLLISION_RIGHT - LAB_COLLISION_LEFT + 1) / LAB.width;
+const LAB_VISUAL_SCALE_Y = 0.8;
+const LAB_VISUAL_X = LAB_COLLISION_LEFT;
+const LAB_VISUAL_Y = LAB.y;
 const HOMES: Footprint[] = [
   { x: 2, y: 4, width: 5, height: 5 },
   { x: 13, y: 4, width: 5, height: 5 },
@@ -102,7 +116,12 @@ const ROUTE_GRASS: Footprint[] = [
   { x: 2, y: 12, width: 3, height: 2 }, { x: 3, y: 14, width: 2, height: 1 },
   { x: 14, y: 13, width: 3, height: 2 }, { x: 14, y: 15, width: 2, height: 1 },
 ];
-const PLAZA_FIXTURES: Footprint[] = [11, 14, 17].map((y) => ({ x: 12, y, width: 3, height: 1 }));
+const PLAZA_FIXTURES: Footprint[] = [
+  // Os bancos e a fonte bloqueiam apenas a fileira que coincide com a base marcada.
+  { x: 12, y: 10, width: 3, height: 1 },
+  { x: 13, y: 14, width: 4, height: 1 },
+  { x: 12, y: 16, width: 3, height: 1 },
+];
 
 const contains = (area: Footprint, x: number, y: number) =>
   x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
@@ -156,7 +175,8 @@ export function prepareStartingMap(
   const seed = locationSeed(location);
   sharedNatureSprites.warmUp(theme);
 
-  const buildings = isTown ? [...HOMES, LAB] : [];
+  const buildingSources = isTown ? [...HOMES, LAB] : [];
+  const buildings = isTown ? HOMES : [];
   const props = isTown ? TOWN_PROPS : ROUTE_PROPS;
   const trees = forest(location, width, height).filter((tree) =>
     isTown || tree.y < RIVER_TOP - 1 || tree.y >= RIVER_BOTTOM + 2,
@@ -169,11 +189,11 @@ export function prepareStartingMap(
 
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const building = buildings.some((area) => contains(area, x, y));
+      const buildingSource = buildingSources.some((area) => contains(area, x, y));
       for (const layer of layers) {
         if (layer === collision) continue;
         const tile = layer.removeTileAt(x, y, true, false);
-        if (layer === details && building && tile && tile.index > 0) {
+        if (layer === details && buildingSource && tile && tile.index > 0) {
           // Copy the neighboring roof tiles over the original vent.
           const vent = x >= 4 && x <= 5;
           const index = vent && y === 12 ? 476 : vent && y === 13 ? 589 : tile.index;
@@ -181,7 +201,12 @@ export function prepareStartingMap(
         }
       }
       collision.removeTileAt(x, y, true, false);
-      if (building || (isTown && PLAZA_FIXTURES.some((area) => contains(area, x, y)))) block(x, y);
+      if (buildings.some((area) => contains(area, x, y)) || (isTown && PLAZA_FIXTURES.some((area) => contains(area, x, y)))) block(x, y);
+    }
+  }
+  if (isTown) {
+    for (const row of LAB_COLLISION_ROWS) {
+      for (let x = row.left; x <= row.right; x++) block(x, row.y);
     }
   }
   for (const { x, y } of trees) {
@@ -237,6 +262,11 @@ export function prepareStartingMap(
   }
 
   const scale = tileSize / 16;
+  const authoredGrass = scene.textures.get('authored-overworld-grass').getSourceImage() as CanvasImageSource;
+  const authoredDirt = scene.textures.get('authored-overworld-dirt').getSourceImage() as CanvasImageSource;
+  const authoredPlaza = scene.textures.get('authored-overworld-plaza').getSourceImage() as CanvasImageSource;
+  const authoredTree = scene.textures.get('authored-overworld-tree').getSourceImage() as CanvasImageSource;
+  const authoredTreeSlim = scene.textures.get('authored-overworld-tree-slim').getSourceImage() as CanvasImageSource;
   const art: (Phaser.GameObjects.Image | Phaser.GameObjects.Sprite)[] = [];
   const addLayer = (key: string, depth: number, paint: Paint) => {
     art.push(pixelImage(scene, `ow-${location}-${key}`, 0, 0, width * 16, height * 16, scale, depth, paint));
@@ -245,11 +275,11 @@ export function prepareStartingMap(
   // A chave separada evita reutilizar a textura antiga da rota no cache do Phaser.
   addLayer(isTown ? 'ground' : 'ground-riverbed', 0, (ctx) => {
     // Terreno orgânico dithered (idêntico à arena de batalha)
-    paintOrganicBaseGround(ctx, width, height, theme, seed, undefined, canopyShade);
+    paintOrganicBaseGround(ctx, width, height, theme, seed, undefined, canopyShade, authoredGrass);
 
     // Trilhas e praça de terra com bordas arredondadas e dithering orgânico
-    if (isTown) drawTownPaths(ctx, theme, seed);
-    else drawTrail(ctx, [[0, 9.5], [4, 9.5], [8, 8.5], [11, 8.5], [16, 11.5], [20, 11.5]], 24, theme, seed);
+    if (isTown) drawTownPlazaGround(ctx, authoredPlaza);
+    else drawTrail(ctx, [[0, 9.5], [4, 9.5], [8, 8.5], [11, 8.5], [16, 11.5], [20, 11.5]], 24, theme, seed, authoredDirt);
     if (!isTown) drawRouteRiverBanks(ctx, width * 16, seed);
     // Sombras de contato suaves sob casas e laboratório
     for (const area of buildings) {
@@ -257,6 +287,11 @@ export function prepareStartingMap(
       ctx.fillRect(area.x * 16 + 2, (area.y + area.height) * 16 - 4, area.width * 16 + 1, 5);
       ctx.fillStyle = 'rgba(10, 26, 14, 0.14)';
       ctx.fillRect(area.x * 16 + 4, (area.y + area.height) * 16 + 1, area.width * 16 - 2, 3);
+    }
+    if (isTown) {
+      // Sombra oval curta centrada sob a base da fachada transformada.
+      drawBattleGroundShadow(ctx, (LAB_VISUAL_X + LAB.width * LAB_VISUAL_SCALE_X / 2) * 16,
+        (LAB_VISUAL_Y + LAB.height * LAB_VISUAL_SCALE_Y) * 16, 48, 5);
     }
 
     // Flores orgânicas da paleta da batalha
@@ -279,7 +314,6 @@ export function prepareStartingMap(
       const y = (tree.y + 1) * 16 - 2;
       const shadowRx = tree.style === 'WIDE' ? 18 : tree.style === 'CYPRESS' ? 11 : 15;
       drawBattleGroundShadow(ctx, x + 1, y, shadowRx, 5);
-      ctx.drawImage(sprite.trunk, Math.round(x - sprite.trunk.width / 2), y - sprite.trunk.height);
     }
 
     // Arbustos e troncos decorativos nas bordas já bloqueadas da floresta
@@ -313,19 +347,31 @@ export function prepareStartingMap(
     addLayer('buildings', 1, (ctx) => {
       const tileset = details.tileset[0];
       const atlas = scene.textures.get('hoenn-overworld').getSourceImage() as HTMLImageElement;
-      for (const { x, y, index } of buildingTiles) {
+      const drawTile = (x: number, y: number, index: number, destX = x * 16, destY = y * 16) => {
         const source = tileset.getTileTextureCoordinates(index) as Cell | null;
-        if (source) ctx.drawImage(atlas, source.x, source.y, 16, 16, x * 16, y * 16, 16, 16);
+        if (source) ctx.drawImage(atlas, source.x, source.y, 16, 16, destX, destY, 16, 16);
+      };
+      for (const { x, y, index } of buildingTiles) {
+        if (!contains(LAB, x, y)) drawTile(x, y, index);
       }
+
+      ctx.save();
+      ctx.translate(LAB_VISUAL_X * 16, LAB_VISUAL_Y * 16);
+      ctx.scale(LAB_VISUAL_SCALE_X, LAB_VISUAL_SCALE_Y);
+      for (const { x, y, index } of buildingTiles) {
+        if (contains(LAB, x, y)) drawTile(x, y, index, (x - LAB.x) * 16, (y - LAB.y) * 16);
+      }
+      ctx.restore();
     });
   }
 
   addLayer('canopy', 6.2, (ctx) => {
     for (const tree of trees) {
-      const sprite = sharedNatureSprites.getTree(tree.style);
       const x = (tree.x + 1) * 16;
-      const y = (tree.y + 1) * 16 - 2 - sprite.canopyOffsetY;
-      ctx.drawImage(sprite.canopy, Math.round(x - sprite.canopy.width / 2), y - sprite.canopy.height);
+      const baseY = (tree.y + 1) * 16 - 2;
+      const mirrored = hash2d(tree.x, tree.y, seed + 907) > 0.5;
+      const treeSprite = hash2d(tree.x, tree.y, seed + 1103) > 0.55 ? authoredTreeSlim : authoredTree;
+      drawMirroredTreePart(ctx, treeSprite, x - 24, baseY - 43, mirrored);
     }
   });
 
@@ -345,7 +391,7 @@ export function prepareStartingMap(
 
   if (isTown) {
     const fountainScale = scale * 0.9;
-    art.push(fountainSprite(scene, 13.5 * tileSize, 12 * tileSize + 52 * scale,
+    art.push(fountainSprite(scene, 15 * tileSize, 12 * tileSize + 52 * scale,
       fountainScale, 4 + 14 / height));
     for (const y of [11, 17]) {
       art.push(pixelImage(scene, `ow-town-bench-${y}`, 12 * tileSize, (y - 0.5) * tileSize,
@@ -440,6 +486,7 @@ function drawTrail(
   halfWidth: number,
   theme: ArenaTheme,
   seed: number,
+  authoredDirt?: CanvasImageSource,
 ) {
   const { width, height } = ctx.canvas;
   const mask = new Uint8Array(width * height);
@@ -448,25 +495,12 @@ function drawTrail(
     const clampedR = Math.min(width, right);
     if (y >= 0 && y < height && clampedR > clampedL) mask.fill(1, y * width + clampedL, y * width + clampedR);
   });
-  paintOrganicDirtMask(ctx, mask, width, height, theme, seed + 17, false);
+  paintOrganicDirtMask(ctx, mask, width, height, theme, seed + 17, false, authoredDirt);
 }
 
-function drawTownPaths(ctx: CanvasRenderingContext2D, theme: ArenaTheme, seed: number) {
-  const { width, height } = ctx.canvas;
-  const mask = new Uint8Array(width * height);
-  const fillRow = (y: number, left: number, right: number) => {
-    const clampedL = Math.max(0, left);
-    const clampedR = Math.min(width, right);
-    if (y >= 0 && y < height && clampedR > clampedL) mask.fill(1, y * width + clampedL, y * width + clampedR);
-  };
-  trailRows([[0, 11.5], [7, 11.5], [11, 12]], 24, fillRow);
-  for (let y = 162; y < 297; y++) {
-    const corner = Math.max(0, 8 - (y - 162), 8 - (296 - y));
-    fillRow(y, 145 + corner, 282 - corner);
-  }
-  for (let y = 270; y < 289; y++) fillRow(y, 112, 154);
-  for (let y = 137; y < 153; y++) fillRow(y, 80, 249);
-  paintOrganicDirtMask(ctx, mask, width, height, theme, seed + 29, false);
+function drawTownPlazaGround(ctx: CanvasRenderingContext2D, authoredPlaza: CanvasImageSource) {
+  // Sprite completo do Aseprite, desenhado no tamanho original.
+  ctx.drawImage(authoredPlaza, 0, 0, 160, 112, 144, 160, 160, 112);
 }
 
 function routeRiverFlowSprite(
