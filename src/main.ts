@@ -634,6 +634,11 @@ class RouteScene extends Phaser.Scene {
 
   preload() {
     this.load.image('hoenn-overworld', '/assets/gracidea/tileset.png');
+    this.load.image('authored-overworld-grass', '/assets/overworld-custom/grass.png');
+    this.load.image('authored-overworld-dirt', '/assets/overworld-custom/path.png');
+    this.load.image('authored-overworld-plaza', '/assets/overworld-custom/plaza-sample.png');
+    this.load.image('authored-overworld-tree', '/assets/overworld-custom/tree.png');
+    this.load.image('authored-overworld-tree-slim', '/assets/overworld-custom/tree-slim.png');
     this.load.image('nurse-joy-source', '/assets/characters/nurse-joy-sheet.png');
     this.load.image('pokemart-floor-pokeball', itemSpriteUrl('Pokébola'));
     this.load.image('house-furniture-atlas', '/assets/housing/furniture-atlas.png');
@@ -2585,6 +2590,10 @@ class RouteScene extends Phaser.Scene {
         layersByGroup: this.mapLayersByGroup,
         collisionLayer: this.collisionLayer,
         grassIndex: GRASS_INDEX,
+        authoredGrass: this.textures.get('authored-overworld-grass').getSourceImage() as CanvasImageSource,
+        authoredDirt: this.textures.get('authored-overworld-dirt').getSourceImage() as CanvasImageSource,
+        authoredTree: this.textures.get('authored-overworld-tree').getSourceImage() as CanvasImageSource,
+        authoredTreeSlim: this.textures.get('authored-overworld-tree-slim').getSourceImage() as CanvasImageSource,
         extraDirtRects: locationId === 'oldale'
           ? [{ x: 8, y: this.mapHeight - 2, w: 3, h: 2 }]
           : locationId === 'route102'
@@ -4194,10 +4203,10 @@ class RouteScene extends Phaser.Scene {
   }
 
   private createLabBeacon() {
-    // Placa clara sobre o Laboratório de Littleroot (x=3..10, y=12..16)
-    const cx = 7 * TILE;
-    const cy = 11.75 * TILE;
-    const container = this.add.container(cx, cy).setDepth(12);
+    // Placa clara centralizada sobre a fachada alinhada à colisão.
+    const cx = 8 * TILE;
+    const cy = 11.5 * TILE;
+    const container = this.add.container(cx, cy).setScale(0.8).setDepth(12);
     const plate = this.add.rectangle(0, 0, 210, 24, 0x172724).setStrokeStyle(2, 0xe5c158);
     const label = this.add.text(0, 0, 'LAB. CARLOS HENRIQUE', {
       fontFamily: 'monospace',
