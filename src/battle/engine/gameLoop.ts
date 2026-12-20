@@ -141,6 +141,7 @@ function createFighter(side: TeamSide, rawPokemon: PlayerPokemon, x: number, y: 
     dashDirY: 0,
     invulnTimer: 0,
     slowTimer: 0,
+    stunTimer: 0,
     hitFlashTimer: 0,
     knockVx: 0,
     knockVy: 0,
@@ -224,7 +225,8 @@ export class ArenaGameLoop {
     trainerName: string | undefined,
     callbacks: GameLoopCallbacks,
     pvpConfig?: PvpLoopConfig,
-    trainerKey?: string
+    trainerKey?: string,
+    playerCharacterId?: string
   ) {
     this.canvas = canvas;
     const context = canvas.getContext('2d');
@@ -307,6 +309,7 @@ export class ArenaGameLoop {
       opponentType: initialData.battle.opponent_type,
       trainerKey,
       trainerName: pvpConfig?.opponentUsername || trainerName || 'Treinador Rival',
+      playerCharacterId,
       theme,
       worldWidth,
       worldHeight,
@@ -331,6 +334,8 @@ export class ArenaGameLoop {
       projectiles: [],
       areaEffects: [],
       voidHoles: [],
+      gasClouds: [],
+      gasSpawnTimer: 2.2,
       telegraphs: [],
       decals: [],
       particles: [],
@@ -2196,6 +2201,9 @@ export class ArenaGameLoop {
       if (s.theme === 'DARK_GYM') {
         this.updateDarkVoidHoles(dt);
       }
+      if (s.trainerKey === 'lee-rustboro-gym') {
+        this.updateParalysisGasClouds(dt);
+      }
 
       if (this.pvp) {
         this.pvpStateEmitAccum += dt;
@@ -2327,7 +2335,12 @@ export class ArenaGameLoop {
     if (this.keysDown.has('a') || this.keysDown.has('arrowleft')) ix -= 1;
     if (this.keysDown.has('d') || this.keysDown.has('arrowright')) ix += 1;
 
-    if (ix !== 0 || iy !== 0) {
+    if (p.stunTimer > 0) {
+      targetVx = 0;
+      targetVy = 0;
+      p.vx = 0;
+      p.vy = 0;
+    } else if (ix !== 0 || iy !== 0) {
       const len = Math.hypot(ix, iy);
       const slowFactor = p.slowTimer > 0 ? 0.55 : 1;
       const speedBuff = this.state.playerBuffs.speedMult;
@@ -2447,6 +2460,7 @@ export class ArenaGameLoop {
   private integrateRemoteOpponentTimers(f: Fighter, dt: number): void {
     f.invulnTimer = Math.max(0, f.invulnTimer - dt);
     f.slowTimer = Math.max(0, f.slowTimer - dt);
+    f.stunTimer = Math.max(0, f.stunTimer - dt);
     f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dt);
 
     const damp = Math.pow(0.04, dt);
@@ -2464,7 +2478,12 @@ export class ArenaGameLoop {
   private integrateFighter(f: Fighter, dt: number): void {
     f.invulnTimer = Math.max(0, f.invulnTimer - dt);
     f.slowTimer = Math.max(0, f.slowTimer - dt);
+    f.stunTimer = Math.max(0, f.stunTimer - dt);
     f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dt);
+    if (f.stunTimer > 0) {
+      f.vx = 0;
+      f.vy = 0;
+    }
 
     f.x += (f.vx + f.knockVx) * dt;
     f.y += (f.vy + f.knockVy) * dt;
@@ -2479,6 +2498,71 @@ export class ArenaGameLoop {
     for (let i = f.afterimages.length - 1; i >= 0; i--) {
       f.afterimages[i].alpha -= dt * 4.2;
       if (f.afterimages[i].alpha <= 0) f.afterimages.splice(i, 1);
+    }
+  }
+
+  private updateParalysisGasClouds(dt: number): void {
+    const s = this.state;
+    s.gasSpawnTimer -= dt;
+    if (s.gasSpawnTimer <= 0 && s.gasClouds.length < 3) {
+      const margin = 64;
+      const minX = s.bounds.left + margin;
+      const maxX = Math.max(minX + 20, s.bounds.right - margin);
+      const minY = s.bounds.top + margin;
+      const maxY = Math.max(minY + 20, s.bounds.bottom - margin);
+
+      let gx = minX + Math.random() * (maxX - minX);
+      let gy = minY + Math.random() * (maxY - minY);
+      // Evita nascer exatamente em cima do player ou oponente
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const cx = minX + Math.random() * (maxX - minX);
+        const cy = minY + Math.random() * (maxY - minY);
+        const dPlayer = Math.hypot(cx - s.player.x, cy - s.player.y);
+        const dOpp = Math.hypot(cx - s.opponent.x, cy - s.opponent.y);
+        if (dPlayer > 85 && dOpp > 85) {
+          gx = cx;
+          gy = cy;
+          break;
+        }
+      }
+
+      s.gasClouds.push({
+        id: Math.floor(s.elapsed * 1000) + s.gasClouds.length + Math.floor(Math.random() * 1000),
+        x: gx,
+        y: gy,
+        radius: 82 + Math.random() * 24,
+        age: 0,
+        duration: 5.0 + Math.random() * 2.5,
+      });
+      s.gasSpawnTimer = 2.4 + Math.random() * 1.6;
+    }
+
+    for (let i = s.gasClouds.length - 1; i >= 0; i--) {
+      const cloud = s.gasClouds[i];
+      cloud.age += dt;
+      if (cloud.age >= cloud.duration) {
+        s.gasClouds.splice(i, 1);
+        continue;
+      }
+
+      // Ativo após 0.55s de surgimento e antes dos últimos 0.45s de dissipação
+      const isActive = cloud.age >= 0.55 && cloud.age <= cloud.duration - 0.45;
+      if (!isActive) continue;
+
+      const fighters = [s.player, s.opponent];
+      for (const fighter of fighters) {
+        if (fighter.hp <= 0) continue;
+        const dist = Math.hypot(fighter.x - cloud.x, fighter.y - cloud.y);
+        if (dist <= cloud.radius + fighter.radius * 0.45 && fighter.slowTimer <= 0.1) {
+          fighter.slowTimer = 2.8;
+          if (Math.random() < 0.45) {
+            fighter.stunTimer = Math.max(fighter.stunTimer, 1.15);
+            spawnStatusText(s, fighter.x, fighter.y - 64, 'PARALISADO!', '#facc15', 1.0);
+          } else {
+            spawnStatusText(s, fighter.x, fighter.y - 62, 'PARALISADO!', '#facc15', 0.9);
+          }
+        }
+      }
     }
   }
 

@@ -13,6 +13,14 @@
   background: #000;
 }
 
+.yumi-intro-root.is-grass {
+  --ink: #0a1f12;
+  --violet: #2e7d32;
+  --magenta: #8bc34a;
+  --lilac: #eaf5d3;
+  --gold: #ffd86b;
+}
+
 .yumi-intro-stage {
   position: relative;
   width: 100%;

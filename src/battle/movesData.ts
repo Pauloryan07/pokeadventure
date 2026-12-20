@@ -537,6 +537,15 @@ export const MOVES_DB: Record<string, MoveDefinition> = {
     accuracy: 100,
     description: 'Chicoteia o oponente com cipós ágeis.',
   },
+  'bullet-seed': {
+    id: 'bullet-seed',
+    name: 'Bullet Seed',
+    type: 'Planta',
+    category: 'physical',
+    power: 25,
+    accuracy: 100,
+    description: 'Dispara sementes velozes contra o alvo.',
+  },
   'razor-leaf': {
     id: 'razor-leaf',
     name: 'Razor Leaf',
@@ -2281,6 +2290,34 @@ export function getLearnsetForSpecies(
 
 export function getMoveById(moveId: string): MoveDefinition | undefined {
   return MOVES_DB[moveId];
+}
+
+export function findMoveByTmName(itemName: string): MoveDefinition | undefined {
+  const cleaned = itemName
+    .replace(/^(?:TM|HM)\s*\d*\s*[-:–]?\s*/i, '')
+    .trim();
+  if (!cleaned) return undefined;
+  const slug = cleaned
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  if (MOVES_DB[slug]) return MOVES_DB[slug];
+  const lower = cleaned.toLowerCase();
+  return Object.values(MOVES_DB).find((m) => m.name.toLowerCase() === lower);
+}
+
+export function canPokemonLearnTmMove(
+  pokedexNumber: number,
+  typePrimary: string,
+  typeSecondary: string | null | undefined,
+  move: MoveDefinition
+): boolean {
+  const learnset = getLearnsetForSpecies(pokedexNumber, typePrimary, typeSecondary);
+  if (learnset.some((entry) => entry.moveId === move.id)) return true;
+  const moveType = normalizePokemonType(move.type);
+  if (!moveType || moveType === 'Normal') return true;
+  return normalizePokemonType(typePrimary) === moveType
+    || normalizePokemonType(typeSecondary) === moveType;
 }
 
 /**

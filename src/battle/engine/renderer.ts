@@ -45,6 +45,7 @@ const CROSSHAIR_PALETTE_BY_THEME: Record<ArenaTheme, CrosshairPalette> = {
   ROUTE: { arm: '#00E5FF', core: '#FFFFFF', outline: '#000000' },
   CAVE: { arm: '#FFFFFF', core: '#FFE600', outline: '#000000' },
   DARK_GYM: { arm: '#E879F9', core: '#FFFFFF', outline: '#000000' },
+  GRASS_GYM: { arm: '#4ADE80', core: '#FFFFFF', outline: '#000000' },
 };
 
 type RenderSlotKind = 'TRAINER_PLAYER' | 'TRAINER_OPPONENT' | 'OBSTACLE' | 'FIGHTER_PLAYER' | 'FIGHTER_OPPONENT' | 'PROJECTILE';
@@ -165,6 +166,9 @@ export class ArenaRenderer {
     if (state.voidHoles.length > 0) {
       this.drawDarkVoidHoles(ctx, state.voidHoles, state.elapsed);
     }
+    if (state.gasClouds.length > 0) {
+      this.drawParalysisGasClouds(ctx, state.gasClouds, state.elapsed);
+    }
     if (state.areaEffects.length > 0) {
       this.drawAreaEffects(ctx, state.areaEffects);
     }
@@ -211,10 +215,10 @@ export class ArenaRenderer {
       const slot = this.renderPool[i];
       switch (slot.kind) {
         case 'TRAINER_PLAYER':
-          this.drawTrainer(ctx, slot.x, slot.y, 'PLAYER', playerOnLeft, state.elapsed, state.playerTrainerReact, state.trainerKey);
+          this.drawTrainer(ctx, slot.x, slot.y, 'PLAYER', playerOnLeft, state.elapsed, state.playerTrainerReact, state.trainerKey, state.playerCharacterId);
           break;
         case 'TRAINER_OPPONENT':
-          this.drawTrainer(ctx, slot.x, slot.y, 'OPPONENT', !playerOnLeft, state.elapsed, state.opponentTrainerReact, state.trainerKey);
+          this.drawTrainer(ctx, slot.x, slot.y, 'OPPONENT', !playerOnLeft, state.elapsed, state.opponentTrainerReact, state.trainerKey, state.playerCharacterId);
           break;
         case 'OBSTACLE':
           this.drawObstacle(ctx, slot.obstacle!, state);
@@ -316,7 +320,8 @@ export class ArenaRenderer {
     isLeftSide: boolean,
     elapsed: number,
     react: { state: TrainerReactState; timer: number },
-    trainerKey?: string
+    trainerKey?: string,
+    playerCharacterId?: string
   ): void {
     ctx.fillStyle = 'rgba(10, 26, 14, 0.22)';
     ctx.beginPath();
@@ -328,12 +333,15 @@ export class ArenaRenderer {
     ctx.fill();
 
     const isYumi = side === 'OPPONENT' && trainerKey === 'yumi-petalburg-gym';
+    const isLee = side === 'OPPONENT' && trainerKey === 'lee-rustboro-gym';
     const sheet =
       side === 'PLAYER'
-        ? this.pixelAssets.getPlayerTrainerSheet()
+        ? this.pixelAssets.getPlayerTrainerSheet(playerCharacterId)
         : isYumi
           ? this.pixelAssets.getYumiTrainerSheet() ?? this.pixelAssets.getRivalTrainerSheet()
-          : this.pixelAssets.getRivalTrainerSheet();
+          : isLee
+            ? this.pixelAssets.getLeeTrainerSheet() ?? this.pixelAssets.getRivalTrainerSheet()
+            : this.pixelAssets.getRivalTrainerSheet();
 
     if (!sheet) return;
 
@@ -364,6 +372,20 @@ export class ArenaRenderer {
       ctx.translate(x + rx, y + 6 + ry);
       ctx.scale((isLeftSide ? -1 : 1) * scaleX, scaleY);
       ctx.drawImage(sheet, 0, 0, sw, sh, -drawW * 0.5, -drawH, drawW, drawH);
+      ctx.restore();
+      return;
+    }
+
+    if (isLee && sheet === this.pixelAssets.getLeeTrainerSheet()) {
+      const leeDrawH = 56;
+      const sw = sheet.width;
+      const sh = sheet.height;
+      const drawW = sh > 0 ? Math.round(leeDrawH * (sw / sh)) : 32;
+      ctx.save();
+      ctx.translate(x + rx, y + 6 + ry);
+      // Frame do meio olha para a direita; no lado direito espelhamos para olhar para a esquerda.
+      ctx.scale((isLeftSide ? 1 : -1) * scaleX, scaleY);
+      ctx.drawImage(sheet, 0, 0, sw, sh, -drawW * 0.5, -leeDrawH, drawW, leeDrawH);
       ctx.restore();
       return;
     }
@@ -1145,6 +1167,76 @@ export class ArenaRenderer {
     }
 
     ctx.restore();
+  }
+
+  private drawParalysisGasClouds(
+    ctx: CanvasRenderingContext2D,
+    clouds: ArenaState['gasClouds'],
+    elapsed: number
+  ): void {
+    for (const cloud of clouds) {
+      const fadeIn = Math.min(1, cloud.age / 0.55);
+      const fadeOut = Math.min(1, Math.max(0, (cloud.duration - cloud.age) / 0.5));
+      const alpha = fadeIn * fadeOut;
+      if (alpha <= 0.01) continue;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const r = cloud.radius;
+
+      // Névoa base rente ao chão
+      const baseGrad = ctx.createRadialGradient(cloud.x, cloud.y + 4, r * 0.1, cloud.x, cloud.y + 4, r * 1.15);
+      baseGrad.addColorStop(0, 'rgba(190, 242, 100, 0.34)');
+      baseGrad.addColorStop(0.55, 'rgba(250, 204, 21, 0.20)');
+      baseGrad.addColorStop(1, 'rgba(132, 204, 22, 0)');
+      ctx.fillStyle = baseGrad;
+      ctx.beginPath();
+      ctx.ellipse(cloud.x, cloud.y + 4, r * 1.15, r * 0.78, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Bolsões de gás ondulantes e sobrepostos (efeito de fumaça/nuvem orgânica)
+      const puffCount = 8;
+      for (let i = 0; i < puffCount; i++) {
+        const seedAng = cloud.id * 1.37 + (i * Math.PI * 2) / puffCount;
+        const swirl = seedAng + elapsed * (0.65 + (i % 3) * 0.22);
+        const orbitDist = r * (0.24 + 0.26 * Math.sin(elapsed * 1.4 + i * 1.9));
+        const px = cloud.x + Math.cos(swirl) * orbitDist;
+        const py =
+          cloud.y +
+          Math.sin(swirl) * orbitDist * 0.68 -
+          Math.abs(Math.sin(elapsed * 1.7 + i * 2.1)) * 6;
+        const puffR = r * (0.42 + 0.14 * Math.sin(elapsed * 2.3 + i * 1.5));
+
+        const pGrad = ctx.createRadialGradient(px, py, puffR * 0.12, px, py, puffR);
+        if (i % 2 === 0) {
+          pGrad.addColorStop(0, 'rgba(254, 240, 138, 0.42)');
+          pGrad.addColorStop(0.5, 'rgba(234, 179, 8, 0.24)');
+          pGrad.addColorStop(1, 'rgba(234, 179, 8, 0)');
+        } else {
+          pGrad.addColorStop(0, 'rgba(217, 249, 157, 0.40)');
+          pGrad.addColorStop(0.5, 'rgba(132, 204, 22, 0.22)');
+          pGrad.addColorStop(1, 'rgba(101, 163, 13, 0)');
+        }
+        ctx.fillStyle = pGrad;
+        ctx.beginPath();
+        ctx.arc(px, py, puffR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Fiapos de vapor subindo + faíscas elétricas de paralisia
+      for (let i = 0; i < 6; i++) {
+        const phase = (elapsed * 0.9 + i * 0.21 + (cloud.id % 7) * 0.13) % 1;
+        const sx = cloud.x + Math.sin(elapsed * 2.2 + i * 2.4 + cloud.id) * (r * 0.55);
+        const sy = cloud.y + 8 - phase * (r * 0.95);
+        const wispAlpha = Math.sin(phase * Math.PI) * 0.7;
+        ctx.fillStyle = `rgba(254, 249, 195, ${wispAlpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2.2 + (1 - phase) * 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
   }
 
   private drawDarkVoidHoles(

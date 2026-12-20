@@ -103,6 +103,16 @@ export class AccountRepository {
     return result.changes === 2;
   }
 
+  async chargeMoney(trainerId: number, amount: number): Promise<boolean> {
+    const result = await execute(
+      `UPDATE game_accounts
+       SET money = money - ?, updated_at = CURRENT_TIMESTAMP
+       WHERE trainer_id = ? AND money >= ?`,
+      [amount, trainerId, amount]
+    );
+    return result.changes === 1;
+  }
+
   async createSession(trainerId: number, tokenHash: string, expiresAt: string): Promise<void> {
     await execute(
       `INSERT INTO auth_sessions (token_hash, trainer_id, expires_at) VALUES (?, ?, ?)`,

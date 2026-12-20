@@ -431,8 +431,8 @@ export const battleApi = {
       durationSeconds?: number;
       summary?: string;
     }
-  ): Promise<BattleStateDTO & { trainerReward?: { amount: number; cooldownUntil: string } }> {
-    return request<BattleStateDTO & { trainerReward?: { amount: number; cooldownUntil: string } }>(`/battles/${battleId}/finish`, {
+  ): Promise<BattleStateDTO & { trainerReward?: { amount: number; cooldownUntil: string }; trainerItemReward?: { name: string } }> {
+    return request<BattleStateDTO & { trainerReward?: { amount: number; cooldownUntil: string }; trainerItemReward?: { name: string } }>(`/battles/${battleId}/finish`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -501,6 +501,9 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify({ recipientTrainerId, amount }),
     });
+  },
+  payTravelFare(): Promise<{ money: number }> {
+    return request('/auth/travel-fare', { method: 'POST', body: JSON.stringify({}) });
   },
   updateProfile(payload: {
     currentPassword?: string;

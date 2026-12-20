@@ -488,10 +488,11 @@ export class BattleOverlay {
 
   private render() {
     if (!this.isOpen()) return;
+    const leeGymBattle = this.lastStartParams?.trainerKey === 'lee-rustboro-gym';
 
     if (this.loadingText || this.fatalError || !this.state) {
       this.root.innerHTML = `
-        <div class="bo-viewport">
+        <div class="bo-viewport${leeGymBattle ? ' is-grass-gym' : ''}">
           <div class="bo-sky"></div>
           <div class="bo-hills"></div>
           <div class="bo-field"><div class="bo-court-line"></div><div class="bo-center-ring"></div></div>
@@ -587,7 +588,7 @@ export class BattleOverlay {
       `;
 
     this.root.innerHTML = `
-      <div class="bo-viewport">
+      <div class="bo-viewport${leeGymBattle ? ' is-grass-gym' : ''}">
         <div class="bo-sky"></div>
         <div class="bo-hills"></div>
         <div class="bo-field"><div class="bo-court-line"></div><div class="bo-center-ring"></div></div>
@@ -609,6 +610,7 @@ export class BattleOverlay {
 
         <main class="bo-stage">
           <section class="bo-zone bo-zone--opponent">
+            ${leeGymBattle ? '<img class="bo-trainer-sprite bo-trainer-sprite--opponent" src="/assets/characters/lee-battle-overworld.png" alt="Lee, olhando para o jogador">' : ''}
             <div class="bo-card bo-card--opponent">
               <div class="bo-card-top">
                 <div class="bo-name-group">
@@ -636,6 +638,7 @@ export class BattleOverlay {
           </section>
 
           <section class="bo-zone bo-zone--player">
+            ${leeGymBattle ? '<img class="bo-trainer-sprite bo-trainer-sprite--player" src="/assets/characters/rustboro-player-battle.png" alt="Treinador do jogador, olhando para Lee">' : ''}
             <div class="bo-platform bo-platform--player">
               <div class="bo-shadow bo-shadow--lg"></div>
               <img class="bo-sprite bo-sprite--player bo-anim-${this.playerAnim}"

@@ -18,6 +18,7 @@ function pvpThemeToLocation(theme: PvpArenaTheme): string {
 
 export interface ArenaStartParams extends StartBattleParams {
   location?: string;
+  playerCharacterId?: string;
 }
 
 export interface ArenaFinishResult {
@@ -25,6 +26,7 @@ export interface ArenaFinishResult {
   evolvedPokedexNumbers?: number[];
   capturedPokedexNumbers?: number[];
   trainerReward?: { amount: number; cooldownUntil: string };
+  trainerItemReward?: { name: string };
 }
 
 export interface ArenaOpenOptions {
@@ -61,6 +63,7 @@ export class BattleArena {
   private capturedPokedexNumbers: number[] = [];
   private finishPersistPromise: Promise<void> | null = null;
   private trainerReward?: ArenaFinishResult['trainerReward'];
+  private trainerItemReward?: ArenaFinishResult['trainerItemReward'];
   private isPvpSession = false;
   private pvpUnsubs: Array<() => void> = [];
 
@@ -96,6 +99,7 @@ export class BattleArena {
     this.capturedPokedexNumbers = [];
     this.finishPersistPromise = null;
     this.trainerReward = undefined;
+    this.trainerItemReward = undefined;
     this.revealed = false;
     this.loopStarted = false;
     this.closingOrEvolving = false;
@@ -187,6 +191,7 @@ export class BattleArena {
                 const pendingEvos = persisted.pendingEvolutions ?? [];
                 this.pendingEvolutions = pendingEvos;
                 this.trainerReward = persisted.trainerReward;
+                this.trainerItemReward = persisted.trainerItemReward;
 
                 for (const evo of pendingEvos) {
                   void preloadPokemonDisplaySprite(evo.currentPokedexNumber, {
@@ -210,7 +215,8 @@ export class BattleArena {
           },
         },
         undefined,
-        params.trainerKey
+        params.trainerKey,
+        params.playerCharacterId
       );
 
       if (!options.hiddenUntilReveal) {
@@ -244,6 +250,7 @@ export class BattleArena {
     this.capturedPokedexNumbers = [];
     this.finishPersistPromise = null;
     this.trainerReward = undefined;
+    this.trainerItemReward = undefined;
     this.revealed = false;
     this.loopStarted = false;
     this.closingOrEvolving = false;
@@ -560,6 +567,7 @@ export class BattleArena {
         capturedPokedexNumbers:
           this.capturedPokedexNumbers.length > 0 ? [...this.capturedPokedexNumbers] : undefined,
         trainerReward: this.trainerReward,
+        trainerItemReward: this.trainerItemReward,
       });
     }
   }

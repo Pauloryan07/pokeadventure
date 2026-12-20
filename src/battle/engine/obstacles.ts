@@ -9,15 +9,16 @@ const CAVE_LOCATIONS = new Set([
   'route116',
   'lavaridge',
   'fallarbor',
-  'rustboro',
 ]);
 
 const GRASS_LOCATIONS = new Set([
+  'wild-grass',
   'littleroot',
   'route101',
   'route102',
   'route103',
   'route104',
+  'rustboro',
   'route117',
   'route118',
   'route119',
@@ -48,6 +49,7 @@ export function resolveArenaTheme(location?: string): ArenaTheme {
   if (!location) return 'GRASS';
   const key = location.toLowerCase();
   if (key === 'petalburg-gym' || key.includes('dark-gym')) return 'DARK_GYM';
+  if (key === 'rustboro-gym' || key.includes('grass-gym')) return 'GRASS_GYM';
   if (CAVE_LOCATIONS.has(key)) return 'CAVE';
   if (GRASS_LOCATIONS.has(key)) return 'GRASS';
   return 'ROUTE';
@@ -170,7 +172,7 @@ export function generateObstacles(theme: ArenaTheme, bounds: ArenaBounds): Obsta
     ];
   }
 
-  if (theme === 'DARK_GYM') {
+  if (theme === 'DARK_GYM' || theme === 'GRASS_GYM') {
     return [
       {
         id: 'obs-1',

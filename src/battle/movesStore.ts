@@ -299,6 +299,38 @@ export function assignMoveToSlot(
   return updated;
 }
 
+export function unlockTmMove(
+  pokemon: PlayerPokemon,
+  moveId: string
+): { state: PokemonMovesState; autoEquippedSlot: CombatSlotIndex | null } {
+  const current = ensurePokemonMoves(pokemon);
+  const def = getMoveById(moveId);
+  if (!def) return { state: current, autoEquippedSlot: null };
+
+  const unlockedSet = new Set(current.unlocked);
+  unlockedSet.add(moveId);
+  const nextEquipped = normalizeFixedSlots(current.equipped);
+  let autoEquippedSlot: CombatSlotIndex | null = null;
+
+  if (!nextEquipped.some((s) => s?.moveId === moveId)) {
+    const emptyIdx = firstEmptySlotIndex(nextEquipped);
+    if (emptyIdx >= 0) {
+      nextEquipped[emptyIdx] = createSlot(moveId);
+      autoEquippedSlot = emptyIdx as CombatSlotIndex;
+    }
+  }
+
+  const store = readStore();
+  const updated: PokemonMovesState = {
+    ...current,
+    unlocked: Array.from(unlockedSet),
+    equipped: nextEquipped,
+  };
+  store[String(pokemon.id)] = updated;
+  writeStore(store);
+  return { state: updated, autoEquippedSlot };
+}
+
 /**
  * Monta os até 4 golpes ativos de um Pokémon oponente (selvagem ou treinador)
  * de acordo com o learnset oficial da espécie no nível atual.

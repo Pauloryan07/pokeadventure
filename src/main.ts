@@ -67,7 +67,7 @@ import {
   prepareStartingMap,
   STARTING_PORTALS,
 } from './littlerootPlaza';
-import { createDarkPetalburgGym, stylizeHoennMap } from './overworldArt';
+import { createLeafGymExterior, createRustboroCityProps, createRustboroCityTrees, drawOrganicTallGrassCell, stylizeHoennMap } from './overworldArt';
 import {
   ALL_STARTER_OPTIONS,
   STARTER_GENERATIONS,
@@ -195,6 +195,22 @@ const LITTLEROOT_REMOVED_PAD_TILES = new Set(['5,9', '14,9']);
 const LITTLEROOT_REMOVED_STATIC_SPRITE_TILES = new Set(['5,9']);
 const ROUTE103_DEAD_END_PATH_TILES = new Set([2490, 2714, 2715, 2716]);
 const TREE_CANOPY_TILE_GIDS = new Set([99, 100, 212, 213, 216, 217, 218, 219]);
+const TREE_TILE_GIDS = new Set([99, 100, 212, 213, 216, 217, 218, 219, 325, 326, 329, 330, 331, 438, 439, 551, 552]);
+const TREE_TRUNK_TILE_GIDS = new Set([325, 326, 329, 330, 331, 438, 439, 551, 552]);
+const WALKABLE_PATH_TILE_GIDS = new Set([
+  2488, 2489, 2490, 2601, 2602, 2603, 2714, 2715, 2716,
+  2491, 2492, 2493, 2604, 2605, 2606, 2717, 2718, 2719,
+]);
+const RUSTBORO_WALKABLE_PATH_TILE_GIDS = new Set([
+  2, 3, 115,
+  2503, 2504, 2505,
+  2616, 2617, 2618,
+  2729, 2730, 2731,
+  3288, 3289, 3290,
+  3401, 3402, 3403,
+  3514, 3515, 3516,
+]);
+const BLOCKING_OBJECT_OVERLAY_GIDS = new Set([202, 203, 205, 315, 316, 907]);
 // Compact Hoenn-style station placed above Route 103's existing eastbound trail.
 const STATION = {
   location: 'route103', x: 63, y: 6, width: 7, height: 3,
@@ -228,7 +244,7 @@ const LOCATIONS: Record<string, { file: string; title: string }> = {
   ...Object.fromEntries(Array.from({ length: 34 }, (_, index) => {
     const number = index + 101;
     const id = `route${number}`;
-    return [id, { file: `hoenn-route-${number}`, title: number === 102 || number === 104 ? 'Floresta Escura' : `Rota ${number}` }];
+    return [id, { file: `hoenn-route-${number}`, title: number === 102 ? 'Floresta Escura' : `Rota ${number}` }];
   })),
 };
 
@@ -337,7 +353,7 @@ const SPECIES: Record<number, string> = {
 
 const WILD_BY_LOCATION: Record<string, number[]> = {
   route101: [16, 19, 161, 163, 261, 263, 265],
-  route102: [92, 198, 200, 215, 228, 261, 353, 355, 10, 13, 165, 167, 265, 290],
+  route102: [10, 13, 16, 19, 43, 92, 161, 163, 165, 167, 183, 198, 200, 215, 228, 261, 263, 265, 270, 276, 278, 280, 285, 290, 353, 355],
   route103: [16, 21, 52, 161, 183, 278, 279, 263],
   route104: [92, 198, 200, 215, 228, 261, 353, 355, 10, 13, 165, 167, 265, 290],
   route105: [54, 60, 72, 116, 129, 170, 278, 320],
@@ -628,6 +644,8 @@ class RouteScene extends Phaser.Scene {
   private onlineTrainers = new Map<number, OnlineTrainerView>();
   private visitedLocations = new Set<LocationId>(['littleroot']);
   private locationLabel!: Phaser.GameObjects.Text;
+  private locationSubtitleLabel?: Phaser.GameObjects.Text;
+  private locationLabelCentered = false;
   private runStateLabel!: Phaser.GameObjects.Text;
 
   constructor() { super('route'); }
@@ -645,6 +663,16 @@ class RouteScene extends Phaser.Scene {
     this.load.image('healing-machine-reference', '/assets/housing/healing-machine-reference.png');
     this.load.image('breeding-machine-reference', '/assets/housing/breeding-machine-reference.png');
     this.load.image('petalburg-gym-interior', '/assets/gyms/petalburg-gym-interior.jpg');
+    this.load.image('rustboro-gym-interior', '/assets/gyms/rustboro-gym-interior.png');
+    this.load.image('petalburg-gym-exterior', '/assets/gyms/petalburg-gym-exterior.png');
+    this.load.image('lee-gym-leader', '/assets/characters/lee-gym-leader.png');
+    this.load.image('flora-badge', '/assets/badges/flora-badge.png');
+    this.load.image('rustboro-gym-exterior', '/assets/gyms/rustboro-gym-exterior.png');
+    this.load.image('vines-sheet', '/assets/overworld/vines-sheet.png');
+    this.load.image('route116-helicopter', '/assets/overworld/helicopter-side.png');
+    this.load.image('slateport-ferryman', '/assets/characters/slateport-ferryman.png');
+    this.load.image('rustboro-pokecenter-overgrown', '/assets/overworld/rustboro-pokecenter-overgrown.png');
+    this.load.image('rustboro-pokemart-overgrown', '/assets/overworld/rustboro-pokemart-overgrown.png');
     this.load.image('yumi-gym-leader', '/assets/characters/yumi-gym-leader.jpg');
     this.load.image('yumi-vs-portrait', '/assets/characters/yumi-vs-portrait.jpg');
     this.load.image('professor-carlos-sheet', '/assets/characters/professor-carlos.png');
@@ -892,6 +920,22 @@ class RouteScene extends Phaser.Scene {
     document.getElementById('house-breeding-father')?.addEventListener('change', () => this.renderHouseBreeding());
     document.getElementById('house-breeding-mother')?.addEventListener('change', () => this.renderHouseBreeding());
     this.partyGrid = document.getElementById('party-grid') ?? undefined;
+    const partyIndicator = document.getElementById('party-indicator');
+    const partyIndicatorToggle = document.getElementById('party-indicator-toggle') as HTMLButtonElement | null;
+    const partyIndicatorMinimized = localStorage.getItem('pokeadventure:party-indicator-minimized') === 'true';
+    partyIndicator?.classList.toggle('is-minimized', partyIndicatorMinimized);
+    if (partyIndicatorToggle) {
+      partyIndicatorToggle.setAttribute('aria-expanded', String(!partyIndicatorMinimized));
+      partyIndicatorToggle.setAttribute('aria-label', partyIndicatorMinimized ? 'Expandir time' : 'Minimizar time');
+      partyIndicatorToggle.textContent = partyIndicatorMinimized ? '+' : '−';
+      partyIndicatorToggle.addEventListener('click', () => {
+        const minimized = partyIndicator?.classList.toggle('is-minimized') ?? false;
+        localStorage.setItem('pokeadventure:party-indicator-minimized', String(minimized));
+        partyIndicatorToggle.setAttribute('aria-expanded', String(!minimized));
+        partyIndicatorToggle.setAttribute('aria-label', minimized ? 'Expandir time' : 'Minimizar time');
+        partyIndicatorToggle.textContent = minimized ? '+' : '−';
+      });
+    }
     this.partyGrid?.addEventListener('click', (event) => {
       const slot = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-party-pokemon-id]');
       const pokemonId = Number(slot?.dataset.partyPokemonId);
@@ -2525,6 +2569,30 @@ class RouteScene extends Phaser.Scene {
         }
       }
     }
+    if (locationId !== 'littleroot' && locationId !== 'route101') {
+      const roadLayers = this.mapLayersByGroup['2'] ?? [];
+      const obstacleLayers = [...(this.mapLayersByGroup['3'] ?? []), ...(this.mapLayersByGroup['4'] ?? [])];
+      for (let y = 0; y < this.mapHeight; y++) for (let x = 0; x < this.mapWidth; x++) {
+        const road = roadLayers.some((layer) => {
+          const gid = layer.getTileAt(x, y)?.index ?? 0;
+          return WALKABLE_PATH_TILE_GIDS.has(gid)
+            || (locationId === 'rustboro' && RUSTBORO_WALKABLE_PATH_TILE_GIDS.has(gid));
+        });
+        const objectGids = obstacleLayers.map((layer) => layer.getTileAt(x, y)?.index ?? 0);
+        const solidObject = objectGids.some((gid) => gid > 0 && !TREE_TILE_GIDS.has(gid));
+        const treeTrunk = objectGids.some((gid) => TREE_TRUNK_TILE_GIDS.has(gid));
+        const treeCanopy = objectGids.some((gid) => TREE_CANOPY_TILE_GIDS.has(gid));
+        const overlayBlocks = roadLayers.some((layer) => BLOCKING_OBJECT_OVERLAY_GIDS.has(layer.getTileAt(x, y)?.index ?? 0));
+        if (solidObject || treeTrunk || overlayBlocks) {
+          this.collisionLayer.putTileAt(1, x, y, false);
+          continue;
+        }
+        if (treeCanopy && !solidObject && !treeTrunk && this.collisionLayer.getTileAt(x, y)?.index === 1) {
+          this.collisionLayer.removeTileAt(x, y, true, false);
+        }
+        if (road) this.collisionLayer.removeTileAt(x, y, true, false);
+      }
+    }
     if (locationId === 'oldale') {
       const treeLayer = this.mapLayersByGroup['3']?.[0];
       if (treeLayer) {
@@ -2605,32 +2673,19 @@ class RouteScene extends Phaser.Scene {
                 : undefined,
       });
       if (locationId === 'petalburg') {
-        for (const layer of this.mapLayersByGroup['3'] ?? []) {
-          for (let gy = 4; gy <= 8; gy++) {
-            for (let gx = 12; gx <= 17; gx++) layer.removeTileAt(gx, gy, true, false);
-          }
-        }
-        art.push(createDarkPetalburgGym(this, TILE));
-        // Somber dark-violet night veil and eerie gym-front lantern glow for Petalburg.
-        const veilKey = 'ow-petalburg-dark-veil';
-        if (!this.textures.exists(veilKey)) {
-          const tex = this.textures.createCanvas(veilKey, this.mapWidth * TILE, this.mapHeight * TILE);
-          if (tex) {
-            const vctx = tex.getContext();
-            vctx.fillStyle = 'rgba(11, 5, 24, 0.34)';
-            vctx.fillRect(0, 0, this.mapWidth * TILE, this.mapHeight * TILE);
-            vctx.fillStyle = 'rgba(124, 58, 237, 0.16)';
-            for (const lx of [14.5 * TILE, 16.5 * TILE]) {
-              vctx.beginPath();
-              vctx.arc(lx, 8.6 * TILE, TILE * 1.15, 0, Math.PI * 2);
-              vctx.fill();
+        for (const group of ['3', '4']) {
+          for (const layer of this.mapLayersByGroup[group] ?? []) {
+            for (let gy = 4; gy <= 8; gy++) {
+              for (let gx = 12; gx <= 17; gx++) layer.removeTileAt(gx, gy, true, false);
             }
-            tex.refresh();
           }
         }
-        art.push(this.add.image(0, 0, veilKey).setOrigin(0, 0).setDepth(7.5));
+        art.push(createLeafGymExterior(this, TILE, 12, 4, 7.5));
+        for (const x of [11, 12]) for (const y of [7, 8, 9]) {
+          this.collisionLayer.putTileAt(1, x, y, false);
+        }
       }
-      if (locationId === 'route102' || locationId === 'route104') {
+      if (locationId === 'route102') {
         const forestVeilKey = `ow-dark-forest-veil-${locationId}`;
         if (!this.textures.exists(forestVeilKey)) {
           const tex = this.textures.createCanvas(forestVeilKey, this.mapWidth * TILE, this.mapHeight * TILE);
@@ -2643,6 +2698,30 @@ class RouteScene extends Phaser.Scene {
         }
         art.push(this.add.image(0, 0, forestVeilKey).setOrigin(0, 0).setDepth(7.5));
       }
+      if (locationId === 'route116') this.addRoute116Helicopter(art);
+      if (locationId === 'route116' || locationId === 'mauville' || locationId === 'slateport') {
+        this.addFerryNpc(art, locationId);
+      }
+      if (locationId === 'route104') this.addOvergrownVines(art);
+      if (locationId === 'rustboro') {
+        // Replace Rustboro's gym facade while leaving the larger house to its west untouched.
+        for (const group of ['3', '4']) {
+          for (const layer of this.mapLayersByGroup[group] ?? []) {
+            for (let gy = 13; gy <= 20; gy++) {
+              for (let gx = 23; gx <= 30; gx++) layer.removeTileAt(gx, gy, true, false);
+            }
+          }
+        }
+        for (let gy = 13; gy <= 19; gy++) {
+          for (let gx = 24; gx <= 29; gx++) {
+            this.collisionLayer.putTileAt(1, gx, gy, false);
+          }
+        }
+        art.push(createLeafGymExterior(this, TILE, 24, 14, 7.5, 'rustboro-gym-exterior', 1444, 1089, 6.5));
+        this.addRustboroOvergrowth(tilemap, tileset, art);
+        this.addRustboroPokemonCenter(art);
+        this.addRustboroPokemart(art);
+      }
       this.mapArt = art;
       this.tallGrassTiles = tallGrassCells;
     }
@@ -2652,6 +2731,627 @@ class RouteScene extends Phaser.Scene {
     this.applyWorldTimeTint();
     this.updateLocationLabel();
     this.applyWorldTimeTint();
+  }
+
+  private addRoute116Helicopter(art: Phaser.GameObjects.GameObject[]) {
+    // Fill the narrow cave mouth with matching cliff rock and keep those exact tiles solid.
+    for (const layer of this.mapLayersByGroup['2'] ?? []) {
+      for (const [x, y] of [[47, 7], [47, 8]] as const) {
+        const tile = layer.getTileAt(x, y);
+        if (tile?.index === 456 || tile?.index === 569) layer.putTileAt(229, x, y, false);
+      }
+    }
+    this.collisionLayer.putTileAt(1, 47, 7, false);
+    this.collisionLayer.putTileAt(1, 47, 8, false);
+
+    const centerTileX = 46;
+    const centerTileY = 12.5;
+    const helicopterWidthTiles = 6.2;
+    const helicopterHeightTiles = 3.3;
+    const fuselageCollisionWidthTiles = 3.8;
+    const fuselageCollisionHeightTiles = 2;
+    const centerX = centerTileX * TILE;
+    const centerY = centerTileY * TILE;
+    if (this.textures.exists('route116-helicopter')) {
+      art.push(
+        this.add.image(centerX, centerY - 2, 'route116-helicopter')
+          .setOrigin(0.5)
+          .setDisplaySize(helicopterWidthTiles * TILE, helicopterHeightTiles * TILE)
+          // The fuselage is blocked below; higher depth keeps walkable rotor and
+          // tail overhangs in front of the player while they pass underneath.
+          .setDepth(4 + (centerTileY + 3) / Math.max(1, this.mapHeight)),
+      );
+      // Block the fuselage only. Rotor blades and tail tip stay walkable.
+      const left = Math.ceil(centerTileX - fuselageCollisionWidthTiles / 2);
+      const right = Math.ceil(centerTileX + fuselageCollisionWidthTiles / 2) - 1;
+      const top = Math.ceil(centerTileY - fuselageCollisionHeightTiles / 2);
+      const bottom = Math.ceil(centerTileY + fuselageCollisionHeightTiles / 2) - 1;
+      for (let y = top; y <= bottom; y++) {
+        for (let x = left; x <= right; x++) this.collisionLayer.putTileAt(1, x, y, false);
+      }
+    }
+  }
+
+  private ferryNpcSpot(location: LocationId = this.location) {
+    if (location === 'route116') return { manX: 51, manY: 12 };
+    if (location === 'mauville') return { manX: 15, manY: 14 };
+    if (location === 'slateport') return { manX: 31, manY: 11 };
+    return undefined;
+  }
+
+  private addFerryNpc(art: Phaser.GameObjects.GameObject[], location: LocationId) {
+    const spot = this.ferryNpcSpot(location);
+    if (!spot || !this.textures.exists('slateport-ferryman')) return;
+    const manX = (spot.manX + 0.5) * TILE;
+    const manY = (spot.manY + 1) * TILE;
+    art.push(
+      this.add.image(manX, manY, 'slateport-ferryman')
+        .setOrigin(0.5, 1)
+        .setDisplaySize(TILE * 0.8, TILE * 1.25)
+        .setDepth(4 + spot.manY / Math.max(1, this.mapHeight)),
+    );
+    // Keep collision only on the ferryman's feet tile.
+    this.collisionLayer.putTileAt(1, spot.manX, spot.manY, false);
+  }
+
+  private isFacingFerryNpc() {
+    const spot = this.ferryNpcSpot();
+    if (!spot) return false;
+    const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
+    const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
+    return frontX === spot.manX && frontY === spot.manY;
+  }
+
+  private speakWithFerryPilot() {
+    if (this.location === 'route116' && !this.earnedBadges.has('Flora')) {
+      this.showMessage('VELHO DO HELICÓPTERO', 'Meu filho é o Líder Lee, no Ginásio de Rustboro. Vença-o primeiro e depois eu levo você para Dewford Town.');
+      return;
+    }
+    const outbound = this.location === 'route116';
+    const destination: LocationId = outbound ? 'dewford' : 'rustboro';
+    const destinationName = LOCATIONS[destination].title;
+    const destinationArrival = destination === 'dewford'
+      ? { x: 1, y: 12 }
+      : { x: 35, y: 30 };
+    this.showMessage(
+      'VELHO DO HELICÓPTERO',
+      outbound
+        ? 'Olá, jovem! Você conseguiu derrotar meu filho? Muito bem! Se quiser prosseguir, por ₽ 350 eu levo você para Dewford Town.'
+        : this.location === 'slateport'
+          ? 'Olá, jovem! Quer viajar para Rustboro? Por ₽ 350, eu levo você de volta no helicóptero.'
+          : 'Olá, jovem! Quer voltar para Rustboro? Por ₽ 350, eu levo você de volta no helicóptero.',
+      {
+        prompt: `ESPAÇO · PAGAR ₽ 350 E IR PARA ${destinationName.toUpperCase()} ›`,
+        titleColor: '#f2d18a',
+        borderColor: 0xf2d18a,
+        onConfirm: () => { void this.takeFerry(destination, destinationArrival.x, destinationArrival.y); },
+      },
+    );
+  }
+
+  private async takeFerry(destination: LocationId, arrivalX: number, arrivalY: number) {
+    if (this.changingMap) return;
+    if (!this.account && this.money < 350) {
+      this.showMessage('VIAGEM DE PELIPPER', 'Você precisa de ₽ 350 para pagar a viagem.');
+      return;
+    }
+    this.changingMap = true;
+    const hud = document.getElementById('game-hud');
+    if (hud) hud.inert = true;
+    this.stopPlayer();
+    try {
+      if (this.account) {
+        const result = await authApi.payTravelFare();
+        this.money = result.money;
+        this.account = { ...this.account, money: result.money };
+        this.loadMoney();
+        this.updateAccountControls();
+      } else {
+        this.money -= 350;
+        this.loadMoney();
+      }
+    } catch (error) {
+      this.changingMap = false;
+      if (hud) hud.inert = false;
+      this.showMessage('VIAGEM NÃO REALIZADA', error instanceof Error ? error.message : 'Não foi possível pagar a viagem.');
+      return;
+    }
+
+    const destinationLabel = destination === 'dewford'
+      ? 'DEWFORD TOWN'
+      : destination === 'mauville' ? 'MAUVILLE CITY' : 'RUSTBORO CITY';
+    await this.playFerryLoading(destinationLabel);
+    this.changingMap = false;
+    if (hud) hud.inert = false;
+    this.changeLocation(destination, 'west', arrivalY, 1, { x: arrivalX, y: arrivalY });
+  }
+
+  private playFerryLoading(destination: string) {
+    const overlay = document.createElement('section');
+    overlay.className = 'ferry-flight';
+    overlay.setAttribute('role', 'status');
+    overlay.setAttribute('aria-live', 'polite');
+    overlay.innerHTML = `
+      <canvas class="ferry-flight__canvas" aria-hidden="true"></canvas>
+      <div class="ferry-flight__heli" aria-hidden="true"><div class="ferry-flight__fly">
+        <img src="/assets/overworld/helicopter-side.png" alt="" />
+        <i class="ferry-flight__rotor"></i><i class="ferry-flight__tail"></i>
+      </div></div>
+      <div class="ferry-flight__bar ferry-flight__top"><small>VOANDO PARA</small><strong>${destination}</strong></div>
+      <button class="ferry-flight__sound" type="button" aria-pressed="false">Som: ligado</button>
+      <div class="ferry-flight__bar ferry-flight__bottom">
+        <div class="ferry-flight__meter"><span></span></div>
+        <div class="ferry-flight__status"><span>Dica: salve o jogo antes de viajar.</span><b>0%</b></div>
+      </div>
+      <div class="ferry-flight__fade"></div>
+    `;
+    document.body.append(overlay);
+    const canvas = overlay.querySelector<HTMLCanvasElement>('.ferry-flight__canvas')!;
+    canvas.width = 320;
+    canvas.height = 180;
+    const ctx = canvas.getContext('2d');
+    const fill = overlay.querySelector<HTMLElement>('.ferry-flight__meter span')!;
+    const percent = overlay.querySelector<HTMLElement>('.ferry-flight__status b')!;
+    const tip = overlay.querySelector<HTMLElement>('.ferry-flight__status span')!;
+    const heli = overlay.querySelector<HTMLElement>('.ferry-flight__heli')!;
+    heli.classList.add('ferry-flight__heli--takeoff');
+    void overlay.offsetWidth;
+    overlay.classList.add('ferry-flight--run');
+    const tips = [
+      'Dica: salve o jogo antes de viajar.',
+      'Dica: Pokémon de tipos diferentes cobrem fraquezas.',
+      'Dica: visite o Centro Pokémon para curar a equipe.',
+      'Dica: converse com todos os treinadores da rota.',
+    ];
+    const rotor = this.startFerryRotorSound();
+    const soundButton = overlay.querySelector<HTMLButtonElement>('.ferry-flight__sound')!;
+    soundButton.addEventListener('click', () => {
+      const muted = rotor.toggle();
+      soundButton.textContent = muted ? 'Som: mudo' : 'Som: ligado';
+      soundButton.setAttribute('aria-pressed', String(muted));
+    });
+    return new Promise<void>((resolve) => {
+      const start = performance.now();
+      const duration = 7000;
+      let scroll = 0;
+      let speed = 0;
+      let last = start;
+      let lastTip = -1;
+      const hash = (n: number) => { const value = Math.sin(n * 127.1) * 43758.5453; return value - Math.floor(value); };
+      const ridge = (x: number, seed: number) => Math.sin(x * 0.021 + seed) * 0.5 + Math.sin(x * 0.047 + seed * 2.3) * 0.3 + Math.sin(x * 0.11 + seed * 0.7) * 0.2;
+      const layer = (parallax: number, base: number, amplitude: number, color: string, highlight: string, seed: number, trees = false) => {
+        if (!ctx) return;
+        for (let x = 0; x < 320; x++) {
+          const worldX = x + scroll * parallax;
+          const height = base - (ridge(worldX, seed) * 0.5 + 0.5) * amplitude;
+          ctx.fillStyle = color;
+          ctx.fillRect(x, height, 1, 180 - height);
+          ctx.fillStyle = highlight;
+          ctx.fillRect(x, height, 1, 2);
+          if (trees) {
+            const tree = Math.floor(worldX / 6);
+            const distance = worldX - (tree * 6 + 3);
+            if (hash(tree + seed) > 0.45 && Math.abs(distance) < 3) {
+              const treeHeight = (4 + hash(tree) * 5) * (1 - Math.abs(distance) / 3.4) | 0;
+              ctx.fillStyle = '#1f5530';
+              ctx.fillRect(x, height - treeHeight, 1, treeHeight);
+            }
+          }
+        }
+      };
+      const draw = (progress: number, seconds: number) => {
+        if (!ctx) return;
+        const fromTop = [43, 45, 94];
+        const fromBottom = [255, 158, 122];
+        const toTop = [59, 143, 224];
+        const toBottom = [196, 236, 255];
+        const mix = (a: number[], b: number[], amount: number) => a.map((value, index) => value + (b[index] - value) * amount);
+        const rgb = (values: number[]) => `rgb(${values.map(Math.round).join(',')})`;
+        const skyTop = mix(fromTop, toTop, progress);
+        const skyBottom = mix(fromBottom, toBottom, progress);
+        const gradient = ctx.createLinearGradient(0, 0, 0, 180);
+        gradient.addColorStop(0, rgb(skyTop));
+        gradient.addColorStop(1, rgb(skyBottom));
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, 320, 180);
+        const luminosity = (skyTop[0] + skyTop[1] + skyTop[2]) / 3;
+        if (luminosity < 90) {
+          for (let i = 0; i < 45; i++) {
+            ctx.fillStyle = `rgba(255,255,255,${(90 - luminosity) / 90 * (Math.sin(seconds * 3 + i) > 0 ? 1 : 0.5)})`;
+            ctx.fillRect(hash(i) * 320 | 0, hash(i + 50) * 90 | 0, 1, 1);
+          }
+        }
+        const sunX = 250;
+        const sunY = 62 - progress * 8;
+        ctx.fillStyle = luminosity < 60 ? '#e8eefc' : '#fff3b0';
+        for (let dy = -7; dy <= 7; dy++) {
+          const width = Math.sqrt(49 - dy * dy) | 0;
+          ctx.fillRect(sunX - width, sunY + dy, width * 2, 1);
+        }
+        layer(0.12, 122, 36, '#526d80', '#738da0', 1);
+        ctx.fillStyle = 'rgba(245,248,255,.6)';
+        for (let i = 0; i < 9; i++) {
+          const span = 512;
+          const x = (((hash(i + 3) * span - scroll * (0.1 + hash(i) * 0.2)) % span) + span) % span - 40;
+          const y = 14 + hash(i + 7) * 70;
+          const width = 26 + hash(i + 11) * 30;
+          ctx.fillRect(x | 0, y | 0, width | 0, 5);
+          ctx.fillRect(x + 6 | 0, y - 3 | 0, width * 0.55 | 0, 4);
+          ctx.fillRect(x + width * 0.3 | 0, y + 5 | 0, width * 0.5 | 0, 2);
+        }
+        layer(0.35, 142, 30, '#3f8a4a', '#6bbf5a', 5, true);
+        layer(0.9, 162, 22, '#2c6b3a', '#4f9c4f', 9, true);
+        ctx.fillStyle = 'rgba(255,255,255,.22)';
+        for (let i = 0; i < 7; i++) {
+          const x = (((hash(i + 30) * 320 - scroll * 3) % 320) + 320) % 320;
+          ctx.fillRect(x | 0, 18 + hash(i + 20) * 110 | 0, 24 + hash(i) * 34 | 0, 1);
+        }
+      };
+      const tick = (now: number) => {
+        const progress = Math.min(1, (now - start) / duration);
+        const delta = Math.min(0.05, (now - last) / 1000 || 0);
+        const elapsed = (now - start) / 1000;
+        last = now;
+        speed += (140 - speed) * Math.min(1, delta * 1.8);
+        scroll += speed * delta;
+        draw(progress, elapsed);
+        fill.style.width = `${Math.floor(progress * 100)}%`;
+        percent.textContent = `${Math.floor(progress * 100)}%`;
+        const tipIndex = Math.floor(elapsed / 2.4) % tips.length;
+        if (tipIndex !== lastTip) {
+          lastTip = tipIndex;
+          tip.style.opacity = '0';
+          window.setTimeout(() => {
+            if (overlay.isConnected) {
+              tip.textContent = tips[tipIndex];
+              tip.style.opacity = '0.8';
+            }
+          }, 300);
+        }
+        if (progress < 1) requestAnimationFrame(tick);
+        else {
+          heli.classList.remove('ferry-flight__heli--takeoff');
+          heli.classList.add('ferry-flight__heli--leave');
+          window.setTimeout(() => overlay.querySelector('.ferry-flight__fade')?.classList.add('ferry-flight__fade--in'), 700);
+          overlay.classList.add('ferry-flight--landing');
+          window.setTimeout(() => {
+            overlay.remove();
+            void rotor.close();
+            resolve();
+          }, 450);
+        }
+      };
+      requestAnimationFrame(tick);
+    });
+  }
+
+  private startFerryRotorSound() {
+    let context: AudioContext | undefined;
+    let master: GainNode | undefined;
+    let nodes: AudioScheduledSourceNode[] = [];
+    let muted = false;
+    try {
+      context = new AudioContext();
+      void context.resume().catch(() => undefined);
+      master = context.createGain();
+      master.gain.value = 0;
+      master.gain.linearRampToValueAtTime(0.5, context.currentTime + 1);
+      master.connect(context.destination);
+      const noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
+      const samples = noise.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+      const rotorNoise = context.createBufferSource();
+      const rotorFilter = context.createBiquadFilter();
+      const rotorAmp = context.createGain();
+      const rotorLfo = context.createOscillator();
+      const rotorLfoGain = context.createGain();
+      rotorNoise.buffer = noise;
+      rotorNoise.loop = true;
+      rotorFilter.type = 'bandpass';
+      rotorFilter.frequency.value = 520;
+      rotorFilter.Q.value = 0.9;
+      rotorAmp.gain.value = 0.35;
+      rotorLfo.type = 'sawtooth';
+      rotorLfo.frequency.value = 11;
+      rotorLfoGain.gain.value = 0.3;
+      rotorLfo.connect(rotorLfoGain).connect(rotorAmp.gain);
+      rotorNoise.connect(rotorFilter).connect(rotorAmp).connect(master);
+      const lowRotor = context.createOscillator();
+      const lowGain = context.createGain();
+      lowRotor.type = 'triangle';
+      lowRotor.frequency.value = 52;
+      lowGain.gain.value = 0.14;
+      lowRotor.connect(lowGain).connect(master);
+      const wind = context.createBufferSource();
+      const windFilter = context.createBiquadFilter();
+      const windGain = context.createGain();
+      wind.buffer = noise;
+      wind.loop = true;
+      windFilter.type = 'highpass';
+      windFilter.frequency.value = 1500;
+      windGain.gain.value = 0.04;
+      wind.connect(windFilter).connect(windGain).connect(master);
+      nodes = [rotorNoise, rotorLfo, lowRotor, wind];
+      nodes.forEach((node) => node.start());
+    } catch {
+      context = undefined;
+      master = undefined;
+    }
+    return {
+      toggle: () => {
+        muted = !muted;
+        if (context?.state === 'suspended' && !muted) void context.resume().catch(() => undefined);
+        if (master && context) master.gain.setTargetAtTime(muted ? 0 : 0.5, context.currentTime, 0.04);
+        return muted;
+      },
+      close: async () => {
+        if (!context || context.state === 'closed') return;
+        const activeContext = context;
+        const activeNodes = nodes;
+        master?.gain.setTargetAtTime(0, activeContext.currentTime, 0.25);
+        await new Promise<void>((done) => window.setTimeout(done, 350));
+        activeNodes.forEach((node) => { try { node.stop(); } catch { /* already stopped */ } });
+        await activeContext.close();
+      },
+    };
+  }
+
+  private addOvergrownVines(art: Phaser.GameObjects.GameObject[]) {
+    if (!this.textures.exists('vines-sheet')) return;
+
+    const crops = {
+      vert: { x: 10, y: 0, w: 260, h: 1024 },
+      vertFlower: { x: 300, y: 0, w: 220, h: 1024 },
+      horiz: { x: 1005, y: 15, w: 525, h: 200 },
+      hanging: { x: 825, y: 220, w: 705, h: 330 },
+      arch: { x: 500, y: 460, w: 620, h: 560 },
+      patch: { x: 1155, y: 555, w: 365, h: 295 },
+      bush: { x: 1135, y: 870, w: 190, h: 145 },
+      flower: { x: 1340, y: 870, w: 185, h: 145 },
+    } as const;
+
+    const place = (
+      kind: keyof typeof crops,
+      gx: number,
+      gy: number,
+      wTiles: number,
+      hTiles: number,
+      depth: number,
+      alpha = 0.94,
+      flipX = false
+    ) => {
+      const c = crops[kind];
+      const img = this.add.image(gx * TILE, gy * TILE, 'vines-sheet')
+        .setCrop(c.x, c.y, c.w, c.h)
+        .setOrigin(0.5, 0.5)
+        .setDisplaySize(wTiles * TILE, hTiles * TILE)
+        .setDepth(depth)
+        .setAlpha(alpha)
+        .setFlipX(flipX);
+      art.push(img);
+    };
+
+    // Vegetação e vinhas tomando conta da ponte de madeira.
+    const bridgeSpots: Array<[keyof typeof crops, number, number, number, number, number]> = [
+      ['patch', 25.0, 10.2, 1.8, 1.5, 2.6],
+      ['flower', 24.4, 11.8, 1.1, 0.9, 2.6],
+      ['bush', 25.6, 13.4, 1.2, 0.9, 2.6],
+      ['horiz', 25.0, 12.2, 2.2, 0.9, 2.65],
+      ['patch', 27.5, 16.0, 2.0, 1.6, 2.6],
+      ['bush', 29.4, 15.6, 1.2, 0.9, 2.6],
+      ['flower', 26.0, 16.3, 1.1, 0.9, 2.6],
+      ['horiz', 28.0, 16.1, 2.4, 0.9, 2.65],
+      ['patch', 31.0, 18.2, 1.8, 1.5, 2.6],
+      ['flower', 30.5, 19.8, 1.1, 0.9, 2.6],
+      ['bush', 31.5, 20.8, 1.2, 0.9, 2.6],
+      ['hanging', 25.0, 9.4, 2.6, 1.5, 6.2],
+      ['hanging', 31.0, 17.4, 2.4, 1.4, 6.2],
+      ['arch', 25.0, 14.8, 2.8, 2.5, 6.2],
+    ];
+    for (const [kind, gx, gy, w, h, d] of bridgeSpots) {
+      place(kind, gx, gy, w, h, d);
+    }
+  }
+
+  private addRustboroOvergrowth(
+    tilemap: Phaser.Tilemaps.Tilemap,
+    tileset: Phaser.Tilemaps.Tileset,
+    art: Phaser.GameObjects.GameObject[]
+  ) {
+    const ground = tilemap.createBlankLayer('rustboro-overgrowth-ground', tileset, 0, 0);
+    if (!ground) return;
+    ground.setScale(MAP_SCALE).setDepth(2.5);
+    this.mapLayers.push(ground);
+
+    // Expose the organic world ground beneath the paving and restore dense city vegetation.
+    const tallGrassCells = new Set<string>();
+    const grassPatches: Array<[number, number, number, number]> = [
+      [7, 8, 4, 3], [14, 9, 3, 4], [23, 8, 4, 3], [31, 10, 4, 3],
+      [8, 15, 3, 4], [16, 17, 4, 3], [25, 16, 4, 4], [33, 19, 3, 3],
+      [6, 23, 4, 3], [13, 25, 3, 4], [22, 23, 4, 3], [30, 26, 4, 3],
+      [8, 32, 4, 3], [17, 33, 3, 4], [25, 32, 4, 3], [33, 35, 3, 4],
+      [7, 41, 4, 3], [15, 42, 4, 3], [24, 40, 3, 4], [31, 44, 4, 3],
+      [9, 50, 4, 3], [19, 50, 3, 4], [27, 51, 4, 3], [34, 52, 3, 3],
+      [11, 11, 4, 4], [19, 12, 4, 3], [27, 12, 4, 3], [5, 17, 4, 4],
+      [21, 18, 4, 4], [31, 23, 4, 3], [9, 22, 4, 3], [18, 27, 4, 3],
+      [26, 29, 4, 3], [5, 29, 4, 3], [11, 36, 4, 4], [21, 37, 4, 4],
+      [29, 39, 4, 3], [6, 45, 4, 4], [17, 46, 4, 3], [24, 45, 4, 3],
+      [34, 47, 3, 3], [12, 54, 4, 3], [24, 55, 4, 3],
+    ];
+    for (const [left, top, width, height] of grassPatches) {
+      for (let y = top; y < top + height; y++) {
+        for (let x = left; x < left + width; x++) {
+          if (this.collisionLayer.getTileAt(x, y)?.index) continue;
+          const variation = (x * 17 + y * 31 + x * y * 3) % 9;
+          ground.putTileAt(variation === 0 ? 659 : 95, x, y, false);
+          tallGrassCells.add(`${x},${y}`);
+        }
+      }
+    }
+    // Fill extra open floor between the larger patches so the greenery reaches every district.
+    for (let y = 6; y < this.mapHeight - 2; y++) {
+      for (let x = 2; x < this.mapWidth - 2; x++) {
+        if (this.collisionLayer.getTileAt(x, y)?.index || ground.getTileAt(x, y)?.index) continue;
+        if (!(this.mapLayersByGroup['2'] ?? []).some((layer) => layer.getTileAt(x, y)?.index)) continue;
+        if (['3', '4'].some((group) => (this.mapLayersByGroup[group] ?? [])
+          .some((layer) => Boolean(layer.getTileAt(x, y)?.index)))) continue;
+        const density = (x * 29 + y * 43 + x * y * 7) % 100;
+        if (density < 75) {
+          ground.putTileAt(density % 9 === 0 ? 659 : 95, x, y, false);
+          tallGrassCells.add(`${x},${y}`);
+        }
+      }
+    }
+
+    // Remove walkable paving so the richer organic world ground below becomes visible.
+    const concreteTiles = new Set([2616, 2617, 2618]);
+    for (let y = 0; y < this.mapHeight; y++) {
+      for (let x = 0; x < this.mapWidth; x++) {
+        if (this.collisionLayer.getTileAt(x, y)?.index) continue;
+        if (['3', '4'].some((group) => (this.mapLayersByGroup[group] ?? [])
+          .some((layer) => Boolean(layer.getTileAt(x, y)?.index)))) continue;
+        const surfaceTiles = (this.mapLayersByGroup['2'] ?? []).map((layer) => layer.getTileAt(x, y)?.index ?? 0);
+        if (!surfaceTiles.some((index) => concreteTiles.has(index))) continue;
+        for (const layer of this.mapLayersByGroup['2'] ?? []) {
+          if (concreteTiles.has(layer.getTileAt(x, y)?.index ?? 0)) {
+            layer.removeTileAt(x, y, true, false);
+          }
+        }
+      }
+    }
+
+    const tallGrassTextureKey = 'ow-rustboro-city-tall-grass';
+    if (!this.textures.exists(tallGrassTextureKey)) {
+      const texture = this.textures.createCanvas(
+        tallGrassTextureKey, this.mapWidth * SOURCE_TILE, this.mapHeight * SOURCE_TILE,
+      );
+      if (texture) {
+        const context = texture.getContext();
+        for (const cell of tallGrassCells) {
+          const [x, y] = cell.split(',').map(Number);
+          drawOrganicTallGrassCell(context, x, y, 104);
+        }
+        texture.refresh();
+      }
+    }
+    if (this.textures.exists(tallGrassTextureKey)) {
+      art.push(this.add.image(0, 0, tallGrassTextureKey)
+        .setOrigin(0, 0)
+        .setScale(MAP_SCALE)
+        .setDepth(2.6));
+    }
+
+    // Only plant trees in open 2x2 footprints, away from buildings and existing objects.
+    const treeCandidates: Array<{ x: number; y: number; rank: number }> = [];
+    for (let y = 6; y < this.mapHeight - 2; y++) {
+      for (let x = 2; x < this.mapWidth - 2; x++) {
+        // Reserve the sprite's transparent margins too, so added trees cannot cover its sign or roof.
+        const overlapsGymSprite = x <= 17 && x + 1 >= 5 && y <= 15 && y + 1 >= 6;
+        if (overlapsGymSprite) continue;
+        let occupied = false;
+        for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
+          if (this.collisionLayer.getTileAt(x + dx, y + dy)?.index) occupied = true;
+          if ((this.mapLayersByGroup['2'] ?? []).some((layer) =>
+            RUSTBORO_WALKABLE_PATH_TILE_GIDS.has(layer.getTileAt(x + dx, y + dy)?.index ?? 0))) occupied = true;
+          if (['3', '4'].some((group) => (this.mapLayersByGroup[group] ?? [])
+            .some((layer) => Boolean(layer.getTileAt(x + dx, y + dy)?.index)))) occupied = true;
+        }
+        if (!occupied) treeCandidates.push({ x, y, rank: (x * 37 + y * 61 + x * y * 13) % 101 });
+      }
+    }
+    treeCandidates.sort((a, b) => a.rank - b.rank || a.y - b.y || a.x - b.x);
+    const treeSpots: Array<[number, number]> = [];
+    for (const spot of treeCandidates) {
+      if (treeSpots.some(([x, y]) => Math.abs(x - spot.x) < 4 && Math.abs(y - spot.y) < 4)) continue;
+      treeSpots.push([spot.x, spot.y]);
+      if (treeSpots.length === 40) break;
+    }
+    // Dense tree row across the northern trail, with gaps reserved for rocks and logs below.
+    const northBarrierTrees: Array<[number, number]> = [2, 6, 10, 14, 18, 22, 26, 30, 34]
+      .map((x) => [x, 3] as [number, number]);
+    treeSpots.push(...northBarrierTrees);
+
+    // Use the larger overworld tree sprites instead of repeating one tiny tileset tree.
+    for (const [x, y] of treeSpots) {
+      this.collisionLayer.putTileAt(1, x, y + 1, false);
+      this.collisionLayer.putTileAt(1, x + 1, y + 1, false);
+    }
+    art.push(...createRustboroCityTrees(this, TILE, this.mapWidth, this.mapHeight, treeSpots));
+
+    const cityProps: Array<{ x: number; y: number; kind: 'bush' | 'rock' | 'log'; seed: number }> = [];
+    const propCandidates = [...treeCandidates].sort((a, b) => {
+      const aInClearing = a.x >= 8 && a.x <= 32 && a.y >= 4 && a.y <= 27 ? 0 : 1;
+      const bInClearing = b.x >= 8 && b.x <= 32 && b.y >= 4 && b.y <= 27 ? 0 : 1;
+      return aInClearing - bInClearing || a.rank - b.rank || a.y - b.y || a.x - b.x;
+    });
+    for (const spot of propCandidates) {
+      if (cityProps.length >= 88) break;
+      if (treeSpots.some(([x, y]) => Math.abs(x - spot.x) < 3 && Math.abs(y - spot.y) < 3)) continue;
+      if (cityProps.some((prop) => Math.abs(prop.x - spot.x) < 2 && Math.abs(prop.y - spot.y) < 2)) continue;
+      const seed = (spot.x * 31 + spot.y * 17) % 997;
+      const roll = (spot.x * 11 + spot.y * 7) % 10;
+      cityProps.push({
+        x: spot.x,
+        y: spot.y,
+        kind: roll < 4 ? 'bush' : roll < 7 ? 'rock' : 'log',
+        seed,
+      });
+    }
+    // Fill every two-tile gap in the northern tree row with rocks and logs.
+    for (let x = 4; x <= 36; x += 4) {
+      cityProps.push({ x, y: 4, kind: 'rock', seed: x * 3 });
+      cityProps.push({ x: x + 1, y: 4, kind: 'log', seed: x * 5 });
+      cityProps.push({ x, y: 5, kind: 'bush', seed: x * 7 });
+    }
+    // Remove the walkable path flag directly under the barrier's central tree.
+    for (const layer of this.mapLayersByGroup['2'] ?? []) {
+      if (layer.getTileAt(10, 4)?.index === 115) layer.putTileAt(114, 10, 4, false);
+    }
+    // Block only the exact tile occupied by each rock or log; never add a surrounding ring.
+    for (const prop of cityProps) {
+      if (prop.kind === 'rock' || prop.kind === 'log') {
+        this.collisionLayer.putTileAt(1, prop.x, prop.y, false);
+      }
+    }
+    art.push(createRustboroCityProps(this, TILE, this.mapWidth, this.mapHeight, cityProps));
+  }
+
+  private addRustboroPokemonCenter(art: Phaser.GameObjects.GameObject[]) {
+    // Clear the old 4x4 facade so its tiles do not show around the replacement art.
+    for (const layer of [...(this.mapLayersByGroup['3'] ?? []), ...(this.mapLayersByGroup['4'] ?? [])]) {
+      for (let y = 35; y <= 38; y++) {
+        for (let x = 15; x <= 18; x++) layer.removeTileAt(x, y, true, false);
+      }
+    }
+    for (let y = 35; y <= 38; y++) {
+      for (let x = 15; x <= 18; x++) this.collisionLayer.putTileAt(1, x, y, false);
+    }
+
+    if (!this.textures.exists('rustboro-pokecenter-overgrown')) return;
+    const center = this.add.image(17 * TILE, 37 * TILE, 'rustboro-pokecenter-overgrown')
+      .setOrigin(0.5, 0.5)
+      .setDisplaySize(4.8 * TILE, 4.2 * TILE)
+      .setDepth(3.5);
+    art.push(center);
+  }
+
+  private addRustboroPokemart(art: Phaser.GameObjects.GameObject[]) {
+    // Clear the original shop facade before drawing its replacement sprite.
+    for (const layer of [...(this.mapLayersByGroup['3'] ?? []), ...(this.mapLayersByGroup['4'] ?? [])]) {
+      for (let y = 42; y <= 45; y++) {
+        for (let x = 15; x <= 18; x++) layer.removeTileAt(x, y, true, false);
+      }
+    }
+    for (let y = 42; y <= 45; y++) {
+      for (let x = 15; x <= 18; x++) this.collisionLayer.putTileAt(1, x, y, false);
+    }
+
+    if (!this.textures.exists('rustboro-pokemart-overgrown')) return;
+    const pokemart = this.add.image(17 * TILE, 44 * TILE, 'rustboro-pokemart-overgrown')
+      .setOrigin(0.5, 0.5)
+      .setDisplaySize(5 * TILE, 4 * TILE)
+      .setDepth(3.5);
+    art.push(pokemart);
   }
 
   private initializeGameClock() {
@@ -2732,9 +3432,11 @@ class RouteScene extends Phaser.Scene {
   private applyWorldTimeTint() {
     const activeTint = this.inBuildingInterior
       ? 0xffffff
-      : this.location === 'petalburg' || this.location === 'route102' || this.location === 'route104'
-        ? 0x524675
-        : this.worldLightingTint;
+      : this.location === 'rustboro' || this.location === 'route116'
+        ? this.getWorldLightingTint(17 * 60)
+        : this.location === 'petalburg' || this.location === 'route102'
+          ? 0x524675
+          : this.worldLightingTint;
     for (const layer of this.mapLayers) {
       if (layer !== this.collisionLayer) layer.setTint(activeTint);
     }
@@ -2744,7 +3446,7 @@ class RouteScene extends Phaser.Scene {
       }
     };
     for (const object of this.mapArt) {
-      if (object.texture?.key === 'ow-petalburg-dark-veil' || object.texture?.key?.startsWith('ow-dark-forest-veil')) continue;
+      if (object.texture?.key?.startsWith('ow-dark-forest-veil')) continue;
       tintSprite(object);
     }
     if (this.playerSprite) tintSprite(this.playerSprite);
@@ -2776,8 +3478,15 @@ class RouteScene extends Phaser.Scene {
     });
     if (this.locationLabel) {
       const compact = this.scale.width <= 600;
-      const p = point(compact ? 14 : 270, compact ? 62 : 28);
+      const p = point(
+        this.locationLabelCentered ? this.scale.width / 2 : compact ? 14 : 270,
+        this.locationLabelCentered ? 72 : compact ? 62 : 28,
+      );
       this.locationLabel.setPosition(p.x, p.y);
+      if (this.locationLabelCentered && this.locationSubtitleLabel) {
+        const subtitlePoint = point(this.scale.width / 2, 136);
+        this.locationSubtitleLabel.setPosition(subtitlePoint.x, subtitlePoint.y);
+      }
     }
     if (this.runStateLabel) {
       const compact = this.scale.width <= 600;
@@ -4242,15 +4951,59 @@ class RouteScene extends Phaser.Scene {
   }
 
   private updateLocationLabel() {
+    if (this.location === 'rustboro') {
+      this.showLocationLabel('RUSTBORO CITY', 'CIDADE DO PÔR DO SOL');
+      return;
+    }
+    if (this.location === 'petalburg') {
+      this.showLocationLabel('PETALBURG CITY', 'CIDADE SOMBRIA');
+      return;
+    }
     this.showLocationLabel(LOCATIONS[this.location].title.toUpperCase());
   }
 
-  private showLocationLabel(text: string) {
+  private showLocationLabel(text: string, subtitle?: string) {
     const hudLocation = document.getElementById('hud-location-name');
     if (hudLocation) hudLocation.textContent = text;
     if (!this.locationLabel) return;
     this.tweens.killTweensOf(this.locationLabel);
-    this.locationLabel.setText(text).setAlpha(1).setVisible(true);
+    this.locationLabelCentered = Boolean(subtitle);
+    this.locationLabel
+      .setOrigin(this.locationLabelCentered ? 0.5 : 0, 0)
+      .setAlign(this.locationLabelCentered ? 'center' : 'left')
+      .setAlpha(1)
+      .setVisible(true);
+    if (subtitle) {
+      this.locationLabel.setStyle({
+        fontFamily: 'Montserrat, Arial, sans-serif',
+        fontSize: '54px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        backgroundColor: '',
+        padding: { x: 0, y: 0 },
+        strokeThickness: 0,
+      }).setText(text);
+      this.locationSubtitleLabel ??= this.add.text(0, 0, '', {
+        fontFamily: 'Montserrat, Arial, sans-serif',
+        fontSize: '42px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        backgroundColor: '',
+        padding: { x: 0, y: 0 },
+        strokeThickness: 0,
+      }).setOrigin(0.5, 0).setAlign('center').setDepth(20).setScrollFactor(0);
+      this.locationSubtitleLabel.setText(subtitle).setAlpha(1).setVisible(true);
+    } else {
+      this.locationLabel.setStyle({
+        fontFamily: 'Courier New, monospace', fontSize: '10px', color: '#e8d5a2',
+        backgroundColor: '#10120a99', padding: { x: 6, y: 4 },
+      }).setText(text);
+      if (this.locationSubtitleLabel) {
+        this.tweens.killTweensOf(this.locationSubtitleLabel);
+        this.locationSubtitleLabel.setVisible(false);
+      }
+    }
+    this.positionHudLabels();
     this.tweens.add({
       targets: this.locationLabel,
       alpha: 0,
@@ -4258,6 +5011,15 @@ class RouteScene extends Phaser.Scene {
       duration: 650,
       onComplete: () => this.locationLabel.setVisible(false),
     });
+    if (subtitle && this.locationSubtitleLabel) {
+      this.tweens.add({
+        targets: this.locationSubtitleLabel,
+        alpha: 0,
+        delay: 2800,
+        duration: 650,
+        onComplete: () => this.locationSubtitleLabel?.setVisible(false),
+      });
+    }
   }
 
   private createPokemonAnimations() {
@@ -4495,10 +5257,14 @@ class RouteScene extends Phaser.Scene {
         }
         const insideGym = nextGridX >= 2 && nextGridX <= GYM_GRID.width - 3
           && nextGridY >= 3 && nextGridY <= GYM_GRID.height - 2;
-        const inPitOrPillar =
-          (nextGridX >= 4 && nextGridX <= 7 && (nextGridY >= 3 && nextGridY <= 4 || nextGridY >= 6 && nextGridY <= 8)) ||
-          (nextGridX >= 12 && nextGridX <= 15 && (nextGridY >= 3 && nextGridY <= 4 || nextGridY >= 6 && nextGridY <= 8)) ||
-          (nextGridY === 9 && (nextGridX < 9 || nextGridX > 10));
+        const inPitOrPillar = this.location === 'rustboro'
+          ? !(
+              // Keep only the marked central aisle and its stairs passable.
+              (nextGridX >= 9 && nextGridX <= 10 && nextGridY >= 3 && nextGridY <= 9)
+            )
+          : (nextGridX >= 4 && nextGridX <= 7 && (nextGridY >= 3 && nextGridY <= 4 || nextGridY >= 6 && nextGridY <= 8)) ||
+            (nextGridX >= 12 && nextGridX <= 15 && (nextGridY >= 3 && nextGridY <= 4 || nextGridY >= 6 && nextGridY <= 8)) ||
+            (nextGridY === 9 && (nextGridX < 9 || nextGridX > 10));
         if (!insideGym || inPitOrPillar) {
           this.stopPlayer();
           return;
@@ -4540,6 +5306,15 @@ class RouteScene extends Phaser.Scene {
         );
         return;
       }
+      if (this.location === 'rustboro' && side === 'east' && !this.earnedBadges.has('Flora')) {
+        this.stopPlayer();
+        this.showMessage(
+          'CAMINHO BLOQUEADO',
+          'Vença o Líder Lee no Ginásio de Rustboro e conquiste a Insígnia Flora para liberar a próxima região!',
+          { titleColor: '#7cc94d' }
+        );
+        return;
+      }
       const exit = EXITS[this.location]?.[side];
       const vertical = side === 'north' || side === 'south';
       if (exit && this.isExitCell(side, this.gridX, this.gridY) && this.cache.tilemap.exists(`map-${exit.location}`)) {
@@ -4558,6 +5333,11 @@ class RouteScene extends Phaser.Scene {
     if (dy === -1 && this.isPokemartDoorTile(nextGridX, nextGridY)) {
       this.stopPlayer();
       this.enterBuilding('POKÉ LOJA');
+      return;
+    }
+    if (dy === -1 && this.isGymDoorTile(nextGridX, nextGridY)) {
+      this.stopPlayer();
+      this.enterBuilding('GINÁSIO POKÉMON');
       return;
     }
     // Passagem pela Floresta de Petalburg (Rota 104 sul <-> Rota 104 norte)
@@ -4677,8 +5457,34 @@ class RouteScene extends Phaser.Scene {
     return (!passage || (x >= passage.minX && x <= passage.maxX)) && !this.isBlocked(x, y);
   }
 
+  private isWalkablePathTile(x: number, y: number) {
+    return (this.mapLayersByGroup['2'] ?? []).some((layer) => {
+      const gid = layer.getTileAt(x, y)?.index ?? 0;
+      return WALKABLE_PATH_TILE_GIDS.has(gid)
+        || (this.location === 'rustboro' && RUSTBORO_WALKABLE_PATH_TILE_GIDS.has(gid));
+    });
+  }
+
+  private hasSolidMapObjectAt(x: number, y: number) {
+    const objectGids = [...(this.mapLayersByGroup['3'] ?? []), ...(this.mapLayersByGroup['4'] ?? [])]
+      .map((layer) => layer.getTileAt(x, y)?.index ?? 0);
+    const solidObject = objectGids.some((gid) => gid > 0 && !TREE_TILE_GIDS.has(gid));
+    const treeTrunk = objectGids.some((gid) => TREE_TRUNK_TILE_GIDS.has(gid));
+    const overlayBlocks = (this.mapLayersByGroup['2'] ?? []).some((layer) =>
+      BLOCKING_OBJECT_OVERLAY_GIDS.has(layer.getTileAt(x, y)?.index ?? 0));
+    return solidObject || treeTrunk || overlayBlocks;
+  }
+
   private isBlocked(x: number, y: number) {
     if (this.trainers.some((t) => t.gridX === x && t.gridY === y)) return true;
+    if (this.location === 'rustboro' && y === 0) return true;
+    // Helicopter cabin and landing skids block the player even on tiles that
+    // the route's pavement rules would otherwise mark as walkable.
+    if (this.location === 'route116' && x >= 43 && x <= 48 && y >= 12 && y <= 14) return true;
+    // The city path rule below allows normal pavement before consulting the collision layer.
+    // Keep the replacement Center's footprint solid here so it cannot be walked onto.
+    if (this.location === 'rustboro' && x >= 15 && x <= 18 && y >= 35 && y <= 38) return true;
+    if (this.location === 'rustboro' && x >= 15 && x <= 18 && y >= 42 && y <= 45) return true;
     if (this.location === STATION.location) {
       const stationBuilding = x >= STATION.x && x < STATION.x + STATION.width
         && y >= STATION.y && y < STATION.y + STATION.height;
@@ -4693,6 +5499,11 @@ class RouteScene extends Phaser.Scene {
       || (side === 'west' && x === 0) || (side === 'east' && x === this.mapWidth - 1),
     );
     if (legacyExit) return false;
+    if (this.hasSolidMapObjectAt(x, y)) return true;
+    // Keep the image based Rustboro Gym solid even where the paved city tiles are walkable.
+    if (this.location === 'rustboro' && x >= 24 && x <= 29 && y >= 13 && y <= 19
+      && !(y === 19 && (x === 26 || x === 27))) return true;
+    if (this.isWalkablePathTile(x, y)) return false;
     // Tiled collision layer uses GID 1 for solid objects and GID 2 for water.
     // Read the tile at the candidate cell before moving so tree trunks and fences
     // cannot be entered even when their artwork occupies several visual layers.
@@ -4755,7 +5566,13 @@ class RouteScene extends Phaser.Scene {
     return this.tallGrassTiles.has(`${x},${y}`) || this.grassLayer?.getTileAt(x, y)?.index === GRASS_INDEX;
   }
 
-  private changeLocation(location: LocationId, entry: Side, sourceAlong: number, sourceEdgeLength: number) {
+  private changeLocation(
+    location: LocationId,
+    entry: Side,
+    sourceAlong: number,
+    sourceEdgeLength: number,
+    arrivalOverride?: { x: number; y: number },
+  ) {
     if (this.changingMap) return;
     this.changingMap = true;
     this.stopPlayer();
@@ -4767,7 +5584,7 @@ class RouteScene extends Phaser.Scene {
       this.clearMapEvents();
       try {
         this.createLocationMap(location);
-        const arrival = this.findEntryPoint(entry, sourceAlong, sourceEdgeLength);
+        const arrival = arrivalOverride ?? this.findEntryPoint(entry, sourceAlong, sourceEdgeLength);
         if (!arrival) throw new Error(`No free entrance for ${location} (${entry}).`);
         this.gridX = arrival.x;
         this.gridY = arrival.y;
@@ -4807,6 +5624,14 @@ class RouteScene extends Phaser.Scene {
   }
 
   private findEntryPoint(side: Side, sourceAlong: number, sourceEdgeLength: number) {
+    // Route 116 returns to the upper stretch of Rustboro's eastbound path.
+    if (this.location === 'rustboro' && side === 'east' && !this.isBlocked(34, 8)) {
+      return { x: 34, y: 8 };
+    }
+    // Rustboro's east exit enters Route 116 at its west-side map entrance, not at the ferryman.
+    if (this.location === 'route116' && side === 'west' && !this.isBlocked(4, 10)) {
+      return { x: 4, y: 10 };
+    }
     if (this.location === 'petalburg' && side === 'east' && !this.isBlocked(28, 17)) {
       return { x: 28, y: 17 };
     }
@@ -5148,6 +5973,10 @@ class RouteScene extends Phaser.Scene {
         void this.promptTrainerChallenge(trainer);
         return;
       }
+      if (this.isFacingFerryNpc()) {
+        this.speakWithFerryPilot();
+        return;
+      }
     }
 
     if (!this.inBuildingInterior && this.location === STATION.location
@@ -5250,9 +6079,15 @@ class RouteScene extends Phaser.Scene {
         if (this.gridY >= 8 && (this.gridX === 9 || this.gridX === 10)) {
           this.exitBuilding();
         } else if (this.gridY <= 4 && this.gridX >= 8 && this.gridX <= 11) {
-          void this.challengeGymLeaderYumi();
+          if (this.location === 'rustboro') void this.challengeGymLeaderLee();
+          else void this.challengeGymLeaderYumi();
         } else {
-          this.showMessage('GINÁSIO DE PETALBURG', 'Caminhe até o tapete ao sul para sair automaticamente ou fale com a líder Yumi no altar.');
+          this.showMessage(
+            this.location === 'rustboro' ? 'GINÁSIO DE RUSTBORO' : 'GINÁSIO DE PETALBURG',
+            this.location === 'rustboro'
+              ? 'Caminhe até o tapete ao sul para sair ou fale com o Líder Lee no altar.'
+              : 'Caminhe até o tapete ao sul para sair automaticamente ou fale com a líder Yumi no altar.'
+          );
         }
         return;
       }
@@ -5377,6 +6212,7 @@ class RouteScene extends Phaser.Scene {
   private isPokecenterDoorTile(x: number, y: number): boolean {
     if (x < 0 || y <= 0 || x >= this.mapWidth || y >= this.mapHeight) return false;
     if (this.location === 'oldale' && x === 6 && y === 16) return true;
+    if (this.location === 'rustboro' && x === 16 && y === 38) return true;
     for (const layer of this.mapLayersByGroup['3'] ?? []) {
       const doorIdx = layer.getTileAt(x, y)?.index ?? 0;
       const aboveIdx = layer.getTileAt(x, y - 1)?.index ?? 0;
@@ -5388,12 +6224,20 @@ class RouteScene extends Phaser.Scene {
 
   private isPokemartDoorTile(x: number, y: number): boolean {
     if (x < 0 || y <= 0 || x >= this.mapWidth || y >= this.mapHeight) return false;
+    if (this.location === 'rustboro' && x === 16 && y === 45) return true;
     for (const layer of this.mapLayersByGroup['3'] ?? []) {
       const doorIdx = layer.getTileAt(x, y)?.index ?? 0;
       const aboveIdx = layer.getTileAt(x, y - 1)?.index ?? 0;
       // As portas azuis usam o tile 363 abaixo do tile 253 no mapa de Hoenn.
       if (doorIdx === 363 && aboveIdx === 253) return true;
     }
+    return false;
+  }
+
+  private isGymDoorTile(x: number, y: number): boolean {
+    if (x < 0 || y <= 0 || x >= this.mapWidth || y >= this.mapHeight) return false;
+    if (this.location === 'rustboro' && y === 19 && (x === 26 || x === 27)) return true;
+    if (this.location === 'petalburg' && y === 8 && x >= 14 && x <= 16) return true;
     return false;
   }
 
@@ -5489,8 +6333,8 @@ class RouteScene extends Phaser.Scene {
         ? `Proprietário: ${status.ownerName}.`
         : `À venda no Pookpe por ₽ ${new Intl.NumberFormat('pt-BR').format(status.listingPrice)}.`;
       this.showMessage('CASA PARTICULAR', `${status.title} · ${marketNotice} Procure o anúncio no Pookpe para comprar.`);
-    } catch (error) {
-      this.showMessage('IMOBILIÁRIA', error instanceof Error ? error.message : 'Não foi possível consultar esta casa.');
+    } catch {
+      this.showMessage('CASA PARTICULAR', 'Não é possível entrar nesta casa.');
     } finally {
       this.houseVisitPending = false;
     }
@@ -5523,13 +6367,15 @@ class RouteScene extends Phaser.Scene {
       const { x, y } = LITTLEROOT_LAB_DOOR;
       return frontX === x && frontY === y && this.gridY === y + 1 ? { title: 'LABORATÓRIO' } : undefined;
     }
-    if (this.collisionLayer.getTileAt(frontX, frontY)?.index !== 1) return undefined;
+    const isBuildingTile = (x: number, y: number) => this.collisionLayer.getTileAt(x, y)?.index === 1
+      || this.hasSolidMapObjectAt(x, y);
+    if (!isBuildingTile(frontX, frontY)) return undefined;
 
     // Buildings have a broad collision footprint; this keeps trees, rocks, and signs from acting like doors.
     let solidTiles = 0;
     for (let y = frontY - 2; y <= frontY + 2; y++) {
       for (let x = frontX - 2; x <= frontX + 2; x++) {
-        if (this.collisionLayer.getTileAt(x, y)?.index === 1) solidTiles++;
+        if (isBuildingTile(x, y)) solidTiles++;
       }
     }
     if (solidTiles < 5) return undefined;
@@ -5546,6 +6392,9 @@ class RouteScene extends Phaser.Scene {
       if (home) return { title: 'CASA DE HOENN', propertyId: `${this.location}:${home.x1}-${home.y1}` };
     }
     if (this.location === 'petalburg' && frontX >= 14 && frontX <= 16 && frontY >= 7 && frontY <= 9) {
+      return { title: 'GINÁSIO POKÉMON' };
+    }
+    if (this.location === 'rustboro' && frontX >= 24 && frontX <= 29 && frontY >= 15 && frontY <= 19) {
       return { title: 'GINÁSIO POKÉMON' };
     }
 
@@ -5662,9 +6511,12 @@ class RouteScene extends Phaser.Scene {
       this.showLocationLabel('POKÉ MART  ·  LOJA DE ITENS');
     } else if (isGym) {
       const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
-      this.drawPetalburgGymInterior(room);
+      if (this.location === 'rustboro') this.drawPetalburgGymInterior(room, 'grass');
+      else this.drawPetalburgGymInterior(room);
       this.frontierInterior = room;
-      this.showLocationLabel('GINÁSIO DE PETALBURG  ·  LÍDER YUMI');
+      this.showLocationLabel(this.location === 'rustboro'
+        ? 'GINÁSIO DE RUSTBORO  ·  LÍDER LEE'
+        : 'GINÁSIO DE PETALBURG  ·  LÍDER YUMI');
     } else {
       const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
       const g = this.add.graphics();
@@ -5813,11 +6665,12 @@ class RouteScene extends Phaser.Scene {
   }
 
   private gymPerspectiveScale(gridY: number) {
+    if (this.location === 'rustboro') return 1;
     const t = Phaser.Math.Clamp((9 - gridY) / 6, 0, 1);
     return Number((0.94 - t * 0.20).toFixed(3));
   }
 
-  private drawPetalburgGymInterior(room: Phaser.GameObjects.Container) {
+  private drawPetalburgGymInterior(room: Phaser.GameObjects.Container, theme: 'dark' | 'grass' = 'dark') {
     const g = this.add.graphics();
     const x = this.interiorOrigin.x;
     const y = this.interiorOrigin.y;
@@ -5829,33 +6682,34 @@ class RouteScene extends Phaser.Scene {
     g.lineStyle(2, 0x6b21a8, 0.85).strokeRect(x - 4, y - 4, width + 8, height + 8);
     room.add(g);
 
-    const interiorArt = this.add.image(x, y, 'petalburg-gym-interior')
+    const interiorArt = this.add.image(x, y, theme === 'grass' ? 'rustboro-gym-interior' : 'petalburg-gym-interior')
       .setOrigin(0, 0)
       .setDisplaySize(width, height);
     room.add(interiorArt);
 
-    const yumiKey = this.ensureYumiFrontTexture();
+    const leaderKey = theme === 'grass' ? this.ensureLeeFrontTexture() : this.ensureYumiFrontTexture();
     const yumiX = x + width / 2;
     const yumiY = y + TILE * 3.1;
     const yumiShadow = this.add.ellipse(yumiX, yumiY - 2, TILE * 0.52, TILE * 0.18, 0x090412, 0.58).setScrollFactor(0);
     room.add(yumiShadow);
-    if (yumiKey) {
-      const texImg = this.textures.get(yumiKey).getSourceImage() as HTMLCanvasElement;
-      const targetH = Math.round(TILE * 0.92);
-      const targetW = texImg.height > 0 ? Math.round(targetH * (texImg.width / texImg.height)) : Math.round(TILE * 0.68);
-      const yumiSprite = this.add.image(yumiX, yumiY, yumiKey)
+    if (leaderKey) {
+      const texImg = this.textures.get(leaderKey).getSourceImage() as HTMLCanvasElement;
+      const targetH = Math.round(TILE * (theme === 'grass' ? 1.25 : 0.92));
+      const targetW = texImg.height > 0 ? Math.round(targetH * (texImg.width / texImg.height)) : Math.round(TILE * (theme === 'grass' ? 0.92 : 0.68));
+      const leaderSprite = this.add.image(yumiX, yumiY, leaderKey)
         .setOrigin(0.5, 1)
         .setDisplaySize(targetW, targetH)
         .setScrollFactor(0);
-      room.add(yumiSprite);
-    } else if (this.textures.exists('yumi-gym-leader')) {
-      const yumiFallback = this.add.image(yumiX, yumiY, 'yumi-gym-leader')
+      room.add(leaderSprite);
+    } else if (this.textures.exists(theme === 'grass' ? 'lee-gym-leader' : 'yumi-gym-leader')) {
+      const yumiFallback = this.add.image(yumiX, yumiY, theme === 'grass' ? 'lee-gym-leader' : 'yumi-gym-leader')
         .setOrigin(0.5, 1)
-        .setDisplaySize(Math.round(TILE * 0.68), Math.round(TILE * 0.92))
+        .setDisplaySize(Math.round(TILE * (theme === 'grass' ? 0.92 : 0.68)), Math.round(TILE * (theme === 'grass' ? 1.25 : 0.92)))
         .setScrollFactor(0);
       room.add(yumiFallback);
     }
-    const yumiTag = this.add.text(yumiX, yumiY - TILE * 1.05, 'Líder Yumi', {
+    const leaderName = theme === 'grass' ? 'Líder Lee' : 'Líder Yumi';
+    const yumiTag = this.add.text(yumiX, yumiY - TILE * (theme === 'grass' ? 1.38 : 1.05), leaderName, {
       fontFamily: "'Montserrat', system-ui, -apple-system, sans-serif",
       fontSize: '11px',
       fontStyle: 'bold',
@@ -5930,6 +6784,34 @@ class RouteScene extends Phaser.Scene {
     const tex = this.textures.createCanvas(outKey, trimW, trimH);
     if (!tex) return null;
     tex.getContext().drawImage(work, minX, minY, trimW, trimH, 0, 0, trimW, trimH);
+    tex.refresh();
+    return outKey;
+  }
+
+  private ensureLeeFrontTexture(): string | null {
+    const outKey = 'lee-front-alpha';
+    if (this.textures.exists(outKey)) return outKey;
+    if (!this.textures.exists('lee-gym-leader')) return null;
+    const src = this.textures.get('lee-gym-leader').getSourceImage() as HTMLImageElement;
+    const frameW = Math.floor(src.width / 4);
+    if (frameW <= 0 || src.height <= 0) return null;
+    const work = document.createElement('canvas');
+    work.width = frameW;
+    work.height = src.height;
+    const ctx = work.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(src, 0, 0, frameW, src.height, 0, 0, frameW, src.height);
+    const pixels = ctx.getImageData(0, 0, frameW, src.height).data;
+    let minX = frameW, minY = src.height, maxX = -1, maxY = -1;
+    for (let py = 0; py < src.height; py++) for (let px = 0; px < frameW; px++) {
+      if (pixels[(py * frameW + px) * 4 + 3] <= 20) continue;
+      minX = Math.min(minX, px); minY = Math.min(minY, py);
+      maxX = Math.max(maxX, px); maxY = Math.max(maxY, py);
+    }
+    if (maxX < minX || maxY < minY) return null;
+    const tex = this.textures.createCanvas(outKey, maxX - minX + 1, maxY - minY + 1);
+    if (!tex) return null;
+    tex.getContext().drawImage(work, minX, minY, maxX - minX + 1, maxY - minY + 1, 0, 0, maxX - minX + 1, maxY - minY + 1);
     tex.refresh();
     return outKey;
   }
@@ -6012,6 +6894,49 @@ class RouteScene extends Phaser.Scene {
         'LÍDER DE GINÁSIO · YUMI',
         'Bem-vindo... Hoje nossa cidade é conhecida como Cidade Sombria, graças a Darkrai, que instaurou a escuridão eterna e fez todos nós nos adaptarmos a ela. Agora mostre se você tem força para enfrentar meus Pokémon Sombrios e Fantasmas!',
         { prompt: 'ESPAÇO · BATALHAR ›', titleColor: '#c084fc' }
+      );
+    } finally {
+      this.trainerCooldownCheckPending = false;
+    }
+  }
+
+  private async challengeGymLeaderLee() {
+    if (this.trainerCooldownCheckPending || this.messageBox) return;
+    this.trainerCooldownCheckPending = true;
+    try {
+      const cooldown = await battleApi.getTrainerCooldown('lee-rustboro-gym');
+      if (!this.gameStarted || this.changingMap || this.battleOpen || !this.inBuildingInterior) return;
+      if (cooldown.remainingMs > 0) {
+        const seconds = Math.ceil(cooldown.remainingMs / 1000);
+        this.showMessage(
+          'LÍDER DE GINÁSIO · LEE',
+          `Lee está cuidando das plantas do ginásio. Você poderá desafiá-lo novamente em ${seconds} segundo${seconds === 1 ? '' : 's'}.`
+        );
+        return;
+      }
+      this.pendingEncounter = {
+        type: 'TRAINER',
+        trainerKey: 'lee-rustboro-gym',
+        trainerName: 'Líder Lee',
+        trainerCharacter: 'lee',
+      };
+      this.showMessage(
+        'LÍDER DE GINÁSIO · LEE',
+        'Você viu as plantas, né? Celebi causou tudo isso e fez a floresta crescer na nossa cidade. Agora temos que viver assim. Para continuar, vai ter que me derrotar... e tome cuidado com os gases paralisantes, garoto! Hehehe!',
+        { prompt: 'ESPAÇO · BATALHAR ›', titleColor: '#7cc94d' }
+      );
+    } catch {
+      if (!this.gameStarted || this.changingMap || this.battleOpen || !this.inBuildingInterior) return;
+      this.pendingEncounter = {
+        type: 'TRAINER',
+        trainerKey: 'lee-rustboro-gym',
+        trainerName: 'Líder Lee',
+        trainerCharacter: 'lee',
+      };
+      this.showMessage(
+        'LÍDER DE GINÁSIO · LEE',
+        'Você viu as plantas, né? Celebi causou tudo isso e fez a floresta crescer na nossa cidade. Agora temos que viver assim. Para continuar, vai ter que me derrotar... e tome cuidado com os gases paralisantes, garoto! Hehehe!',
+        { prompt: 'ESPAÇO · BATALHAR ›', titleColor: '#7cc94d' }
       );
     } finally {
       this.trainerCooldownCheckPending = false;
@@ -7879,8 +8804,9 @@ class RouteScene extends Phaser.Scene {
           kind: 'TRAINER' as const,
           name: encounter.trainerName,
           avatarUrl: await this.getTrainerPortraitUrl(encounter.trainerCharacter ?? 'youngster'),
-          isGymLeader: encounter.trainerCharacter === 'yumi',
-          tagLabel: encounter.trainerCharacter === 'yumi' ? 'LÍDER DE GINÁSIO' : undefined,
+          isGymLeader: encounter.trainerCharacter === 'yumi' || encounter.trainerCharacter === 'lee',
+          gymTheme: encounter.trainerCharacter === 'lee' ? 'grass' as const : 'dark' as const,
+          tagLabel: encounter.trainerCharacter === 'yumi' || encounter.trainerCharacter === 'lee' ? 'LÍDER DE GINÁSIO' : undefined,
         };
     if (this.pendingBattleIntro !== encounter) return;
 
@@ -7901,6 +8827,9 @@ class RouteScene extends Phaser.Scene {
   }
 
   private getTrainerPortraitUrl(characterId: string): Promise<string> {
+    if (characterId === 'lee') {
+      return Promise.resolve('/assets/characters/lee-battle-entrance.png');
+    }
     if (characterId === 'yumi') {
       if (this.textures.exists('yumi-vs-portrait')) {
         const src = this.textures.get('yumi-vs-portrait').getSourceImage() as HTMLImageElement;
@@ -7982,13 +8911,20 @@ class RouteScene extends Phaser.Scene {
           opponentSpeciesId: encounter.speciesId,
           opponentName: encounter.speciesName,
           opponentLevel: encounter.level,
-          location: this.location,
+          location: this.isInGrass(this.gridX, this.gridY) ? 'wild-grass' : this.location,
+          playerCharacterId: this.selectedCharacter,
         }
       : {
           opponentType: 'TRAINER' as const,
           trainerKey: encounter.trainerKey,
           trainerName: encounter.trainerName,
-          location: encounter.trainerKey === 'yumi-petalburg-gym' ? 'petalburg-gym' : this.location,
+          location:
+            encounter.trainerKey === 'yumi-petalburg-gym'
+              ? 'petalburg-gym'
+              : encounter.trainerKey === 'lee-rustboro-gym'
+                ? 'rustboro-gym'
+                : this.location,
+          playerCharacterId: this.selectedCharacter,
         };
 
     return this.battleOverlay.open(params, (result) => {
@@ -8021,6 +8957,23 @@ class RouteScene extends Phaser.Scene {
             'Parabéns! Você venceu a Líder Yumi e recebeu a Insígnia da Lua! Ela já está no seu Trainer Card e o caminho a oeste para a Rota 104 foi liberado.',
             { titleColor: '#c084fc' }
           );
+        }
+      } else if (encounter.type === 'TRAINER' && encounter.trainerKey === 'lee-rustboro-gym' && result.status === 'PLAYER_WON') {
+        const isFirstWin = !this.earnedBadges.has('Flora');
+        this.earnedBadges.add('Flora');
+        this.saveEarnedBadges();
+        if (result.trainerReward) void this.refreshMoneyAfterTrainerBattle();
+        if (result.trainerItemReward) {
+          void battleApi.getInventory().then((items) => { this.inventoryItems = items; }).catch(() => undefined);
+        }
+        if (isFirstWin) {
+          this.showMessage(
+            'LÍDER LEE · INSÍGNIA FLORA',
+            `Parabéns, garoto! Você me derrotou e conquistou a Insígnia Flora${result.trainerItemReward ? ' e a TM Bullet Seed' : ''}! Agora fale com o velho no heliponto ao oeste — ele vai levar você para a próxima cidade!`,
+            { titleColor: '#7cc94d' }
+          );
+        } else if (result.trainerItemReward) {
+          this.showMessage('RECOMPENSA DO GINÁSIO', 'Você recebeu a TM Bullet Seed e a recompensa em Pokédolares.');
         }
       } else if (result.trainerReward) {
         void this.refreshMoneyAfterTrainerBattle();
