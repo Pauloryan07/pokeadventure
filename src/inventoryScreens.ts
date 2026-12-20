@@ -1,5 +1,7 @@
 import type { InventoryItem, PlayerPokemon } from './battle/types';
 import { formatPokemonTypePT, getTypePalette } from './battle/typeEffectiveness';
+import { canPokemonLearnTmMove, findMoveByTmName, getMoveById } from './battle/movesData';
+import { assignMoveToSlot, CombatSlotIndex, ensurePokemonMoves, unlockTmMove } from './battle/movesStore';
 
 export type InventoryTabId = 'profile' | 'team' | 'bag' | 'dex' | 'tmhm' | 'map' | 'settings';
 export type BagPocketView = { id: string; name: string; icon: 'ball' | 'med' | 'bag' | 'tm'; items: InventoryItem[] };
@@ -160,7 +162,8 @@ const empty = (art: HTMLElement, heading: string, text: string) => {
 /* ------------------------------------------------------------------ estado */
 let bagPocketIndex = 0;
 let bagItemIndex = 0;
-let bagActionMode: 'use' | 'give' | null = null;
+let bagActionMode: 'use' | 'give' | 'teach' | null = null;
+let bagTmReplacePokemon: PlayerPokemon | null = null;
 let bagDiscardItem: { id: number; name: string; quantity: number } | null = null;
 let bagDiscardQuantity = 1;
 let bagDiscardBusy = false;
@@ -244,11 +247,11 @@ function buildProfile(root: HTMLElement, ctx: InventoryViewContext) {
     const earned = ctx.earnedBadges?.has(name) ?? false;
     const badge = el('span', `badge-gem${earned ? ' is-earned' : ' is-locked'}`);
     badge.title = earned ? `Insígnia da ${name} · conquistada` : `${name} · bloqueada`;
-    if (earned && name === 'Lua') {
+    if (earned && (name === 'Lua' || name === 'Flora')) {
       const img = document.createElement('img');
       img.className = 'badge-moon-img';
-      img.src = '/assets/badges/moon-badge.png';
-      img.alt = 'Insígnia da Lua';
+      img.src = name === 'Flora' ? '/assets/badges/flora-badge.png' : '/assets/badges/moon-badge.png';
+      img.alt = `Insígnia ${name}`;
       badge.append(img);
     }
     row.append(badge);
@@ -525,18 +528,30 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
   pocketItems.forEach((item, index) => {
     const cell = button(`bag-item${index === bagItemIndex ? ' is-selected' : ''}`);
     const art = el('span', 'item-art');
-    art.append(itemSpriteImage(ctx, item.name, DEFAULT_POCKET_SPRITE[pocket.icon]));
+    const sprite = itemSpriteImage(ctx, item.name, DEFAULT_POCKET_SPRITE[pocket.icon]);
+    const tmMove = (pocket.id === 'tmhm' || /^(?:TM|HM)\b/i.test(item.name)) ? findMoveByTmName(item.name) : undefined;
+    if (tmMove) {
+      const palette = getTypePalette(tmMove.type);
+      art.style.background = `radial-gradient(circle, ${palette.accent}cc 0%, ${palette.bg}dd 65%, transparent 74%)`;
+      art.style.border = `2px solid ${palette.accent}`;
+      art.style.borderRadius = '50%';
+      art.style.padding = '3px';
+      cell.style.borderColor = palette.accent;
+    }
+    art.append(sprite);
     cell.append(art, el('strong', '', item.name), el('span', 'bag-qty', `×${item.quantity}`));
-    cell.addEventListener('click', () => { ctx.onClick(); bagItemIndex = index; bagActionMode = null; bagDiscardItem = null; bagDiscardQuantity = 1; bagDiscardBusy = false; bagFeedback = ''; bagFeedbackIsError = false; rerender(); });
+    cell.addEventListener('click', () => { ctx.onClick(); bagItemIndex = index; bagActionMode = null; bagTmReplacePokemon = null; bagDiscardItem = null; bagDiscardQuantity = 1; bagDiscardBusy = false; bagFeedback = ''; bagFeedbackIsError = false; rerender(); });
     grid.append(cell);
   });
 
   const detail = el('div', 'bag-detail');
   const chosen = pocketItems[bagItemIndex];
   if (chosen) {
+    const chosenTmMove = (pocket.id === 'tmhm' || /^(?:TM|HM)\b/i.test(chosen.name)) ? findMoveByTmName(chosen.name) : undefined;
     detail.append(
       el('strong', '', chosen.name),
-      el('p', '', chosen.description || (chosen.effect_value ? `Efeito: ${chosen.effect_value}` : 'Guardado na mochila.')),
+      ...(chosenTmMove ? [createPokemonTypeBadges(chosenTmMove.type)] : []),
+      el('p', '', chosen.description || (chosenTmMove ? `${chosenTmMove.description} (Poder: ${chosenTmMove.power || '—'})` : (chosen.effect_value ? `Efeito: ${chosen.effect_value}` : 'Guardado na mochila.'))),
     );
     const normalizedItemName = chosen.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const isRepel = chosen.category === 'STATUS' && normalizedItemName.includes('repel');
@@ -548,9 +563,79 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
     );
     const eligiblePokemon = ctx.team.filter((pokemon) => bagActionMode === 'use'
       ? isRevive ? pokemon.current_hp <= 0 : pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp
-      : !pokemon.held_item);
+      : bagActionMode === 'teach' && chosenTmMove
+        ? canPokemonLearnTmMove(pokemon.species.pokedex_number, pokemon.species.type_primary, pokemon.species.type_secondary, chosenTmMove)
+        : !pokemon.held_item);
 
-    if (bagActionMode) {
+    if (bagActionMode === 'teach' && chosenTmMove) {
+      if (bagTmReplacePokemon) {
+        const replaceTarget = bagTmReplacePokemon;
+        const movesState = ensurePokemonMoves(replaceTarget);
+        const chooseTitle = el('span', 'bag-action-heading', `SUBSTITUIR QUAL GOLPE DE ${replaceTarget.nickname.toUpperCase()}?`);
+        const targets = el('div', 'bag-target-list');
+        movesState.equipped.forEach((slot, slotIdx) => {
+          const moveDef = slot ? getMoveById(slot.moveId) : undefined;
+          const slotBtn = button('bag-target');
+          slotBtn.append(
+            el('span', '', moveDef ? moveDef.name : 'Slot vazio'),
+            el('small', '', moveDef ? formatPokemonTypePT(moveDef.type).toUpperCase() : ''),
+          );
+          slotBtn.addEventListener('click', () => {
+            ctx.onClick();
+            unlockTmMove(replaceTarget, chosenTmMove.id);
+            assignMoveToSlot(replaceTarget, chosenTmMove.id, slotIdx as CombatSlotIndex);
+            bagFeedback = `${replaceTarget.nickname} aprendeu ${chosenTmMove.name}!`;
+            bagFeedbackIsError = false;
+            bagTmReplacePokemon = null;
+            bagActionMode = null;
+            rerender();
+          });
+          targets.append(slotBtn);
+        });
+        detail.append(chooseTitle, targets);
+        const cancel = button('bag-action-button is-muted', 'VOLTAR');
+        cancel.addEventListener('click', () => { ctx.onClick(); bagTmReplacePokemon = null; rerender(); });
+        detail.append(cancel);
+      } else {
+        const chooseTitle = el('span', 'bag-action-heading', 'ENSINAR PARA QUAL POKÉMON?');
+        const targets = el('div', 'bag-target-list');
+        for (const pokemon of eligiblePokemon) {
+          const movesState = ensurePokemonMoves(pokemon);
+          const alreadyKnown = movesState.equipped.some((s) => s?.moveId === chosenTmMove.id);
+          const target = button('bag-target');
+          if (alreadyKnown) target.disabled = true;
+          const sprite = el('img');
+          target.append(
+            withFallback(sprite, pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url),
+            el('span', '', pokemon.nickname),
+            el('small', '', alreadyKnown ? 'Já conhece' : `Nv. ${pokemon.level}`),
+          );
+          if (!alreadyKnown) {
+            target.addEventListener('click', () => {
+              ctx.onClick();
+              const res = unlockTmMove(pokemon, chosenTmMove.id);
+              if (res.autoEquippedSlot !== null) {
+                bagFeedback = `${pokemon.nickname} aprendeu ${chosenTmMove.name}!`;
+                bagFeedbackIsError = false;
+                bagActionMode = null;
+                rerender();
+              } else {
+                bagTmReplacePokemon = pokemon;
+                rerender();
+              }
+            });
+          }
+          targets.append(target);
+        }
+        if (!eligiblePokemon.length) {
+          targets.append(el('span', 'bag-action-empty', 'Nenhum Pokémon do time pode aprender este TM.'));
+        }
+        detail.append(chooseTitle, targets);
+        const cancel = button('bag-action-button is-muted', 'VOLTAR');
+        cancel.addEventListener('click', () => { ctx.onClick(); bagActionMode = null; bagTmReplacePokemon = null; rerender(); });
+        detail.append(cancel);
+      }
+    } else if (bagActionMode) {
       const chooseTitle = el('span', 'bag-action-heading', bagActionMode === 'use' ? 'USAR EM QUAL POKÉMON?' : 'QUEM VAI SEGURAR?');
       const targets = el('div', 'bag-target-list');
       for (const pokemon of eligiblePokemon) {
@@ -620,6 +705,11 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
         const give = button('bag-action-button', 'DAR');
         give.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'give'; rerender(); });
         actions.append(give);
+      }
+      if (chosenTmMove && chosen.quantity > 0) {
+        const teach = button('bag-action-button is-primary', 'ENSINAR');
+        teach.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagTmReplacePokemon = null; bagActionMode = 'teach'; rerender(); });
+        actions.append(teach);
       }
       const trash = button('bag-action-button is-danger', 'LIXO');
       trash.addEventListener('click', () => {
@@ -740,9 +830,18 @@ function buildTmCase(root: HTMLElement, ctx: InventoryViewContext) {
     section.append(el('h4', '', kind === 'TM' ? 'MÁQUINAS TÉCNICAS (TM)' : 'MÁQUINAS OCULTAS (HM)'));
     for (const { item } of items) {
       const row = el('div', `tm-row is-${kind.toLowerCase()}`);
+      const move = findMoveByTmName(item.name);
+      const palette = move ? getTypePalette(move.type) : { bg: '#334155', accent: '#94a3b8' };
+      row.style.borderColor = palette.accent;
+      row.style.borderLeftColor = palette.accent;
+      row.style.background = `linear-gradient(105deg, ${palette.bg}aa, #141a26 62%)`;
       const text = el('div', 'tm-text');
       text.append(el('strong', '', item.name), el('span', '', item.description || 'Ensina um golpe a um Pokémon compatível.'));
-      row.append(itemSpriteImage(ctx, item.name, `${kind}01`, 'tm-item-sprite'), text, el('em', '', `×${item.quantity}`));
+      const art = el('span', 'tm-item-art');
+      art.style.background = `radial-gradient(circle, ${palette.accent}dd 0%, ${palette.bg} 72%)`;
+      art.style.borderColor = palette.accent;
+      art.append(itemSpriteImage(ctx, item.name, `${kind}01`, 'tm-item-sprite'));
+      row.append(art, text, el('em', '', `×${item.quantity}`));
       section.append(row);
     }
     root.append(section);

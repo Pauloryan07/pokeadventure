@@ -403,6 +403,7 @@
 #inventory-screen .tm-section h4 { margin: 0 0 8px; color: #9fb4d6; font: 900 11px 'Montserrat', system-ui, -apple-system, sans-serif; letter-spacing: .14em; }
 #inventory-screen .tm-row { display: flex; align-items: center; gap: 12px; margin-bottom: 7px; padding: 9px 14px; border: 1px solid #2a3750; border-left: 4px solid #d9272e; border-radius: 8px; background: #141a26; }
 #inventory-screen .tm-row.is-hm { border-left-color: #3b82f6; }
+#inventory-screen .tm-item-art { display: grid; flex: 0 0 44px; width: 44px; height: 44px; place-items: center; overflow: hidden; border: 2px solid; border-radius: 50%; }
 #inventory-screen .tm-item-sprite { display: block; width: 44px; height: 44px; flex: 0 0 44px; object-fit: contain; image-rendering: pixelated; }
 #inventory-screen .tm-text { display: grid; flex: 1; gap: 3px; min-width: 0; }
 #inventory-screen .tm-text strong { color: #fff; font: 900 13px 'Montserrat', system-ui, -apple-system, sans-serif; }
@@ -3841,12 +3842,14 @@ body:has(#inventory-screen:not([hidden])) {
   transform: none;
   z-index: 29;
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 0;
   width: min(370px, 38vw);
   min-width: 260px;
   height: 208px;
   max-height: 230px;
+  min-height: 0;
+  box-sizing: border-box;
   padding: 0;
   border: 2px solid #16181e;
   border-radius: 6px;
@@ -3862,6 +3865,7 @@ body:has(#inventory-screen:not([hidden])) {
 #game .pokegram-screen.corner-chat.is-minimized .pokegram-status {
   display: none;
 }
+#game .pokegram-screen.corner-chat .pokegram-status { display: none !important; }
 #game .corner-chat-tabs {
   display: flex;
   align-items: center;
@@ -3906,17 +3910,20 @@ body:has(#inventory-screen:not([hidden])) {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  min-height: 0;
 }
 #game .pokegram-screen.corner-chat .pokegram-channel {
   flex: 1;
   min-height: 0;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 4px;
 }
 #game .pokegram-screen.corner-chat .pokegram-channel > header { display: none; }
 #game .pokegram-screen.corner-chat .pokegram-messages {
   min-height: 0;
   max-height: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px 6px;
   border: 0;
   border-radius: 4px;
@@ -4002,6 +4009,36 @@ body:has(#inventory-screen:not([hidden])) {
   right: auto;
   max-width: min(260px, 40vw);
 }
+#game .party-indicator-toggle {
+  position: absolute;
+  top: -27px;
+  right: 0;
+  z-index: 2;
+  display: grid;
+  width: 25px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #e8daae;
+  border-radius: 5px 5px 0 0;
+  background: #111813e8;
+  color: #fff4cf;
+  font: 900 18px/1 'Montserrat', system-ui, sans-serif;
+  cursor: pointer;
+}
+#game .party-indicator-toggle:hover,
+#game .party-indicator-toggle:focus-visible { border-color: #f0c754; color: #f0c754; outline: 2px solid #fff0b5; outline-offset: 1px; }
+#game .party-indicator.is-minimized {
+  top: 98px;
+  width: 34px;
+  min-height: 32px;
+  padding: 0;
+  border: 1px solid #e8daae;
+  border-radius: 5px;
+  background: #111813e8;
+}
+#game .party-indicator.is-minimized .party-grid { display: none; }
+#game .party-indicator.is-minimized .party-indicator-toggle { position: static; width: 32px; height: 30px; border: 0; border-radius: 4px; }
 #game .party-grid {
   flex-direction: column;
   align-items: flex-start;

@@ -271,4 +271,4 @@ export const BAG_POCKETS: BagPocket[] = [
   { name: 'TMs E HMs', icon: 'disc', items: [] },
 ];
 
-export const BADGES = ['Lua', 'Punho', 'Dínamo', 'Calor', 'Equilíbrio', 'Pena', 'Mente', 'Chuva'];
+export const BADGES = ['Lua', 'Flora', 'Punho', 'Dínamo', 'Calor', 'Equilíbrio', 'Pena', 'Mente', 'Chuva'];

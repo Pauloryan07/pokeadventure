@@ -99,6 +99,12 @@ export class AuthController {
     } catch (err) { next(err); }
   }
 
+  async chargeTravelFare(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json(await authService.chargeTravelFare(req.auth!.trainerId));
+    } catch (err) { next(err); }
+  }
+
   async updateProfile(req: Request, res: Response, next: NextFunction) {
     try {
       const input = profileSchema.parse(req.body ?? {});

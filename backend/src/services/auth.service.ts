@@ -241,6 +241,19 @@ export class AuthService {
     };
   }
 
+  async chargeTravelFare(trainerId: number) {
+    const fare = 350;
+    const charged = await accountRepository.chargeMoney(trainerId, fare);
+    if (!charged) {
+      const account = await accountRepository.findByTrainerId(trainerId);
+      if (!account) throw new AppError('Sua conta não foi encontrada.', 404);
+      throw new AppError('Saldo insuficiente para pagar a viagem de ₽ 350.', 400);
+    }
+    const account = await accountRepository.findByTrainerId(trainerId);
+    if (!account) throw new AppError('Não foi possível atualizar seu saldo.', 500);
+    return { money: Number(account.money) };
+  }
+
   async logout(tokenHash: string) {
     await accountRepository.deleteSession(tokenHash);
   }

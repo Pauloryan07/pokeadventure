@@ -32,11 +32,22 @@
   background: #87ceeb;
 }
 
+.bo-viewport.is-grass-gym {
+  background: #b8d98a;
+}
+
 .bo-sky {
   position: absolute;
   inset: 0 0 42% 0;
   background: linear-gradient(180deg, #38bdf8 0%, #7dd3fc 52%, #e0f2fe 100%);
   z-index: 0;
+}
+
+.is-grass-gym .bo-sky {
+  background:
+    radial-gradient(ellipse at 10% 100%, rgba(137, 190, 94, .8), transparent 38%),
+    radial-gradient(ellipse at 88% 100%, rgba(93, 154, 74, .8), transparent 42%),
+    linear-gradient(180deg, #9edb8b 0%, #d7edaa 57%, #a8d37b 100%);
 }
 
 .bo-hills {
@@ -52,6 +63,16 @@
   z-index: 1;
 }
 
+.is-grass-gym .bo-hills {
+  background:
+    radial-gradient(ellipse at 12% 100%, #367f3b 0 28%, transparent 29%),
+    radial-gradient(ellipse at 28% 100%, #4f9c43 0 30%, transparent 31%),
+    radial-gradient(ellipse at 51% 100%, #347d3c 0 32%, transparent 33%),
+    radial-gradient(ellipse at 72% 100%, #579b45 0 30%, transparent 31%),
+    radial-gradient(ellipse at 91% 100%, #347b3b 0 28%, transparent 29%);
+  opacity: .95;
+}
+
 .bo-field {
   position: absolute;
   inset: 47% 0 0 0;
@@ -59,6 +80,34 @@
   border-top: 3px solid rgba(255, 255, 255, 0.35);
   z-index: 1;
   overflow: hidden;
+}
+
+.is-grass-gym .bo-field::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, transparent 0 43%, rgba(225, 218, 164, .88) 43% 57%, transparent 57% 100%),
+    linear-gradient(0deg, transparent 0 36%, rgba(225, 218, 164, .82) 36% 51%, transparent 51% 100%),
+    repeating-linear-gradient(90deg, transparent 0 46px, rgba(43, 92, 39, .12) 47px 49px),
+    repeating-linear-gradient(0deg, transparent 0 46px, rgba(43, 92, 39, .12) 47px 49px),
+    radial-gradient(ellipse at 12% 22%, #5ca847 0 11%, transparent 12%),
+    radial-gradient(ellipse at 87% 30%, #4d9942 0 13%, transparent 14%),
+    radial-gradient(ellipse at 18% 82%, #377e3d 0 12%, transparent 13%),
+    radial-gradient(ellipse at 83% 84%, #3c8740 0 14%, transparent 15%);
+  opacity: .76;
+  pointer-events: none;
+}
+
+.is-grass-gym .bo-field {
+  background: radial-gradient(ellipse 90% 70% at 50% 38%, #8fc95c 0%, #62aa46 48%, #31783a 100%);
+  border-top-color: rgba(224, 239, 172, .8);
+}
+
+.is-grass-gym .bo-court-line,
+.is-grass-gym .bo-center-ring {
+  border-color: rgba(234, 245, 211, .62);
+  background-color: rgba(234, 245, 211, .45);
 }
 
 .bo-court-line {
@@ -222,6 +271,27 @@
   position: relative;
   display: flex;
   flex-direction: column;
+}
+
+.bo-trainer-sprite {
+  position: absolute;
+  z-index: 3;
+  top: 54%;
+  width: clamp(54px, 7vw, 88px);
+  height: clamp(68px, 10vw, 116px);
+  object-fit: contain;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 6px 7px rgba(13, 40, 17, .42));
+  transform: translateY(-50%);
+}
+
+.bo-trainer-sprite--opponent {
+  right: -8px;
+  transform: translateY(-50%) scaleX(-1);
+}
+
+.bo-trainer-sprite--player {
+  left: -22px;
 }
 
 .bo-zone--opponent {

@@ -38,6 +38,7 @@ export interface StartBattleInput {
 
 export type BattleFinishResult = BattleStateDTO & {
   trainerReward?: { amount: number; cooldownUntil: string };
+  trainerItemReward?: { name: string };
 };
 
 const TRAINER_NPC_KEYS = new Set([
@@ -46,6 +47,7 @@ const TRAINER_NPC_KEYS = new Set([
   'bugcatcher-102',
   'lass-103',
   'yumi-petalburg-gym',
+  'lee-rustboro-gym',
 ]);
 const TRAINER_PAYOUT_BASE = 120;
 const TRAINER_PAYOUT_PER_LEVEL = 5;
@@ -207,6 +209,13 @@ export class BattleService {
         const purrloin = await pokeApiService.ensureSpecies({ pokedexNumber: 509, name: 'Purrloin' });
         if (poochyena) customRoster.push({ species: poochyena, level: 13 });
         if (purrloin) customRoster.push({ species: purrloin, level: 17 });
+      } else if (trainerKey === 'lee-rustboro-gym') {
+        const budew = await pokeApiService.ensureSpecies({ pokedexNumber: 406, name: 'Budew' });
+        const bounsweet = await pokeApiService.ensureSpecies({ pokedexNumber: 761, name: 'Bounsweet' });
+        const grovyle = await pokeApiService.ensureSpecies({ pokedexNumber: 253, name: 'Grovyle' });
+        if (budew) customRoster.push({ species: budew, level: 14 });
+        if (bounsweet) customRoster.push({ species: bounsweet, level: 17 });
+        if (grovyle) customRoster.push({ species: grovyle, level: 24 });
       }
       const teamPlan =
         customRoster.length > 0
@@ -400,7 +409,7 @@ export class BattleService {
       return this.getBattleState(battle.id, trainerId, events, undefined, pendingEvolutions);
     }
 
-    const opponentMove = this.pickOpponentMove(moves);
+    const opponentMove = this.pickOpponentMove(moves, battle.trainer_key, activeOpponent.species.pokedex_number);
     let battleEnded = false;
 
     const handlePlayerKnockout = async () => {
@@ -985,6 +994,7 @@ export class BattleService {
     }
 
     let trainerReward: BattleFinishResult['trainerReward'];
+    let trainerItemReward: BattleFinishResult['trainerItemReward'];
     if (wasOngoing && input.status === 'PLAYER_WON' && battle.opponent_type === 'TRAINER' && battle.trainer_key) {
       const trainerLevelTotal = trainerOpponentTeam.reduce((total, pokemon) => total + pokemon.level, 0);
       // Keep early trainer prizes modest while scaling up with the team's total level.
@@ -997,6 +1007,18 @@ export class BattleService {
       });
       if (awarded) {
         trainerReward = { amount: awarded.amount, cooldownUntil: awarded.availableAt };
+        if (battle.trainer_key === 'lee-rustboro-gym') {
+          const itemName = 'TM Bullet Seed';
+          await inventoryRepository.upsert({
+            trainer_id: trainerId,
+            name: itemName,
+            category: 'STATUS',
+            effect_value: 0,
+            quantity: 1,
+            description: 'Ensina o golpe Bullet Seed a um Pokémon compatível.',
+          });
+          trainerItemReward = { name: itemName };
+        }
         await battleRepository.addLog({
           battle_id: battle.id,
           turn_number: battle.current_turn,
@@ -1030,7 +1052,11 @@ export class BattleService {
     });
 
     const state = await this.getBattleState(battle.id, trainerId, undefined, expRewards, pendingEvolutions);
-    return trainerReward ? { ...state, trainerReward } : state;
+    return {
+      ...state,
+      ...(trainerReward ? { trainerReward } : {}),
+      ...(trainerItemReward ? { trainerItemReward } : {}),
+    };
   }
 
   private requireTrainerKey(key: string | undefined): string {
@@ -1131,7 +1157,7 @@ export class BattleService {
     return { success, fled, pokemon: caughtPokemon };
   }
 
-  private pickOpponentMove(moves: Move[]): Move {
+  private pickOpponentMove(moves: Move[], trainerKey?: string | null, speciesId?: number): Move {
     if (moves.length === 0) {
       return {
         id: 0,
@@ -1142,6 +1168,17 @@ export class BattleService {
         category: 'PHYSICAL',
         description: null,
       };
+    }
+
+    if (trainerKey === 'lee-rustboro-gym') {
+      const rosterMoveNames: Record<number, string[]> = {
+        406: ['absorb', 'stun spore', 'growth'],
+        761: ['razor leaf', 'rapid spin', 'play nice'],
+        253: ['absorb', 'quick attack', 'fury cutter', 'leaf blade'],
+      };
+      const allowed = new Set((rosterMoveNames[speciesId ?? -1] ?? []).map((name) => name.replace(/[^a-z]/gi, '').toLowerCase()));
+      const gymMoves = moves.filter((move) => allowed.has(move.name.replace(/[^a-z]/gi, '').toLowerCase()));
+      if (gymMoves.length > 0) return gymMoves[Math.floor(Math.random() * gymMoves.length)];
     }
 
     const attackMoves = moves.filter((m) => m.power > 0);

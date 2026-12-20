@@ -330,14 +330,15 @@ export function startYumiGymIntro(
 
   const root = document.createElement('div');
   root.className = 'yumi-intro-root';
+  if (options.opponent.gymTheme === 'grass') root.classList.add('is-grass');
 
   const stage = document.createElement('div');
   stage.className = 'yumi-intro-stage';
   stage.innerHTML = `
     <div class="yumi-intro-slash"></div>
     <div class="yumi-intro-lines"></div>
-    <div class="yumi-intro-bigname">YUMI</div>
-    <div class="yumi-intro-sprite"><img alt="Yumi, Líder de Ginásio" /></div>
+    <div class="yumi-intro-bigname"></div>
+    <div class="yumi-intro-sprite"><img alt="Líder de Ginásio" /></div>
     <div class="yumi-intro-title"><span>LÍDER DE GINÁSIO</span><i></i></div>
     <div class="yumi-intro-vs">VS</div>
     <div class="yumi-intro-player">
@@ -350,8 +351,13 @@ export function startYumiGymIntro(
     <div class="yumi-intro-flash"></div>
   `;
 
+  const leaderName = options.opponent.name.replace(/^Líder\s*/i, '').trim() || 'Yumi';
+  (stage.querySelector('.yumi-intro-bigname') as HTMLElement).textContent = leaderName.toUpperCase();
   const spriteImg = stage.querySelector('.yumi-intro-sprite img') as HTMLImageElement;
-  spriteImg.src = YUMI_SPRITE_DATA_URI;
+  spriteImg.alt = `${leaderName}, Líder de Ginásio`;
+  spriteImg.src = options.opponent.gymTheme === 'grass'
+    ? options.opponent.avatarUrl || YUMI_SPRITE_DATA_URI
+    : YUMI_SPRITE_DATA_URI;
 
   const playerName = (options.player.name || 'DESAFIANTE').trim() || 'DESAFIANTE';
   const nameEl = stage.querySelector('.yumi-intro-player b') as HTMLElement;
@@ -385,7 +391,8 @@ export function startYumiGymIntro(
 
   const typeTimer = window.setTimeout(() => {
     if (run.cancelled) return;
-    typeText(txtEl, 'A Líder <em>Yumi</em> quer batalhar!', run.timers);
+    const honorific = options.opponent.gymTheme === 'grass' ? 'O Líder' : 'A Líder';
+    typeText(txtEl, `${honorific} <em>${leaderName}</em> quer batalhar!`, run.timers);
   }, 3900);
   run.timers.push(typeTimer);
 

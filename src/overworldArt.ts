@@ -608,14 +608,34 @@ export function paintOrganicDirtMask(
 /**
  * Desenha grama alta orgânica em camadas usando o sprite `getTallGrassClump` da arena de batalha.
  */
+const tallGrassPatternCache = new WeakMap<object, CanvasPattern>();
+
 export function drawOrganicTallGrassCell(
   ctx: CanvasRenderingContext2D,
   tileX: number,
   tileY: number,
-  seed: number
+  seed: number,
+  spriteSheet?: CanvasImageSource,
 ): void {
   const px = tileX * 16;
   const py = tileY * 16;
+  if (spriteSheet) {
+    const source = spriteSheet as HTMLImageElement | HTMLCanvasElement;
+    let pattern = tallGrassPatternCache.get(source);
+    if (!pattern) {
+      pattern = ctx.createPattern(spriteSheet, 'repeat') ?? undefined;
+      if (pattern) {
+        // Scale the whole reference strip uniformly, rather than stretching small crops per tile.
+        pattern.setTransform(new DOMMatrix().scale(16 / 36));
+        tallGrassPatternCache.set(source, pattern);
+      }
+    }
+    if (pattern) {
+      ctx.fillStyle = pattern;
+      ctx.fillRect(px, py, 16, 16);
+      return;
+    }
+  }
   const deep = sharedNatureSprites.getTallGrassClump('deep');
   const bright = sharedNatureSprites.getTallGrassClump('bright');
 
@@ -663,6 +683,76 @@ export function pickVariedTreeStyle(tx: number, ty: number, seed: number, prefer
   if (r < 0.80) return 'PINE';
   if (r < 0.91) return 'WIDE';
   return 'CYPRESS';
+}
+
+/** Desenha as árvores grandes de Rustboro usando os sprites variados do overworld. */
+export function createRustboroCityTrees(
+  scene: Phaser.Scene,
+  tileSize: number,
+  mapWidth: number,
+  mapHeight: number,
+  spots: Array<[number, number]>,
+): Phaser.GameObjects.Image[] {
+  const scale = tileSize / 16;
+  const anchors = spots.map(([tileX, tileY]) => ({
+    x: (tileX + 1) * 16,
+    y: (tileY + 2) * 16 - 2,
+    style: pickVariedTreeStyle(tileX, tileY, 781, true),
+  }));
+  const width = mapWidth * 16;
+  const height = mapHeight * 16;
+  const treeScale = 1.25;
+
+  const trunks = getOrCreatePixelImage(scene, 'ow-rustboro-city-large-tree-trunks', width, height, scale, 3.5, (ctx) => {
+    for (const tree of anchors) {
+      const sprite = sharedNatureSprites.getTree(tree.style);
+      drawBattleGroundShadow(ctx, tree.x, tree.y, Math.round(sprite.trunk.width * 0.72), 4);
+      const trunkWidth = sprite.trunk.width * treeScale;
+      const trunkHeight = sprite.trunk.height * treeScale;
+      ctx.drawImage(sprite.trunk, Math.round(tree.x - trunkWidth / 2), Math.round(tree.y - trunkHeight), trunkWidth, trunkHeight);
+    }
+  });
+  const canopies = getOrCreatePixelImage(scene, 'ow-rustboro-city-large-tree-canopies', width, height, scale, 6.2, (ctx) => {
+    for (const tree of anchors) {
+      const sprite = sharedNatureSprites.getTree(tree.style);
+      const canopyY = tree.y - sprite.canopyOffsetY;
+      const canopyWidth = sprite.canopy.width * treeScale;
+      const canopyHeight = sprite.canopy.height * treeScale;
+      ctx.drawImage(sprite.canopy, Math.round(tree.x - canopyWidth / 2), Math.round(canopyY - canopyHeight), canopyWidth, canopyHeight);
+    }
+  });
+  return [trunks, canopies];
+}
+
+export function createRustboroCityProps(
+  scene: Phaser.Scene,
+  tileSize: number,
+  mapWidth: number,
+  mapHeight: number,
+  props: Array<{ x: number; y: number; kind: 'bush' | 'rock' | 'log'; seed: number }>,
+): Phaser.GameObjects.Image {
+  return getOrCreatePixelImage(scene, 'ow-rustboro-city-natural-props', mapWidth * 16, mapHeight * 16, tileSize / 16, 3.45, (ctx) => {
+    const bushVariants = ['ROUND', 'FLOWER_YELLOW', 'FLOWER_WHITE', 'DEEP'] as const;
+    const logVariants = ['STUMP', 'LOG_HOLLOW', 'LOG_SPLIT'] as const;
+    const rockVariants = ['ROCK_OUTCROP_LOW', 'ROCK_BOULDER_WIDE', 'ROCK_SPLIT_LARGE'] as const;
+    for (const prop of props) {
+      const px = prop.x * 16 + 8;
+      const py = (prop.y + 1) * 16;
+      if (prop.kind === 'bush') {
+        const sprite = sharedNatureSprites.getBush(bushVariants[prop.seed % bushVariants.length]);
+        drawBattleGroundShadow(ctx, px, py, 8, 3);
+        ctx.drawImage(sprite, Math.round(px - sprite.width / 2), Math.round(py - sprite.height + 2));
+      } else if (prop.kind === 'log') {
+        const sprite = sharedNatureSprites.getLog(logVariants[prop.seed % logVariants.length]);
+        drawBattleGroundShadow(ctx, px, py, Math.round(sprite.width * 0.48), 3);
+        ctx.drawImage(sprite, Math.round(px - sprite.width / 2), Math.round(py - sprite.height + 2));
+      } else {
+        const sprite = sharedNatureSprites.getRock('GRASS', rockVariants[prop.seed % rockVariants.length]);
+        drawBattleGroundShadow(ctx, px, py, Math.round(sprite.width * 0.48), 3);
+        ctx.drawImage(sprite, Math.round(px - sprite.width / 2), Math.round(py - sprite.height + 2));
+      }
+    }
+  });
 }
 
 function getOrCreatePixelImage(
@@ -1333,4 +1423,28 @@ export function createDarkPetalburgGym(scene: Phaser.Scene, tileSize: number): P
   });
   img.setPosition(12 * tileSize, 4 * tileSize);
   return img;
+}
+
+export function createLeafGymExterior(
+  scene: Phaser.Scene,
+  tileSize: number,
+  buildingXTile: number,
+  buildingYTile: number,
+  buildingWidthTiles: number,
+  textureKey = 'petalburg-gym-exterior',
+  sourceWidth = 1448,
+  sourceHeight = 1086,
+  depth = 3.1,
+): Phaser.GameObjects.Image {
+  const renderedWidth = tileSize * buildingWidthTiles;
+  const renderedHeight = renderedWidth * sourceHeight / sourceWidth;
+  const image = scene.add.image(0, 0, textureKey)
+    .setOrigin(0)
+    .setDisplaySize(renderedWidth, renderedHeight)
+    .setPosition(
+      buildingXTile * tileSize - renderedWidth * 180 / sourceWidth,
+      buildingYTile * tileSize - renderedHeight * 50 / sourceHeight,
+    )
+    .setDepth(depth);
+  return image;
 }

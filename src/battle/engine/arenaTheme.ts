@@ -127,6 +127,18 @@ const DARK_GYM_COLORS = {
   energyCore: hexToAbgr('#e879f9'),
 };
 
+const GRASS_GYM_COLORS = {
+  tileLight: hexToAbgr('#dfd3b9'),
+  tileMid: hexToAbgr('#d5c7aa'),
+  tileDark: hexToAbgr('#cabba0'),
+  grout: hexToAbgr('#a8997c'),
+  wallDark: hexToAbgr('#1e4220'),
+  wallDeep: hexToAbgr('#142e17'),
+  emblem: hexToAbgr('#b8a888'),
+  flowerGold: hexToAbgr('#facc15'),
+  flowerWhite: hexToAbgr('#f8fafc'),
+};
+
 /**
  * Gerador e cache global (OffscreenCanvas) do cenário natural da arena:
  * - Usa grade grossa com interpolação bilinear para o campo orgânico (20x mais rápido!)
@@ -390,6 +402,43 @@ export class ArenaThemeRenderer {
           ) {
             col = hash2d(gx, gy, texSeed) > 0.4 ? DARK_GYM_COLORS.energyGlow : DARK_GYM_COLORS.energyCore;
           }
+        } else if (theme === 'GRASS_GYM') {
+          const inArena =
+            wx >= bounds.left - 12 &&
+            wx <= bounds.right + 12 &&
+            wy >= bounds.top - 10 &&
+            wy <= bounds.bottom + 10;
+          if (!inArena) {
+            col = texture > 0.54 ? GRASS_GYM_COLORS.wallDark : GRASS_GYM_COLORS.wallDeep;
+          } else {
+            const tileX = Math.floor((wx - bounds.left) / 28);
+            const tileY = Math.floor((wy - bounds.top) / 28);
+            const localX = ((wx - bounds.left) % 28 + 28) % 28;
+            const localY = ((wy - bounds.top) % 28 + 28) % 28;
+            const isGrout = localX < 2 || localY < 2;
+            const distFromCenter = Math.hypot((wx - cx) / 1.0, (wy - cy) / 0.85);
+            const onPokeballRing =
+              (distFromCenter >= 56 && distFromCenter <= 64) ||
+              (distFromCenter >= 15 && distFromCenter <= 21) ||
+              (Math.abs(wy - cy) <= 3 && distFromCenter > 19 && distFromCenter < 60);
+            if (isGrout) {
+              col = GRASS_GYM_COLORS.grout;
+            } else if (onPokeballRing) {
+              col = GRASS_GYM_COLORS.emblem;
+            } else if ((tileX + tileY) % 2 === 0) {
+              col = texture > 0.5 + bayer * 0.2 ? GRASS_GYM_COLORS.tileLight : GRASS_GYM_COLORS.tileMid;
+            } else {
+              col = texture > 0.5 + bayer * 0.2 ? GRASS_GYM_COLORS.tileMid : GRASS_GYM_COLORS.tileDark;
+            }
+          }
+          if (
+            inArena &&
+            canopyField > 0.96 &&
+            texture > 0.72 &&
+            hash2d(gx, gy, bladeSeed) > 0.48
+          ) {
+            col = hash2d(gx, gy, texSeed) > 0.45 ? GRASS_GYM_COLORS.flowerGold : GRASS_GYM_COLORS.flowerWhite;
+          }
         } else if (theme === 'CAVE') {
           if (clearingField < 0.46) {
             const t = (texture - 0.35) / 0.35;
@@ -486,6 +535,20 @@ export class ArenaThemeRenderer {
           ctx.fillRect(dx, dy, 4, 2);
           ctx.fillStyle = '#e879f9';
           ctx.fillRect(dx + 1, dy, 2, 2);
+        }
+        continue;
+      }
+
+      if (theme === 'GRASS_GYM') {
+        if (roll < 0.55) {
+          this.drawGrassTuft(ctx, dx, dy, false);
+        } else if (roll < 0.85) {
+          ctx.fillStyle = roll < 0.7 ? '#facc15' : '#f8fafc';
+          ctx.fillRect(dx, dy, 3, 3);
+          ctx.fillStyle = '#2d5924';
+          ctx.fillRect(dx + 1, dy + 1, 1, 1);
+        } else {
+          this.drawPebble(ctx, dx, dy, '#142e17', '#4d6b48', '#73946a');
         }
         continue;
       }

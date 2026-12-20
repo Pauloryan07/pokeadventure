@@ -1,3 +1,4 @@
+import { getCharacter, loadTrainer } from '../../trainer';
 import { createOffscreenSurface, OffscreenSurface } from './natureSprites';
 
 export type DrawableImage = ImageBitmap | OffscreenSurface | HTMLImageElement;
@@ -332,8 +333,11 @@ export function sampleDirectionalFrame(
 
 export class PixelArtAssets {
   private trainerSheet: DrawableImage | null = null;
+  private playerCharacterSheets = new Map<string, DrawableImage>();
+  private playerCharacterPromises = new Map<string, Promise<void>>();
   private rivalTrainerSheet: DrawableImage | null = null;
   private yumiTrainerSheet: DrawableImage | null = null;
+  private leeTrainerSheet: DrawableImage | null = null;
   private trainerLoadPromise: Promise<void> | null = null;
 
   private directionalCache = new Map<number, DirectionalPokemonPack>();
@@ -358,7 +362,10 @@ export class PixelArtAssets {
         ]);
         this.trainerSheet = playerBmp;
         this.rivalTrainerSheet = rivalBmp;
-        await this.preloadYumiTrainerSheet();
+        await Promise.all([
+          this.preloadYumiTrainerSheet(),
+          this.preloadLeeTrainerSheet(),
+        ]);
       } catch {
         // Fallback silencioso
       }
@@ -437,7 +444,149 @@ export class PixelArtAssets {
     return this.yumiTrainerSheet;
   }
 
-  public getPlayerTrainerSheet(): DrawableImage | null {
+  public async preloadLeeTrainerSheet(): Promise<void> {
+    if (this.leeTrainerSheet) return;
+    try {
+      const leeImg = await loadDecodedImage('/assets/characters/lee-gym-leader.png', false);
+      const totalW = leeImg.naturalWidth;
+      const cropH = leeImg.naturalHeight;
+      if (totalW <= 0 || cropH <= 0) return;
+
+      // O spritesheet tem 3 sprites lado a lado (frente, perfil direito, costas) com espaçamento irregular.
+      // Detecta as ilhas horizontais não-transparentes por coluna e recorta APENAS o sprite do meio (índice 1).
+      const [probe, pctx] = createOffscreenSurface(totalW, cropH, true);
+      pctx.drawImage(leeImg, 0, 0, totalW, cropH);
+      const probeData = pctx.getImageData(0, 0, totalW, cropH).data;
+      const colHasPixel = new Uint8Array(totalW);
+      for (let x = 0; x < totalW; x++) {
+        for (let y = 0; y < cropH; y++) {
+          if (probeData[(y * totalW + x) * 4 + 3] > 20) {
+            colHasPixel[x] = 1;
+            break;
+          }
+        }
+      }
+      const islands: Array<{ startX: number; endX: number }> = [];
+      let inIsland = false;
+      let startX = 0;
+      for (let x = 0; x < totalW; x++) {
+        if (colHasPixel[x] && !inIsland) {
+          inIsland = true;
+          startX = x;
+        } else if (!colHasPixel[x] && inIsland) {
+          inIsland = false;
+          if (x - 1 - startX >= 4) {
+            islands.push({ startX, endX: x - 1 });
+          }
+        }
+      }
+      if (inIsland && totalW - 1 - startX >= 4) {
+        islands.push({ startX, endX: totalW - 1 });
+      }
+
+      const targetIsland = islands.length >= 2 ? islands[1] : islands[0];
+      if (!targetIsland) return;
+      const srcX = targetIsland.startX;
+      const cropW = targetIsland.endX - targetIsland.startX + 1;
+      if (cropW <= 0) return;
+
+      const [work, wctx] = createOffscreenSurface(cropW, cropH, true);
+      wctx.drawImage(probe, srcX, 0, cropW, cropH, 0, 0, cropW, cropH);
+      const imgData = wctx.getImageData(0, 0, cropW, cropH);
+      const d = imgData.data;
+
+      let minX = cropW, minY = cropH, maxX = -1, maxY = -1;
+      for (let y = 0; y < cropH; y++) {
+        for (let x = 0; x < cropW; x++) {
+          if (d[(y * cropW + x) * 4 + 3] > 20) {
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY) return;
+      const trimW = maxX - minX + 1;
+      const trimH = maxY - minY + 1;
+      const [trimmed, tctx] = createOffscreenSurface(trimW, trimH, true);
+      tctx.drawImage(work, minX, minY, trimW, trimH, 0, 0, trimW, trimH);
+      this.leeTrainerSheet = await toFastBitmap(trimmed);
+    } catch {
+      // Fallback silencioso
+    }
+  }
+
+  public getLeeTrainerSheet(): DrawableImage | null {
+    if (!this.leeTrainerSheet && !this.trainerLoadPromise) {
+      void this.preloadLeeTrainerSheet();
+    }
+    return this.leeTrainerSheet;
+  }
+
+  public getPlayerTrainerSheet(characterId?: string): DrawableImage | null {
+    const resolvedId = getCharacter(characterId ?? loadTrainer()?.character ?? 'brendan').id;
+    const cached = this.playerCharacterSheets.get(resolvedId);
+    if (cached) return cached;
+
+    if (!this.playerCharacterPromises.has(resolvedId)) {
+      const charDef = getCharacter(resolvedId);
+      const promise = (async () => {
+        try {
+          const img = await loadDecodedImage(charDef.walkFile, false);
+          const w = img.naturalWidth;
+          const h = img.naturalHeight;
+          if (w <= 0 || h <= 0) return;
+
+          const [work, wctx] = createOffscreenSurface(w, h, true);
+          wctx.drawImage(img, 0, 0, w, h);
+          const imgData = wctx.getImageData(0, 0, w, h);
+          const d = imgData.data;
+
+          // Se o pixel do canto superior esquerdo for opaco, remove a cor de fundo sólida via flood-fill pelas bordas
+          const a0 = d[3];
+          if (a0 > 200) {
+            const r0 = d[0], g0 = d[1], b0 = d[2];
+            const visited = new Uint8Array(w * h);
+            const queue = new Int32Array(w * h);
+            let head = 0, tail = 0;
+            const isBg = (idx: number) => {
+              const p = idx * 4;
+              return d[p + 3] > 20 &&
+                Math.abs(d[p] - r0) <= 14 &&
+                Math.abs(d[p + 1] - g0) <= 14 &&
+                Math.abs(d[p + 2] - b0) <= 14;
+            };
+            const enqueue = (x: number, y: number) => {
+              const idx = y * w + x;
+              if (visited[idx] || !isBg(idx)) return;
+              visited[idx] = 1;
+              queue[tail++] = idx;
+            };
+            for (let x = 0; x < w; x++) { enqueue(x, 0); enqueue(x, h - 1); }
+            for (let y = 0; y < h; y++) { enqueue(0, y); enqueue(w - 1, y); }
+            while (head < tail) {
+              const idx = queue[head++];
+              d[idx * 4 + 3] = 0;
+              const x = idx % w;
+              const y = (idx / w) | 0;
+              if (x > 0) enqueue(x - 1, y);
+              if (x + 1 < w) enqueue(x + 1, y);
+              if (y > 0) enqueue(x, y - 1);
+              if (y + 1 < h) enqueue(x, y + 1);
+            }
+            wctx.putImageData(imgData, 0, 0);
+          }
+
+          const bmp = await toFastBitmap(work);
+          this.playerCharacterSheets.set(resolvedId, bmp);
+        } catch {
+          // Fallback silencioso para Brendan
+        }
+      })();
+      this.playerCharacterPromises.set(resolvedId, promise);
+    }
+
     if (!this.trainerSheet && !this.trainerLoadPromise) {
       void this.preloadTrainerSheets();
     }
