@@ -1,5 +1,7 @@
 import { defineConfig } from 'vite';
 
+const backendTarget = process.env.VITE_BACKEND_TARGET || 'http://localhost:3002';
+
 export default defineConfig({
   server: {
     host: '0.0.0.0',
@@ -7,12 +9,12 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        target: 'http://localhost:3001',
+        target: backendTarget,
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
       '/socket.io': {
-        target: 'http://localhost:3001',
+        target: backendTarget,
         changeOrigin: true,
         ws: true,
       },

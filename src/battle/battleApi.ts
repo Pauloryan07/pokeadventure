@@ -8,7 +8,7 @@ import {
 } from './types';
 
 const CONFIGURED_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
-const DIRECT_BACKEND_FALLBACK = 'http://localhost:3001';
+const DIRECT_BACKEND_FALLBACK = 'http://localhost:3002';
 const AUTH_TOKEN_KEY = 'pokeadventure:session-token';
 const REQUEST_TIMEOUT_MS = 20_000;
 
@@ -259,7 +259,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   if (!res.ok) {
     const { message } = await parseErrorDetail(res);
     const explanation = message || fallbackErrorMessage(res.status);
-    throw new ApiError(`${explanation} (HTTP ${res.status} · ${path})`, res.status, path);
+    throw new ApiError(explanation, res.status, path);
   }
 
   return (await res.json()) as T;
@@ -275,12 +275,19 @@ export const battleApi = {
   receiveExpShare(): Promise<InventoryItem> {
     return request<InventoryItem>('/inventory/carlos-exp-share', { method: 'POST' });
   },
+  receiveTmCase(): Promise<{ item: InventoryItem; alreadyOwned: boolean }> {
+    return request<{ item: InventoryItem; alreadyOwned: boolean }>('/inventory/slateport-tm-case', { method: 'POST' });
+  },
+  receiveSlateportCityPass(): Promise<{ item: InventoryItem; alreadyOwned: boolean }> {
+    return request<{ item: InventoryItem; alreadyOwned: boolean }>('/inventory/slateport-city-pass', { method: 'POST' });
+  },
   getInventory(): Promise<InventoryItem[]> {
     return request<InventoryItem[]>('/inventory');
   },
 
-  getShopCatalog(): Promise<{ products: ShopProduct[] }> {
-    return request<{ products: ShopProduct[] }>('/inventory/shop');
+  getShopCatalog(store: 'pokemart' | 'boxstore' | 'tmshop' = 'pokemart'): Promise<{ products: ShopProduct[] }> {
+    const query = store === 'pokemart' ? '' : `?store=${store}`;
+    return request<{ products: ShopProduct[] }>(`/inventory/shop${query}`);
   },
 
   purchaseShopItem(productKey: string, quantity: number): Promise<ShopPurchaseResult> {
@@ -297,12 +304,27 @@ export const battleApi = {
     });
   },
 
+  openInventoryBox(itemId: number): Promise<{ message: string; money?: number }> {
+    return request(`/inventory/${itemId}/open-box`, { method: 'POST' });
+  },
+
+  sellNuggets(itemId: number): Promise<{ message: string; money: number }> {
+    return request(`/inventory/${itemId}/sell-nuggets`, { method: 'POST' });
+  },
+
   applyDewfordPollutionDamage(): Promise<{ protected: boolean; damaged?: Array<{ id: number; current_hp: number }> }> {
     return request('/team/dewford-pollution', { method: 'POST' });
   },
 
   giveInventoryItem(itemId: number, pokemonId: number): Promise<{ message: string }> {
     return request(`/inventory/${itemId}/give`, {
+      method: 'POST',
+      body: JSON.stringify({ pokemonId }),
+    });
+  },
+
+  takePokemonHeldItem(pokemonId: number): Promise<{ message: string }> {
+    return request('/team/held-item/take', {
       method: 'POST',
       body: JSON.stringify({ pokemonId }),
     });
@@ -616,6 +638,9 @@ export const housesApi = {
   },
   buy(propertyId: string): Promise<{ house: House; message: string }> {
     return request('/houses/buy', { method: 'POST', body: JSON.stringify({ propertyId }) });
+  },
+  sell(propertyId: string): Promise<{ money: number; message: string }> {
+    return request('/houses/sell', { method: 'POST', body: JSON.stringify({ propertyId }) });
   },
   customize(propertyId: string, style: HouseInteriorStyle): Promise<{ interiorStyle: HouseInteriorStyle; message: string }> {
     return request('/houses/interior', { method: 'PATCH', body: JSON.stringify({ propertyId, style }) });

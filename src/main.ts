@@ -33,7 +33,7 @@ import {
   type PokemonStorageState,
   type ShopProduct,
 } from './battle/battleApi';
-import { getLearnsetForSpecies, getMoveById, getMoveCooldown, type MoveCategory as BattleMoveCategory } from './battle/movesData';
+import { findMoveByTmName, getLearnsetForSpecies, getMoveById, getMoveCooldown, type MoveCategory as BattleMoveCategory } from './battle/movesData';
 import {
   assignMoveToSlot,
   COMBAT_SLOTS,
@@ -51,6 +51,7 @@ import {
   isLabTileBlocked,
   LAB_EXIT_TILES,
   LAB_GRID,
+  SLATEPORT_LAB_SCIENTIST_POSITIONS,
   type LabInteriorHandles,
 } from './labInterior';
 import {
@@ -114,12 +115,51 @@ const staticPokemonSpriteUrl = (pokedexNumber: number) =>
   `/assets/pokemon/${pokedexNumber}.png`;
 const staticPokemonSpriteFallbackUrl = (pokedexNumber: number) =>
   `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${pokedexNumber}.png`;
+const TM_TYPE_SPRITES: Record<string, string> = {
+  Inseto: 'bug', Sombrio: 'dark', Dragão: 'dragon', Elétrico: 'electric', Fada: 'fairy',
+  Lutador: 'fighting', Fogo: 'fire', Voador: 'flying', Fantasma: 'ghost', Planta: 'grass',
+  Terra: 'ground', Gelo: 'ice', Normal: 'normal', Venenoso: 'poison', Psíquico: 'psychic',
+  Pedra: 'rock', Aço: 'steel', Água: 'water',
+};
+// Types for shop moves that may not yet be present in the battle move database.
+const TM_SHOP_SPRITE_TYPES = [
+  'fire', 'water', 'ground', 'psychic', 'electric', 'normal', 'fire', 'water', 'grass', 'ice',
+  'ghost', 'dragon', 'fairy', 'poison', 'flying', 'grass', 'grass', 'water', 'fire', 'fighting',
+  'electric', 'psychic', 'normal', 'normal', 'normal', 'normal', 'normal', 'normal', 'normal', 'rock',
+  'rock', 'ground', 'ground', 'fighting', 'fighting', 'dark', 'poison', 'psychic', 'ice', 'dragon',
+  'steel', 'steel', 'fairy', 'ground', 'normal', 'normal', 'normal', 'grass', 'grass', 'water',
+];
 const itemSpriteUrl = (name: string) => {
+  const tm = /^TM\s*(\d+)\s*[-:–]\s*(.+)$/i.exec(name.trim());
+  if (tm) {
+    const moveType = findMoveByTmName(name)?.type;
+    const sprite = (moveType && TM_TYPE_SPRITES[moveType]) || TM_SHOP_SPRITE_TYPES[Number(tm[1]) - 1];
+    if (sprite) return `/assets/items/tm/${sprite}.png`;
+  }
   const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   if (slug === 'mascara-de-poluicao') return '/assets/items/pollution-mask.png';
   if (slug === 'nav-dex') return '/assets/items/nav-dex.png';
+  if (slug === 'tm-case') return '/assets/items/tm-case.png';
   if (slug === 'exp-share') return '/assets/items/exp-share.png';
+  if (slug === 'vale-da-cidade') return '/assets/items/city-pass.png';
+  if (slug === 'box-normal') return '/assets/items/box-normal.png';
+  if (slug === 'box-rara') return '/assets/items/box-rare.png';
+  if (slug === 'box-epica') return '/assets/items/box-epic.png';
+  if (slug.startsWith('mega-pedra-de-')) {
+    const stoneByPokemon: Record<string, string> = {
+      sceptile: 'sceptilite', blaziken: 'blazikenite', swampert: 'swampertite',
+      gardevoir: 'gardevoirite', sableye: 'sablenite', mawile: 'mawilite', aggron: 'aggronite',
+      medicham: 'medichamite', manectric: 'manectite', sharpedo: 'sharpedonite',
+      camerupt: 'cameruptite', altaria: 'altarianite', banette: 'banettite', absol: 'absolite',
+      glalie: 'glalitite', salamence: 'salamencite', metagross: 'metagrossite', latias: 'latiasite',
+      latios: 'latiosite', lucario: 'lucarionite', gengar: 'gengarite', garchomp: 'garchompite',
+      tyranitar: 'tyranitarite', charizard: 'charizardite-x', mewtwo: 'mewtwonite-x',
+    };
+    const stone = stoneByPokemon[slug.slice('mega-pedra-de-'.length)];
+    return stone ? `/assets/items/mega-stones/${stone}.png` : '/assets/items/mega-stone.png';
+  }
+  if (slug === 'mega-pedra-chave') return '/assets/items/mega-key-stone.png';
   const machine = /^(tm|hm)-?\d/.exec(slug);
   if (machine) return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${machine[1]}-normal.png`;
   const aliases: Record<string, string> = {
@@ -128,11 +168,22 @@ const itemSpriteUrl = (name: string) => {
     'bola-mestre': 'master-ball', 'bola-premier': 'premier-ball',
     antidoto: 'antidote', despertar: 'awakening', 'cura-total': 'full-heal',
     reviver: 'revive', repelente: 'repel', 'super-repelente': 'super-repel', 'max-repelente': 'max-repel',
+    nugget: 'nugget', 'doce-raro': 'rare-candy', 'reviver-maximo': 'max-revive',
+    'pedra-do-fogo': 'fire-stone', 'pedra-da-agua': 'water-stone', 'pedra-do-trovao': 'thunder-stone',
+    'pedra-da-folha': 'leaf-stone', 'pedra-da-lua': 'moon-stone', 'pedra-do-sol': 'sun-stone',
+    'pedra-do-brilho': 'shiny-stone', 'pedra-da-aurora': 'dawn-stone', 'pedra-do-crepusculo': 'dusk-stone',
+    'cartao-de-montaria': 'mount-card', 'amuleto-de-agilidade': 'x-speed',
     itemfinder: 'dowsing-machine', 'item-detector': 'dowsing-machine', detector: 'dowsing-machine',
   };
-  return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${aliases[slug] ?? slug}.png`;
+  const localSprite = aliases[slug];
+  if (['nugget', 'rare-candy', 'fire-stone', 'water-stone', 'thunder-stone', 'leaf-stone', 'moon-stone', 'sun-stone', 'shiny-stone', 'dawn-stone', 'dusk-stone', 'mount-card'].includes(localSprite ?? '')) {
+    return `/assets/items/${localSprite}.png`;
+  }
+  return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${localSprite ?? slug}.png`;
 };
 const tmHmKind = (item: InventoryItem): 'TM' | 'HM' | null => {
+  // The case is a key item, even though its name starts with TM.
+  if (item.name.trim().toLowerCase() === 'tm case') return null;
   const category = String(item.category).toUpperCase();
   if (category === 'TM' || category === 'HM') return category;
   const match = `${category} ${item.name}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -209,6 +260,16 @@ const SLATEPORT_WALKABLE_PATH_TILE_GIDS = new Set([
   2500, 2501, 2502,
   2613, 2614, 2615,
   2726, 2727, 2728,
+  // The eastern streets use the same paving family with the outside corner
+  // and edge tiles from the adjacent atlas rows.
+  2506, 2507, 2508,
+  2619, 2620, 2621,
+  2732, 2733, 2734,
+]);
+const SLATEPORT_WATER_SHORE_GIDS = new Set([4409, 4410, 4411, 4522, 4524, 4635, 4636, 4637]);
+const SLATEPORT_WATER_TILE_GIDS = new Set([
+  4061, 4184, 4865, 4866, 4977, 4978, 4979,
+  4409, 4410, 4411, 4522, 4523, 4524, 4635, 4636, 4637,
 ]);
 const RUSTBORO_WALKABLE_PATH_TILE_GIDS = new Set([
   2, 3, 115,
@@ -511,6 +572,7 @@ class RouteScene extends Phaser.Scene {
   private gridY = 11;
   private facingFrame = 0;
   private location: LocationId = 'littleroot';
+  private slateportLabBasement = false;
   private mapWidth = 20;
   private mapHeight = 20;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
@@ -552,6 +614,7 @@ class RouteScene extends Phaser.Scene {
   private pookpeStoredPokemon: PlayerPokemon[] = [];
   private pookpeLoading = false;
   private pookpeActionBusy = false;
+  private pokemartStore: 'pokemart' | 'boxstore' | 'tmshop' = 'pokemart';
   private pokemartProducts: ShopProduct[] = [];
   private pokemartCategory: 'ALL' | InventoryItem['category'] = 'ALL';
   private pokemartSelectedKey: string | null = null;
@@ -676,6 +739,7 @@ class RouteScene extends Phaser.Scene {
   private lastWildId?: number;
   private mapLayers: Phaser.Tilemaps.TilemapLayer[] = [];
   private mapLayersByGroup: Record<string, Phaser.Tilemaps.TilemapLayer[]> = {};
+  private slateportWaterTiles = new Set<string>();
   private collisionLayer!: Phaser.Tilemaps.TilemapLayer;
   private dewfordDecorationCollisionTiles = new Set<string>();
   private grassLayer?: Phaser.Tilemaps.TilemapLayer;
@@ -719,6 +783,15 @@ class RouteScene extends Phaser.Scene {
     this.load.image('vines-sheet', '/assets/overworld/vines-sheet.png');
     this.load.image('route116-helicopter', '/assets/overworld/helicopter-side.png');
     this.load.image('slateport-ferryman', '/assets/characters/slateport-ferryman.png');
+    this.load.image('slateport-scientist', '/assets/characters/slateport-scientist.png?v=2');
+    this.load.image('slateport-chief-scientist', '/assets/characters/slateport-chief-scientist.png');
+    this.load.image('slateport-tm-case-scientist', '/assets/characters/slateport-tm-case-scientist.png');
+    this.load.image('slateport-boxstore-scientist', '/assets/characters/slateport-boxstore-scientist.png');
+    this.load.image('slateport-elder-guard', '/assets/characters/slateport-elder-guard.png');
+    this.load.image('boxstore-vendor', '/assets/characters/boxstore-vendor.png?v=2');
+    this.load.image('box-normal', '/assets/items/box-normal.png');
+    this.load.image('box-rare', '/assets/items/box-rare.png');
+    this.load.image('box-epic', '/assets/items/box-epic.png');
     this.load.image('clara-npc', '/assets/characters/clara.png');
     this.load.image('carlos-gardener-npc', '/assets/characters/carlos-gardener.png');
     this.load.image('route107-train', '/assets/overworld/route107-train.png');
@@ -1301,6 +1374,10 @@ class RouteScene extends Phaser.Scene {
         this.pokemartSelectedKey = product.dataset.pokemartProduct ?? null;
         this.pokemartQuantity = 1;
         this.renderPokeMart();
+        return;
+      }
+      if (target.closest<HTMLButtonElement>('[data-pokemart-sell-nuggets]')) {
+        void this.sellNuggetsAtPokeMart();
         return;
       }
       if (target.closest<HTMLButtonElement>('[data-pokemart-buy]')) void this.purchasePokeMartItem();
@@ -2593,6 +2670,7 @@ class RouteScene extends Phaser.Scene {
     for (const layer of this.mapLayers) layer.destroy();
     this.mapLayers = [];
     this.mapLayersByGroup = {};
+    this.slateportWaterTiles.clear();
     this.grassLayer = undefined;
     this.tallGrassTiles.clear();
     this.clearWildPokemon();
@@ -2632,6 +2710,7 @@ class RouteScene extends Phaser.Scene {
     this.mapLayers.push(this.collisionLayer);
     this.mapWidth = tilemap.width;
     this.mapHeight = tilemap.height;
+    if (locationId === 'slateport') this.raiseSlateportHouseRoofAboveTrees(tilemap, tileset);
     if (locationId === 'route102' || locationId === 'petalburg') {
       const treeLayers = this.mapLayersByGroup['3'] ?? [];
       for (let y = 0; y < this.mapHeight; y++) for (let x = 0; x < this.mapWidth; x++) {
@@ -2755,6 +2834,7 @@ class RouteScene extends Phaser.Scene {
       // Keep partially built city art owned by the scene before custom Dewford
       // decorations are added, so a failed map transition can clean it up.
       this.mapArt = art;
+      this.addServiceBuildingTags(art);
       if (locationId === 'petalburg') {
         for (const group of ['3', '4']) {
           for (const layer of this.mapLayersByGroup[group] ?? []) {
@@ -2845,6 +2925,14 @@ class RouteScene extends Phaser.Scene {
       if (locationId === 'route116') this.addRoute116Helicopter(art);
       if (locationId === 'route116' || locationId === 'mauville' || locationId === 'slateport') {
         this.addFerryNpc(art, locationId);
+      }
+      if (locationId === 'slateport') {
+        this.addSlateportLaboratoryTag(art);
+        this.addSlateportScientist(art);
+        this.addBoxStoreScientist(art);
+        this.addSlateportGatekeeper(art);
+        this.addSlateportBoxStoreTag(art);
+        this.addSlateportTmShopTag(art);
       }
       if (locationId === 'route104') this.addOvergrownVines(art);
       if (locationId === 'rustboro') {
@@ -3533,6 +3621,423 @@ class RouteScene extends Phaser.Scene {
     );
     // Keep collision only on the ferryman's feet tile.
     this.collisionLayer.putTileAt(1, spot.manX, spot.manY, false);
+  }
+
+  private addSlateportScientist(art: Phaser.GameObjects.GameObject[]) {
+    const spot = { x: 26, y: 16 };
+    if (!this.textures.exists('slateport-scientist')) return;
+    const footX = (spot.x + 0.5) * TILE;
+    const footY = (spot.y + 1) * TILE;
+    const spriteFootY = footY + TILE * 0.1;
+    const depth = 4 + spot.y / Math.max(1, this.mapHeight);
+    art.push(
+      this.add.image(footX, spriteFootY, 'slateport-scientist')
+        .setOrigin(0.5, 1)
+        .setDisplaySize(TILE * 2.1, TILE * 2.15)
+        .setDepth(depth),
+      this.createNpcNameTag('Cientista', footX, spriteFootY, 2.15, depth),
+    );
+    this.collisionLayer.putTileAt(1, spot.x, spot.y, false);
+  }
+
+  private isFacingSlateportScientist() {
+    if (this.location !== 'slateport') return false;
+    const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
+    const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
+    return frontX === 26 && frontY === 16;
+  }
+
+  private speakWithSlateportScientist() {
+    this.showMessage(
+      'CIENTISTA',
+      'Olha, mais um viajante! Olá, garoto, aproveite bem essa cidade. Por algum motivo, ela não foi afetada pelos lendários.'
+    );
+  }
+
+  private isFacingSlateportLabTmCaseScientist() {
+    if (this.location !== 'slateport' || !this.inBuildingInterior || this.currentInteriorTitle !== 'LABORATÓRIO') return false;
+    const spot = SLATEPORT_LAB_SCIENTIST_POSITIONS[1];
+    const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
+    const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
+    return frontX === spot.x && frontY === spot.y;
+  }
+
+  private async speakWithSlateportTmCaseScientist() {
+    if (!this.account) {
+      this.showMessage('CIENTISTA', 'Desenvolvi um projeto para organizar os discos de técnicas dos treinadores. Entre na sua conta para receber meu presente.');
+      return;
+    }
+    try {
+      const reward = await battleApi.receiveTmCase();
+      const item = reward.item;
+      const currentIndex = this.inventoryItems.findIndex((owned) => owned.name === item.name);
+      if (currentIndex >= 0) this.inventoryItems[currentIndex] = item;
+      else this.inventoryItems.push(item);
+      this.renderInventoryTab();
+      this.showMessage('CIENTISTA', reward.alreadyOwned
+        ? 'Meu projeto da TM Case já está com você! Espero que ele ajude na sua jornada.'
+        : 'Estou pesquisando formas de armazenar técnicas Pokémon. Acabei de desenvolver um projeto chamado TM Case! Vou dar uma de presente para você guardar suas TMs. Boa jornada!');
+    } catch {
+      this.showMessage('CIENTISTA', 'Meu projeto da TM Case ainda não pôde ser entregue. Fale comigo novamente para tentar receber o presente.');
+    }
+  }
+
+  private addSlateportGatekeeper(art: Phaser.GameObjects.GameObject[]) {
+    const spot = { x: 18, y: 10 };
+    if (this.hasDefeatedDrZero()) return;
+    if (!this.textures.exists('slateport-elder-guard')) return;
+    const footX = (spot.x + 0.5) * TILE;
+    const footY = (spot.y + 1) * TILE;
+    const depth = 4 + spot.y / Math.max(1, this.mapHeight);
+    art.push(
+      this.add.image(footX, footY, 'slateport-elder-guard')
+        .setOrigin(0.5, 1)
+        .setDisplaySize(TILE * 2.55, TILE * 2.2)
+        .setDepth(depth)
+        .setName('slateport-gatekeeper'),
+      this.createNpcNameTag('Idoso', footX, footY, 1.9, depth).setName('slateport-gatekeeper'),
+    );
+    this.collisionLayer.putTileAt(1, spot.x, spot.y, false);
+  }
+
+  private removeSlateportGatekeeper() {
+    if (this.location !== 'slateport') return;
+    const gatekeeperArt = this.mapArt.filter((art) => art.name === 'slateport-gatekeeper');
+    this.mapArt = this.mapArt.filter((art) => art.name !== 'slateport-gatekeeper');
+    for (const object of gatekeeperArt) object.destroy();
+    this.collisionLayer.removeTileAt(18, 10, true, false);
+  }
+
+  private addSlateportLaboratoryTag(art: Phaser.GameObjects.GameObject[]) {
+    // O Laboratório fica no segundo prédio ao sul do antigo ponto marcado.
+    const x = 27.5 * TILE;
+    const feetY = 33.5 * TILE;
+    art.push(this.createNpcNameTag('Laboratório', x, feetY, 0.2, 9));
+  }
+
+  private addServiceBuildingTags(art: Phaser.GameObjects.GameObject[]) {
+    const martTiles = new Set([140, 141, 142, 143, 253, 254, 255, 256, 362, 363, 368, 369]);
+    const centerTiles = new Set([23, 24, 25, 26, 136, 137, 138, 139, 249, 250, 251, 252, 362, 363, 364, 365]);
+    const layers = this.mapLayersByGroup['3'] ?? [];
+    if (!layers.length) return;
+    const candidates: Array<{ x: number; y: number; kind: 'PokéCenter' | 'PokéMart' }> = [];
+    const seen = new Set<string>();
+    for (const layer of layers) for (let y = 0; y < this.mapHeight; y++) for (let x = 0; x < this.mapWidth; x++) {
+      const gid = layer.getTileAt(x, y)?.index ?? 0;
+      if (!martTiles.has(gid) && !centerTiles.has(gid)) continue;
+      const key = `${x},${y}`;
+      if (seen.has(key)) continue;
+      const stack = [[x, y]];
+      const cluster: Array<[number, number]> = [];
+      seen.add(key);
+      while (stack.length) {
+        const [cx, cy] = stack.pop()!;
+        cluster.push([cx, cy]);
+        for (let ny = Math.max(0, cy - 1); ny <= Math.min(this.mapHeight - 1, cy + 1); ny++) {
+          for (let nx = Math.max(0, cx - 1); nx <= Math.min(this.mapWidth - 1, cx + 1); nx++) {
+            const nextKey = `${nx},${ny}`;
+            const nextGid = layer.getTileAt(nx, ny)?.index ?? 0;
+            if (!seen.has(nextKey) && (martTiles.has(nextGid) || centerTiles.has(nextGid))) {
+              seen.add(nextKey);
+              stack.push([nx, ny]);
+            }
+          }
+        }
+      }
+      if (cluster.length < 6) continue;
+      let martCount = 0;
+      let centerCount = 0;
+      for (const [cx, cy] of cluster) {
+        const tileIndex = layer.getTileAt(cx, cy)?.index ?? 0;
+        if (martTiles.has(tileIndex)) martCount++;
+        if (centerTiles.has(tileIndex)) centerCount++;
+      }
+      if (Math.max(martCount, centerCount) < 6) continue;
+      const minY = Math.min(...cluster.map((cell) => cell[1]));
+      const maxY = Math.max(...cluster.map((cell) => cell[1]));
+      const minX = Math.min(...cluster.map((cell) => cell[0]));
+      const maxX = Math.max(...cluster.map((cell) => cell[0]));
+      candidates.push({
+        x: (minX + maxX + 1) / 2,
+        y: minY,
+        kind: centerCount >= martCount ? 'PokéCenter' : 'PokéMart',
+      });
+    }
+    for (const building of candidates) {
+      const depth = 7.5;
+      art.push(this.createNpcNameTag(building.kind, building.x * TILE, building.y * TILE, 0.2, depth));
+    }
+  }
+
+  private raiseSlateportHouseRoofAboveTrees(tilemap: Phaser.Tilemaps.Tilemap, tileset: Phaser.Tilemaps.Tileset) {
+    const source = this.mapLayersByGroup['3']?.[0];
+    const roof = tilemap.createBlankLayer('slateport-house-roof-overlay', tileset, 0, 0);
+    if (!source || !roof) return;
+    for (let y = 7; y <= 12; y++) for (let x = 25; x <= 31; x++) {
+      const tile = source.getTileAt(x, y);
+      if (tile && tile.index >= 0) roof.putTileAt(tile.index, x, y, false);
+    }
+    roof.setScale(MAP_SCALE).setDepth(8);
+    this.mapLayers.push(roof);
+  }
+
+  private isSlateportGatekeeperTile(x: number, y: number) {
+    return this.location === 'slateport' && !this.hasDefeatedDrZero() && y === 9 && x >= 17 && x <= 19;
+  }
+
+  private isFacingSlateportGatekeeper() {
+    const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
+    const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
+    return this.isSlateportGatekeeperTile(frontX, frontY);
+  }
+
+  private speakWithSlateportGatekeeper() {
+    if (this.hasSlateportCityPass()) {
+      if (this.hasDefeatedDrZero()) {
+        this.showMessage('DR. ZERO', 'Você venceu. Pode prosseguir.');
+        return;
+      }
+      if (!this.hasStarter()) {
+        this.showMessage('IDOSO', 'Você precisa de um Pokémon parceiro antes de prosseguir.');
+        return;
+      }
+      const next = (message: string, onConfirm: () => void) => this.showMessage('IDOSO', message, {
+        prompt: 'ESPAÇO · CONTINUAR ›', onConfirm,
+      });
+      next('Você de novo? O QUÊ! Aquele idiota deu isso para você?', () =>
+        next('Olha, garoto, não é melhor você prosseguir... A Equipe Aqua ou a Magma podem pegar você.', () =>
+          next('Você é insistente, hein? Então não tenho outra escolha. Equipe Magma e Aqua uma ova! Há muito tempo elas se juntaram e formaram um novo time. O time que vai trazer a paz para este mundo.', () =>
+            next('Para seu azar, eu sou dessa equipe. Vou ter que lhe calar agoraaaaa!', () => this.playDrZeroIntro()))));
+      return;
+    }
+    this.showMessage(
+      'IDOSO',
+      'EI, GAROTO, PARE! Ninguém pode sair da cidade. São ordens do cientista-chefe. Se está achando ruim, vá ao laboratório e fale com ele.'
+    );
+  }
+
+  private hasSlateportCityPass() {
+    return this.inventoryItems.some((item) => item.name === 'Vale da Cidade' && item.quantity > 0);
+  }
+
+  private drZeroVictoryKey() {
+    return `pokeadventure:dr-zero-defeated:${this.account?.trainerId ?? 'guest'}`;
+  }
+
+  private hasDefeatedDrZero() {
+    try { return localStorage.getItem(this.drZeroVictoryKey()) === 'true'; } catch { return false; }
+  }
+
+  private playDrZeroIntro() {
+    const frame = document.createElement('iframe');
+    frame.title = 'Entrada de Dr. Zero';
+    frame.src = `/astra-intro.html${this.musicMuted ? '?muted=1' : ''}`;
+    frame.allow = 'autoplay';
+    Object.assign(frame.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', border: '0', zIndex: '10000', background: '#000' });
+    let finished = false;
+    let releaseIntro: () => void = () => {};
+    const introFinished = new Promise<void>((resolve) => { releaseIntro = resolve; });
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timeout);
+      window.removeEventListener('message', onMessage);
+      frame.remove();
+      releaseIntro();
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin === window.location.origin && event.source === frame.contentWindow && event.data?.type === 'astra-intro-end') finish();
+    };
+    const timeout = window.setTimeout(finish, 20000);
+    window.addEventListener('message', onMessage);
+    frame.addEventListener('error', finish, { once: true });
+    document.body.append(frame);
+    // Prepare the battle while the cinematic plays so the arena is ready at its end.
+    void this.startBattleIntro({ type: 'TRAINER', trainerKey: 'dr-zero-slateport', trainerName: 'Dr. Zero', trainerCharacter: 'dr-zero' }, true, introFinished);
+  }
+
+  private speakWithSlateportLabChief() {
+    if (this.hasSlateportCityPass()) {
+      this.showMessage('CIENTISTA-CHEFE', 'Tchof tchof... Ah, é você! Já entreguei seu vale da cidade. Mostre-o ao senhor na entrada para prosseguir.');
+      return;
+    }
+    this.showMessage('CIENTISTA-CHEFE', 'Tchof tchof... Hm? Um garoto? O que você está fazendo aqui?', {
+      prompt: 'ESPAÇO · CONTINUAR ›',
+      onConfirm: () => this.showMessage('CIENTISTA-CHEFE', 'Já sei! Quer avançar, né? Bom, desculpe, mas interditamos esta cidade para pesquisas.', {
+        prompt: 'ESPAÇO · CONTINUAR ›',
+        onConfirm: () => this.showMessage('CIENTISTA-CHEFE', 'Se você reparou, ela foi a única cidade que não foi afetada pelos lendários. O motivo? Ainda não sabemos. De um dia para o outro, esses Pokémon lendários se revoltaram contra a humanidade e destruíram nossas cidades.', {
+          prompt: 'ESPAÇO · CONTINUAR ›',
+          onConfirm: () => this.showMessage('CIENTISTA-CHEFE', 'Alguns acreditam que é castigo; outros, que houve interferência humana. Bom... ainda não sabemos. Ah, desculpe-me, falo demais, hehehehe!', {
+            prompt: 'ESPAÇO · CONTINUAR ›',
+            onConfirm: () => { void this.giveSlateportCityPass(); },
+          }),
+        }),
+      }),
+    });
+  }
+
+  private async giveSlateportCityPass() {
+    let item: InventoryItem;
+    try {
+      item = this.account
+        ? (await battleApi.receiveSlateportCityPass()).item
+        : {
+            id: -Date.now(),
+            trainer_id: 0,
+            name: 'Vale da Cidade',
+            category: 'STATUS',
+            effect_value: 0,
+            quantity: 1,
+            description: 'Vale entregue pelo cientista-chefe de Slateport. Mostre-o ao guarda na entrada da cidade.',
+          };
+    } catch (error) {
+      const reason = error instanceof ApiError && error.status === 404
+        ? 'O servidor ainda não reconhece a entrega do vale.'
+        : error instanceof ApiError && error.status === 401
+          ? 'Sua sessão expirou. Entre na conta novamente.'
+          : 'O servidor não conseguiu salvar o vale.';
+      this.showMessage('CIENTISTA-CHEFE', `${reason} ${error instanceof ApiError && error.status === 401 ? '' : 'Tente novamente em instantes.'}`.trim());
+      return;
+    }
+    const currentIndex = this.inventoryItems.findIndex((owned) => owned.name === item.name);
+    if (currentIndex >= 0) this.inventoryItems[currentIndex] = item;
+    else this.inventoryItems.push(item);
+    this.showMessage('CIENTISTA-CHEFE', 'Para prosseguir, entregue isto ao senhor na entrada. É o vale da cidade. Ele foi adicionado à aba Itens da mochila.');
+    this.renderInventoryTab();
+  }
+
+  private isFacingSlateportLabStairs() {
+    const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
+    const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
+    return frontX === 6 && frontY === 8;
+  }
+
+  private isSlateportLabDoorTile(x: number, y: number) {
+    return this.location === 'slateport' && x >= 26 && x <= 27 && y === 38;
+  }
+
+  private isSlateportTmShopDoorTile(x: number, y: number) {
+    return this.location === 'slateport' && x >= 4 && x <= 5 && y >= 26 && y <= 27;
+  }
+
+  private isSlateportTmShopBuildingTile(x: number, y: number) {
+    return this.location === 'slateport' && x >= 0 && x <= 8 && y >= 21 && y <= 30;
+  }
+
+  private switchSlateportLabFloor(toBasement: boolean) {
+    this.frontierInterior?.destroy(true);
+    this.frontierInterior = undefined;
+    this.labHandles = undefined;
+    this.slateportLabBasement = toBasement;
+    if (toBasement) {
+      const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
+      this.drawSlateportLabBasement(room);
+      this.frontierInterior = room;
+      this.showLocationLabel('LABORATÓRIO DE SLATEPORT  ·  SUBTERRÂNEO');
+    } else {
+      this.labHandles = buildLabInterior(this, this.interiorOrigin.x, this.interiorOrigin.y, TILE, this.hasStarter(), 'slateport');
+      this.drawSlateportLabStairs(this.labHandles.room, false);
+      this.frontierInterior = this.labHandles.room;
+      this.showLocationLabel('LABORATÓRIO DE SLATEPORT  ·  TÉRREO');
+    }
+    this.gridX = 6;
+    this.gridY = 9;
+    this.facingFrame = 1;
+    this.playerSprite.setFlipX(false).setFrame(1);
+    this.player.setPosition(
+      this.interiorOrigin.x + this.gridX * TILE + TILE / 2,
+      this.interiorOrigin.y + (this.gridY + 1) * TILE,
+    ).setDepth(8);
+  }
+
+  private drawSlateportLabStairs(room: Phaser.GameObjects.Container, up: boolean) {
+    const left = this.interiorOrigin.x + 6 * TILE;
+    const top = this.interiorOrigin.y + 8 * TILE;
+    const g = this.add.graphics();
+    g.fillStyle(0x382d38).fillRoundedRect(left + 3, top + 3, TILE - 6, TILE - 6, 3);
+    g.fillStyle(0x8f6b4b).fillRect(left + 7, top + 5, TILE - 14, TILE - 10);
+    for (let i = 0; i < 4; i++) {
+      g.lineStyle(2, 0xead5a7, 0.9).lineBetween(left + 8, top + 9 + i * 5, left + TILE - 8, top + 9 + i * 5);
+    }
+    g.fillStyle(0xf4e4b8).fillTriangle(left + TILE / 2 - 4, top + (up ? 7 : TILE - 7), left + TILE / 2 + 4, top + (up ? 7 : TILE - 7), left + TILE / 2, top + (up ? 2 : TILE - 2));
+    room.add(g.setDepth(6.8));
+  }
+
+  private drawSlateportLabBasement(room: Phaser.GameObjects.Container) {
+    const x = this.interiorOrigin.x;
+    const y = this.interiorOrigin.y;
+    const width = LAB_GRID.width * TILE;
+    const height = LAB_GRID.height * TILE;
+    const g = this.add.graphics();
+    g.fillStyle(0x101923).fillRect(0, 0, this.scale.width, this.scale.height);
+    g.fillStyle(0x293847).fillRect(x - 8, y - 8, width + 16, height + 16);
+    g.fillStyle(0x182a37).fillRect(x, y, width, height);
+    g.fillStyle(0x51697a).fillRect(x + 5, y + 5, width - 10, TILE * 2.2);
+    g.fillStyle(0x314755).fillRect(x + 5, y + TILE * 2.2, width - 10, height - TILE * 2.2 - 5);
+    for (let row = 3; row < LAB_GRID.height; row++) for (let col = 1; col < LAB_GRID.width - 1; col++) {
+      g.fillStyle((row + col) % 2 ? 0x293b49 : 0x304452).fillRect(x + col * TILE, y + row * TILE, TILE, TILE);
+      g.lineStyle(1, 0x71818a, 0.25).strokeRect(x + col * TILE, y + row * TILE, TILE, TILE);
+    }
+    g.fillStyle(0x526d79).fillRect(x + TILE, y + TILE * 3, TILE * 2, TILE * 2);
+    g.fillStyle(0x74d9e8).fillRect(x + TILE + 5, y + TILE * 3 + 5, TILE * 2 - 10, TILE * 2 - 10);
+    g.fillStyle(0x667b8b).fillRect(x + TILE * 8, y + TILE * 3, TILE * 3, TILE * 2);
+    g.fillStyle(0x91a8b0).fillRect(x + TILE * 8 + 5, y + TILE * 3 + 5, TILE * 3 - 10, TILE * 2 - 10);
+    g.fillStyle(0x202b32).fillRoundedRect(x + TILE * 4, y + TILE * 5, TILE * 4, TILE * 2, 5);
+    g.fillStyle(0x5292a6).fillRoundedRect(x + TILE * 4 + 5, y + TILE * 5 + 5, TILE * 4 - 10, TILE * 2 - 10, 4);
+    room.add(g);
+    this.drawSlateportLabStairs(room, true);
+    room.add(this.add.text(x + width / 2, y + TILE * 0.9, 'LABORATÓRIO · SUBSOLO', {
+      fontFamily: 'monospace', fontSize: '13px', fontStyle: 'bold', color: '#eaf6ff',
+      backgroundColor: '#20333e', padding: { x: 8, y: 5 },
+    }).setOrigin(0.5).setDepth(7));
+  }
+
+  private addBoxStoreScientist(art: Phaser.GameObjects.GameObject[]) {
+    const spot = { x: 12, y: 13 };
+    if (!this.textures.exists('slateport-boxstore-scientist')) return;
+    const footX = (spot.x + 0.5) * TILE;
+    const footY = (spot.y + 1) * TILE;
+    const spriteFootY = footY + TILE * 0.1;
+    const depth = 4 + spot.y / Math.max(1, this.mapHeight);
+    art.push(
+      this.add.image(footX, spriteFootY, 'slateport-boxstore-scientist')
+        .setOrigin(0.5, 1)
+        .setDisplaySize(TILE * 2.1, TILE * 2.15)
+        .setDepth(depth),
+      this.createNpcNameTag('Cientista', footX, spriteFootY, 2.15, depth),
+    );
+    this.collisionLayer.putTileAt(1, spot.x, spot.y, false);
+  }
+
+  private isBoxStoreScientistTile(x: number, y: number) {
+    return this.location === 'slateport' && x === 12 && y === 13;
+  }
+
+  private isFacingBoxStoreScientist() {
+    const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
+    const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
+    return this.isBoxStoreScientistTile(frontX, frontY);
+  }
+
+  private speakWithBoxStoreScientist() {
+    this.showMessage(
+      'CIENTISTA',
+      'Isso aqui atrás de mim é a BoxStore. Lá dentro você pode comprar itens bem raros... Depois dá uma passada lá, menino.'
+    );
+  }
+
+  private addSlateportBoxStoreTag(art: Phaser.GameObjects.GameObject[]) {
+    const x = 10.5 * TILE;
+    const feetY = 12 * TILE;
+    const depth = 4 + 12 / Math.max(1, this.mapHeight);
+    art.push(this.createNpcNameTag('BoxStore', x, feetY, 3.8, depth));
+  }
+
+  private addSlateportTmShopTag(art: Phaser.GameObjects.GameObject[]) {
+    const x = 4.5 * TILE;
+    const feetY = 26 * TILE;
+    const depth = 4 + 25 / Math.max(1, this.mapHeight);
+    art.push(this.createNpcNameTag('Loja de TMs', x, feetY, 3.5, depth));
   }
 
   private isFacingFerryNpc() {
@@ -5464,15 +5969,21 @@ class RouteScene extends Phaser.Scene {
     return style === 'modern' ? 'Moderno' : style === 'garden' ? 'Jardim' : 'Clássico';
   }
 
-  private async openPokeMart() {
+  private hasTmCase() {
+    return this.inventoryItems.some((item) => item.name.trim().toLowerCase() === 'tm case' && item.quantity > 0);
+  }
+
+  private async openPokeMart(store: 'pokemart' | 'boxstore' | 'tmshop' = 'pokemart') {
+    const storeTitle = store === 'boxstore' ? 'BOX STORE' : store === 'tmshop' ? 'LOJA DE TMs' : 'POKÉ MART';
     if (!this.account) {
-      this.showMessage('POKÉ MART', 'Entre na sua conta para comprar itens e salvar sua mochila.');
+      this.showMessage(storeTitle, 'Entre na sua conta para comprar itens e salvar sua mochila.');
       return;
     }
     const screen = document.getElementById('pokemart-screen');
     if (!screen || this.pokemartBusy) return;
     this.resetMovementKeys();
     this.stopPlayer();
+    this.pokemartStore = store;
     this.pokemartCategory = 'ALL';
     this.pokemartQuantity = 1;
     this.pokemartStatus = 'Carregando o catálogo...';
@@ -5483,7 +5994,7 @@ class RouteScene extends Phaser.Scene {
     this.renderPokeMart();
     try {
       const [catalog, accountState, inventory] = await Promise.all([
-        battleApi.getShopCatalog(),
+        battleApi.getShopCatalog(store),
         authApi.me(),
         battleApi.getInventory(),
       ]);
@@ -5493,7 +6004,11 @@ class RouteScene extends Phaser.Scene {
       this.money = accountState.account.money;
       this.inventoryItems = inventory;
       this.pokemartSelectedKey = catalog.products[0]?.key ?? null;
-      this.pokemartStatus = 'Bem-vindo ao PokéMart. Escolha seus itens e leve-os para a aventura.';
+      this.pokemartStatus = store === 'boxstore'
+        ? 'Bem-vindo à Box Store! Escolha sua Box Normal, Rara ou Épica.'
+        : store === 'tmshop'
+          ? 'Bem-vindo à Loja de TMs! É necessário ter a TM Case para comprar.'
+          : 'Bem-vindo ao PokéMart. Escolha seus itens e leve-os para a aventura.';
       this.loadMoney();
       this.updateAccountControls();
     } catch (error) {
@@ -5521,11 +6036,15 @@ class RouteScene extends Phaser.Scene {
       const isError = this.pokemartStatus.startsWith('Não')
         || this.pokemartStatus.startsWith('Erro')
         || this.pokemartStatus.includes('insuficiente');
-      const isSuccess = this.pokemartStatus.includes('comprada');
+      const isSuccess = this.pokemartStatus.includes('comprada') || this.pokemartStatus.includes('vendido');
       status.textContent = this.pokemartStatus;
       status.classList.toggle('is-error', isError);
       status.classList.toggle('is-success', isSuccess);
     }
+    const isBoxStore = this.pokemartStore === 'boxstore';
+    const isTmShop = this.pokemartStore === 'tmshop';
+    const tabsNav = document.querySelector<HTMLElement>('#pokemart-screen .pookpe-tabs');
+    if (tabsNav) tabsNav.hidden = isBoxStore || isTmShop;
     document.querySelectorAll<HTMLButtonElement>('[data-pokemart-category]').forEach((button) => {
       button.setAttribute('aria-pressed', String(button.dataset.pokemartCategory === this.pokemartCategory));
     });
@@ -5538,19 +6057,35 @@ class RouteScene extends Phaser.Scene {
     content.innerHTML = products.length
       ? products.map((product) => {
         const sprite = itemSpriteUrl(product.name);
-        const categoryName = product.category === 'POKEBALL' ? 'POKÉ BOLA' : product.category === 'POTION' ? 'MEDICINA' : 'CAMPO';
+        const categoryName = isBoxStore
+          ? 'BOX DE ITENS'
+          : isTmShop ? 'TÉCNICA'
+            : product.category === 'POKEBALL' ? 'POKÉ BOLA' : product.category === 'POTION' ? 'MEDICINA' : 'CAMPO';
         return `<button type="button" class="pokemart-product${product.key === selected?.key ? ' is-selected' : ''}" data-pokemart-product="${this.escapePokegramHtml(product.key)}" aria-pressed="${product.key === selected?.key}"><img src="${this.escapePokegramHtml(sprite)}" alt="" loading="lazy" /><small>${categoryName}</small><strong>${this.escapePokegramHtml(product.name)}</strong><em>₽ ${new Intl.NumberFormat('pt-BR').format(product.price)}</em></button>`;
       }).join('')
       : `<p class="pokemart-empty">${this.pokemartBusy ? 'Carregando produtos...' : 'Nenhum produto nesta categoria.'}</p>`;
 
     if (!selected) {
-      detail.innerHTML = '<strong>Bem-vindo ao PokéMart</strong><p>Escolha uma categoria e selecione um produto para ver os detalhes.</p>';
+      detail.innerHTML = isBoxStore
+        ? '<strong>Bem-vindo à Box Store</strong><p>Selecione uma Box para ver os detalhes e comprar.</p>'
+        : isTmShop ? '<strong>Bem-vindo à Loja de TMs</strong><p>Selecione uma técnica para ver os detalhes e comprar.</p>'
+          : '<strong>Bem-vindo ao PokéMart</strong><p>Escolha uma categoria e selecione um produto para ver os detalhes.</p>';
       return;
     }
     const sprite = itemSpriteUrl(selected.name);
     const ownedQuantity = this.inventoryItems.find((item) => item.name === selected.name)?.quantity ?? 0;
     const total = selected.price * this.pokemartQuantity;
-    detail.innerHTML = `<div class="pokemart-detail-art"><img src="${this.escapePokegramHtml(sprite)}" alt="" /></div><span class="pookpe-detail-kind">${selected.category === 'POKEBALL' ? 'POKÉ BOLA' : selected.category === 'POTION' ? 'MEDICINA' : 'CAMPO'}</span><strong>${this.escapePokegramHtml(selected.name)}</strong><p>${this.escapePokegramHtml(selected.description)}</p><p class="pokemart-hint">Na sua mochila: ×${ownedQuantity}</p><div class="pokemart-price">₽ ${new Intl.NumberFormat('pt-BR').format(selected.price)} cada</div><label class="pokemart-quantity" for="pokemart-quantity">QUANTIDADE<input id="pokemart-quantity" type="number" min="1" max="99" step="1" value="${this.pokemartQuantity}" ${this.pokemartBusy ? 'disabled' : ''} /></label><div id="pokemart-purchase-total" class="pokemart-price">TOTAL · ₽ ${new Intl.NumberFormat('pt-BR').format(total)}</div><button class="pokemart-buy" type="button" data-pokemart-buy ${this.pokemartBusy || total > this.money ? 'disabled' : ''}>${this.pokemartBusy ? 'PROCESSANDO...' : 'COMPRAR'}</button>`;
+    const detailKind = isBoxStore
+      ? 'BOX DE ITENS'
+      : isTmShop ? 'TÉCNICA POKÉMON'
+        : selected.category === 'POKEBALL' ? 'POKÉ BOLA' : selected.category === 'POTION' ? 'MEDICINA' : 'CAMPO';
+    const missingTmCase = isTmShop && !this.hasTmCase();
+    detail.innerHTML = `<div class="pokemart-detail-art"><img src="${this.escapePokegramHtml(sprite)}" alt="" /></div><span class="pookpe-detail-kind">${detailKind}</span><strong>${this.escapePokegramHtml(selected.name)}</strong><p>${this.escapePokegramHtml(selected.description)}</p><p class="pokemart-hint">Na sua mochila: ×${ownedQuantity}</p>${missingTmCase ? '<p class="pokemart-hint">Você precisa da TM Case para comprar TMs.</p>' : ''}<div class="pokemart-price">₽ ${new Intl.NumberFormat('pt-BR').format(selected.price)} cada</div><label class="pokemart-quantity" for="pokemart-quantity">QUANTIDADE<input id="pokemart-quantity" type="number" min="1" max="99" step="1" value="${this.pokemartQuantity}" ${this.pokemartBusy ? 'disabled' : ''} /></label><div id="pokemart-purchase-total" class="pokemart-price">TOTAL · ₽ ${new Intl.NumberFormat('pt-BR').format(total)}</div><button class="pokemart-buy" type="button" data-pokemart-buy ${this.pokemartBusy || total > this.money || missingTmCase ? 'disabled' : ''}>${this.pokemartBusy ? 'PROCESSANDO...' : 'COMPRAR'}</button>`;
+    const nugget = this.inventoryItems.find((item) => item.name === 'Nugget' && item.quantity > 0);
+    if (!isBoxStore && nugget) {
+      const nuggetTotal = nugget.quantity * 5_000;
+      detail.insertAdjacentHTML('beforeend', `<section class="pokemart-nugget-sale"><strong>VENDER NUGGETS · ×${nugget.quantity}</strong><span>₽ 5.000 cada</span><button class="pokemart-buy" type="button" data-pokemart-sell-nuggets ${this.pokemartBusy ? 'disabled' : ''}>${this.pokemartBusy ? 'PROCESSANDO...' : `VENDER TODOS · ₽ ${new Intl.NumberFormat('pt-BR').format(nuggetTotal)}`}</button></section>`);
+    }
   }
 
   private updatePokeMartPurchaseTotal() {
@@ -5560,12 +6095,17 @@ class RouteScene extends Phaser.Scene {
     const totalLabel = document.getElementById('pokemart-purchase-total');
     if (totalLabel) totalLabel.textContent = `TOTAL · ₽ ${new Intl.NumberFormat('pt-BR').format(total)}`;
     const button = document.querySelector<HTMLButtonElement>('[data-pokemart-buy]');
-    if (button) button.disabled = this.pokemartBusy || total > this.money;
+    if (button) button.disabled = this.pokemartBusy || total > this.money || (this.pokemartStore === 'tmshop' && !this.hasTmCase());
   }
 
   private async purchasePokeMartItem() {
     const product = this.pokemartProducts.find((item) => item.key === this.pokemartSelectedKey);
     if (!product || !this.account || this.pokemartBusy) return;
+    if (this.pokemartStore === 'tmshop' && !this.hasTmCase()) {
+      this.pokemartStatus = 'Você precisa ter a TM Case para comprar TMs.';
+      this.renderPokeMart();
+      return;
+    }
     if (!Number.isSafeInteger(this.pokemartQuantity) || this.pokemartQuantity < 1 || this.pokemartQuantity > 99) {
       this.pokemartStatus = 'Escolha uma quantidade entre 1 e 99.';
       this.renderPokeMart();
@@ -5587,6 +6127,28 @@ class RouteScene extends Phaser.Scene {
       this.pokemartQuantity = 1;
     } catch (error) {
       this.pokemartStatus = error instanceof Error ? error.message : 'Não foi possível concluir a compra.';
+    } finally {
+      this.pokemartBusy = false;
+      this.renderPokeMart();
+    }
+  }
+
+  private async sellNuggetsAtPokeMart() {
+    const nugget = this.inventoryItems.find((item) => item.name === 'Nugget' && item.quantity > 0);
+    if (!nugget || !this.account || this.pokemartBusy || this.pokemartStore !== 'pokemart') return;
+    this.pokemartBusy = true;
+    this.pokemartStatus = 'Vendendo Nuggets...';
+    this.renderPokeMart();
+    try {
+      const result = await battleApi.sellNuggets(nugget.id);
+      this.money = result.money;
+      this.account = { ...this.account, money: result.money };
+      this.inventoryItems = await battleApi.getInventory();
+      this.loadMoney();
+      this.updateAccountControls();
+      this.pokemartStatus = result.message;
+    } catch (error) {
+      this.pokemartStatus = error instanceof Error ? error.message : 'Não foi possível vender os Nuggets.';
     } finally {
       this.pokemartBusy = false;
       this.renderPokeMart();
@@ -5687,7 +6249,10 @@ class RouteScene extends Phaser.Scene {
     } else {
       content.innerHTML = `<section class="pokeimoveis-section"><header><strong>ACESSO À CASA</strong><span>Autorize outro treinador pelo ID para visitar seu interior.</span></header><form class="pokeimoveis-rename" data-pokeimoveis-form="visitor"><label for="pokeimoveis-visitor-id">ID DO TREINADOR</label><div><input id="pokeimoveis-visitor-id" name="guestTrainerId" type="number" min="1" step="1" placeholder="Ex.: 12345" required /><button type="submit">LIBERAR ACESSO</button></div></form><div class="pokeimoveis-visitors">${this.pokeimoveisVisitors.length ? this.pokeimoveisVisitors.map((visitor) => `<article><span><strong>${this.escapePokegramHtml(visitor.trainer_name)}</strong><small>Treinador #${visitor.guest_trainer_id}</small></span><button type="button" data-pokeimoveis-action="remove-visitor" data-visitor-id="${visitor.guest_trainer_id}">REMOVER</button></article>`).join('') : '<p>Nenhum visitante autorizado ainda.</p>'}</div></section>`;
     }
-    detail.innerHTML = `<div class="pookpe-detail-art pookpe-house-art"><img src="${itemSpriteUrl('town-map')}" alt="" /></div><span class="pookpe-detail-kind">${this.escapePokegramHtml(house.location)}</span><strong>${this.escapePokegramHtml(house.title)}</strong><p>Interior ${this.houseStyleLabel(house.interiorStyle).toLowerCase()} · ${this.pokeimoveisFurniture.length} móveis colocados.</p><p>Proprietário: você.</p><button class="bag-action-button is-primary" type="button" data-pokeimoveis-action="visit">ENTRAR NA CASA</button>`;
+    const sellHouseAction = this.pokeimoveisTab === 'houses'
+      ? '<p class="pokeimoveis-sale-note">Os móveis ficam com a casa; itens guardados nos baús voltam à mochila.</p><button class="pokeimoveis-sell-house" type="button" data-pokeimoveis-action="sell">VENDER CASA · ₽ 20.000</button>'
+      : '';
+    detail.innerHTML = `<div class="pookpe-detail-art pookpe-house-art"><img src="${itemSpriteUrl('town-map')}" alt="" /></div><span class="pookpe-detail-kind">${this.escapePokegramHtml(house.location)}</span><strong>${this.escapePokegramHtml(house.title)}</strong><p>Interior ${this.houseStyleLabel(house.interiorStyle).toLowerCase()} · ${this.pokeimoveisFurniture.length} móveis colocados.</p><p>Proprietário: você.</p><button class="bag-action-button is-primary" type="button" data-pokeimoveis-action="visit">ENTRAR NA CASA</button>${sellHouseAction}`;
   }
 
   private renderFurniturePlacementGrid() {
@@ -5785,9 +6350,31 @@ class RouteScene extends Phaser.Scene {
           const { furniture } = await housesApi.furniture(propertyId);
           this.enterBuilding(house.title, house.propertyId, house.interiorStyle, furniture);
         }
+      } else if (action === 'sell') {
+        button.disabled = true;
+        button.textContent = 'VENDENDO...';
+        const result = await housesApi.sell(propertyId);
+        if (this.inBuildingInterior && this.currentPropertyId === propertyId) this.exitBuilding();
+        this.money = result.money;
+        if (this.account) this.account = { ...this.account, money: result.money };
+        this.loadMoney();
+        this.updateAccountControls();
+        this.ownedHouses = this.ownedHouses.filter((house) => house.propertyId !== propertyId);
+        this.pokeimoveisSelectedHouseId = this.ownedHouses[0]?.propertyId ?? null;
+        this.pokeimoveisSelectedFurnitureId = null;
+        const nextHouse = this.ownedHouses[0];
+        this.currentPropertyId = nextHouse?.propertyId ?? null;
+        if (nextHouse) this.currentInteriorStyle = nextHouse.interiorStyle;
+        this.currentHouseFurniture = [];
+        await this.refreshPokeimoveisHouseData();
+        this.pokeimoveisTab = 'houses';
+        this.setPokeimoveisStatus(result.message, false, true);
       }
       this.renderPokeimoveis();
-    } catch (error) { this.setPokeimoveisStatus(error instanceof Error ? error.message : 'Não foi possível concluir esta ação.', true); }
+    } catch (error) {
+      button.disabled = false;
+      this.setPokeimoveisStatus(error instanceof Error ? error.message : 'Não foi possível concluir esta ação.', true);
+    }
   }
 
   private async handlePokeimoveisForm(form: HTMLFormElement) {
@@ -6098,7 +6685,7 @@ class RouteScene extends Phaser.Scene {
       return;
     }
     if (this.location === 'slateport') {
-      this.showLocationLabel('SLATEPORT CITY', 'A CIDADE SEGURA');
+      this.showLocationLabel('SLATEPORT CITY', 'CIDADE DA PESQUISA');
       return;
     }
     this.showLocationLabel(LOCATIONS[this.location].title.toUpperCase());
@@ -6399,6 +6986,10 @@ class RouteScene extends Phaser.Scene {
       const nextGridX = this.gridX + dx;
       const nextGridY = this.gridY + dy;
       if (this.currentInteriorTitle === 'LABORATÓRIO') {
+        if (this.location === 'slateport' && this.slateportLabBasement && nextGridY >= LAB_EXIT_TILES.y) {
+          this.stopPlayer();
+          return;
+        }
         const steppingOut =
           dy === 1 &&
           this.gridY === LAB_EXIT_TILES.y &&
@@ -6408,7 +6999,7 @@ class RouteScene extends Phaser.Scene {
           this.exitBuilding();
           return;
         }
-        if (isLabTileBlocked(nextGridX, nextGridY)) {
+        if (isLabTileBlocked(nextGridX, nextGridY, this.location === 'slateport' ? 'slateport' : 'starter')) {
           this.stopPlayer();
           return;
         }
@@ -6432,7 +7023,7 @@ class RouteScene extends Phaser.Scene {
         this.movePlayerTo(nextGridX, nextGridY, direction);
         return;
       }
-      if (this.currentInteriorTitle === 'POKÉ LOJA') {
+      if (this.currentInteriorTitle === 'POKÉ LOJA' || this.currentInteriorTitle === 'BOX STORE' || this.currentInteriorTitle === 'LOJA DE TMs') {
         if (dy === 1 && this.gridX === HOUSE_DOOR.x && this.gridY === HOUSE_DOOR.y) {
           this.exitBuilding();
           return;
@@ -6516,6 +7107,12 @@ class RouteScene extends Phaser.Scene {
     }
     const nextGridX = this.gridX + dx;
     const nextGridY = this.gridY + dy;
+    if (this.location === 'slateport' && !this.hasDefeatedDrZero() && dy === -1 && this.gridY >= 9
+      && nextGridY <= 9 && nextGridX >= 17 && nextGridX <= 19) {
+      this.stopPlayer();
+      this.speakWithSlateportGatekeeper();
+      return;
+    }
     if (this.location === 'route107'
       && (nextGridX >= this.mapWidth - 1 || nextGridY <= 0 || nextGridY >= this.mapHeight - 1)) {
       this.stopPlayer();
@@ -6557,6 +7154,16 @@ class RouteScene extends Phaser.Scene {
       return;
     }
     // Warp direto ao caminhar para cima na porta do Pokémon Center (prédio vermelho P.C)
+    if (dy === -1 && this.isSlateportLabDoorTile(nextGridX, nextGridY)) {
+      this.stopPlayer();
+      this.enterBuilding('LABORATÓRIO');
+      return;
+    }
+    if (dy === -1 && this.isSlateportTmShopDoorTile(nextGridX, nextGridY)) {
+      this.stopPlayer();
+      this.enterBuilding('LOJA DE TMs');
+      return;
+    }
     if (this.isPokecenterDoorTile(nextGridX, nextGridY)) {
       this.stopPlayer();
       this.enterBuilding('CENTRO POKÉMON');
@@ -6565,6 +7172,11 @@ class RouteScene extends Phaser.Scene {
     if (dy === -1 && this.isPokemartDoorTile(nextGridX, nextGridY)) {
       this.stopPlayer();
       this.enterBuilding('POKÉ LOJA');
+      return;
+    }
+    if (dy === -1 && this.location === 'slateport' && nextGridY === 12 && (nextGridX === 9 || nextGridX === 10)) {
+      this.stopPlayer();
+      this.enterBuilding('BOX STORE');
       return;
     }
     if (dy === -1 && this.isGymDoorTile(nextGridX, nextGridY)) {
@@ -6612,7 +7224,9 @@ class RouteScene extends Phaser.Scene {
       this.gridY = nextGridY;
       if (!this.inBuildingInterior) this.scheduleAccountProgressSave();
       this.moving = false;
-      this.player.setDepth(this.inBuildingInterior ? 8 : 4 + this.gridY / Math.max(1, this.mapHeight));
+      this.player.setDepth(this.inBuildingInterior
+        ? this.currentInteriorTitle === 'LABORATÓRIO' ? 7 + this.gridY / 100 : 8
+        : 4 + this.gridY / Math.max(1, this.mapHeight));
       if (!this.isMovementKeyDown()) this.stopPlayer();
       if (this.inBuildingInterior) return;
       const repelActive = this.repelStepsRemaining > 0;
@@ -6647,7 +7261,7 @@ class RouteScene extends Phaser.Scene {
     if (this.currentInteriorTitle === 'CASA DO MORADOR' || this.currentInteriorTitle === 'CASA DO CARLOS') return (x === 6 && y === 2) || this.currentHouseFurniture.some((item) =>
       item.grid_x !== null && item.grid_y === y && !item.item_key.startsWith('rug-')
       && x >= item.grid_x && x < item.grid_x + houseFurnitureWidth(item.item_key));
-    if (this.currentInteriorTitle === 'POKÉ LOJA') {
+    if (this.currentInteriorTitle === 'POKÉ LOJA' || this.currentInteriorTitle === 'LOJA DE TMs') {
       const sideShelfColumns = (x >= 1 && x <= 3) || (x >= 8 && x <= 10);
       const wallShelfBlocked = sideShelfColumns && y >= 1 && y <= 3;
       const lowerShelfBlocked = sideShelfColumns && y === 5;
@@ -6655,6 +7269,16 @@ class RouteScene extends Phaser.Scene {
       const planterBlocked = (x === 1 || x === 10) && y === 7;
       const counterBlocked = y === 4 && x >= 3 && x <= 8;
       const clerkBlocked = x === 6 && y >= 2 && y <= 3;
+      return wallShelfBlocked || lowerShelfBlocked || islandBlocked || planterBlocked || counterBlocked || clerkBlocked;
+    }
+    if (this.currentInteriorTitle === 'BOX STORE') {
+      const sideShelfColumns = (x >= 1 && x <= 3) || (x >= 8 && x <= 10);
+      const wallShelfBlocked = sideShelfColumns && y >= 1 && y <= 3;
+      const lowerShelfBlocked = sideShelfColumns && y === 5;
+      const islandBlocked = ((x >= 2 && x <= 3) || (x >= 8 && x <= 9)) && y === 6;
+      const planterBlocked = (x === 1 || x === 10) && y === 7;
+      const counterBlocked = y === 4 && x >= 4 && x <= 7;
+      const clerkBlocked = x >= 5 && x <= 6 && y >= 2 && y <= 3;
       return wallShelfBlocked || lowerShelfBlocked || islandBlocked || planterBlocked || counterBlocked || clerkBlocked;
     }
     if (this.currentInteriorTitle !== 'CENTRO POKÉMON') return false;
@@ -6719,6 +7343,7 @@ class RouteScene extends Phaser.Scene {
 
   private isBlocked(x: number, y: number) {
     if (this.trainers.some((t) => t.gridX === x && t.gridY === y)) return true;
+    if (this.isSlateportGatekeeperTile(x, y)) return true;
     if (this.location === 'route107'
       && (x >= this.mapWidth - 2 || y <= 1 || y >= this.mapHeight - 2)) return true;
     if (this.location === 'dewford' && y === 0) return true;
@@ -6745,6 +7370,22 @@ class RouteScene extends Phaser.Scene {
       || (side === 'west' && x === 0) || (side === 'east' && x === this.mapWidth - 1),
     );
     if (legacyExit) return false;
+    if (this.isBoxStoreScientistTile(x, y)) return true;
+    const collisionTile = this.collisionLayer.getTileAt(x, y);
+    const collisionCode = collisionTile && collisionTile.index >= 0 ? collisionTile.index : 0;
+    // Water collision wins over every path exception. Include water surfaces
+    // and their edge tiles drawn on Slateport's base layer.
+    const slateportWater = this.location === 'slateport'
+      && (collisionCode === 2 || ['1', '2'].some((group) => (this.mapLayersByGroup[group] ?? []).some((layer) =>
+        SLATEPORT_WATER_TILE_GIDS.has(layer.getTileAt(x, y)?.index ?? 0))));
+    if (slateportWater) return true;
+    // Keep market tables, crates, and displays solid even when they sit on a
+    // walkable plaza tile.
+    if (this.location === 'slateport' && x >= 2 && x <= 14 && y >= 31 && y <= 53
+      && this.hasSolidMapObjectAt(x, y)) return true;
+    // In Slateport, some awnings, piers, and building overhangs are drawn on
+    // object layers above the paved walkway. Let the player use that pavement.
+    if (this.location === 'slateport' && this.isWalkablePathTile(x, y)) return false;
     if (this.hasSolidMapObjectAt(x, y)) return true;
     // Keep the image based Rustboro Gym solid even where the paved city tiles are walkable.
     if (this.location === 'rustboro' && x >= 24 && x <= 29 && y >= 13 && y <= 19
@@ -6753,8 +7394,7 @@ class RouteScene extends Phaser.Scene {
     // Tiled collision layer uses GID 1 for solid objects and GID 2 for water.
     // Read the tile at the candidate cell before moving so tree trunks and fences
     // cannot be entered even when their artwork occupies several visual layers.
-    const collisionTile = this.collisionLayer.getTileAt(x, y);
-    const code = collisionTile && collisionTile.index >= 0 ? collisionTile.index : 0;
+    const code = collisionCode;
     if (code === 1 || collisionTile?.collides) return true; // trees, cliffs, fences, and buildings
     if (code === 2 && !WATER_ROUTES.has(this.location)) return true; // water
     return false;
@@ -7233,6 +7873,18 @@ class RouteScene extends Phaser.Scene {
         void this.promptTrainerChallenge(trainer);
         return;
       }
+      if (this.isFacingSlateportScientist()) {
+        this.speakWithSlateportScientist();
+        return;
+      }
+      if (this.isFacingSlateportGatekeeper()) {
+        this.speakWithSlateportGatekeeper();
+        return;
+      }
+      if (this.isFacingBoxStoreScientist()) {
+        this.speakWithBoxStoreScientist();
+        return;
+      }
       if (this.isFacingFerryNpc()) {
         this.speakWithFerryPilot();
         return;
@@ -7258,11 +7910,16 @@ class RouteScene extends Phaser.Scene {
     }
     if (this.inBuildingInterior) {
       if (this.currentInteriorTitle === 'LABORATÓRIO') {
+        if (this.location === 'slateport' && this.isFacingSlateportLabStairs()) {
+          this.switchSlateportLabFloor(!this.slateportLabBasement);
+          return;
+        }
         const target = getLabInteractionTarget(
           this.gridX,
           this.gridY,
           this.facingFrame,
-          this.playerSprite.flipX
+          this.playerSprite.flipX,
+          this.location === 'slateport' ? 'slateport' : 'starter'
         );
         if (target === 'EXIT') {
           this.exitBuilding();
@@ -7279,6 +7936,14 @@ class RouteScene extends Phaser.Scene {
               `Parabéns por escolher ${partner}! Com física, estratégia e dedicação vocês irão longe. Desejo uma excelente jornada por Hoenn!`
             );
           }
+        } else if (target === 'CHIEF') {
+          this.speakWithSlateportLabChief();
+        } else if (target === 'SCIENTIST') {
+          if (this.location === 'slateport' && this.isFacingSlateportLabTmCaseScientist()) {
+            void this.speakWithSlateportTmCaseScientist();
+          } else {
+            this.showMessage('CIENTISTA', 'Os pesquisadores estão ocupados com seus estudos.');
+          }
         } else if (target === 'TABLE') {
           if (this.hasStarter()) {
             const partner = this.starterPokemonName ?? this.playerTeam[0]?.nickname ?? 'seu inicial';
@@ -7292,7 +7957,9 @@ class RouteScene extends Phaser.Scene {
         } else if (target === 'MACHINE') {
           this.showMessage(
             'MÁQUINA DE LABORATÓRIO',
-            'Um protótipo de câmara de contenção desenvolvido por Carlos Henrique para calibrar Pokébolas.'
+            this.location === 'slateport'
+              ? 'Um equipamento de contenção usado pelos pesquisadores para estudar energia Pokémon.'
+              : 'Um protótipo de câmara de contenção desenvolvido por Carlos Henrique para calibrar Pokébolas.'
           );
         } else if (target === 'PC') {
           this.showMessage(
@@ -7306,10 +7973,12 @@ class RouteScene extends Phaser.Scene {
           );
         } else {
           this.showMessage(
-            'LABORATÓRIO DO CARLOS HENRIQUE',
-            this.hasStarter()
-              ? 'Use o tapete vermelho ao sul para sair do laboratório e começar sua aventura.'
-              : 'Converse com o cientista Carlos Henrique ou interaja com a mesa das Pokébolas à direita.'
+            this.location === 'slateport' ? 'LABORATÓRIO DE SLATEPORT' : 'LABORATÓRIO DO CARLOS HENRIQUE',
+            this.location === 'slateport'
+              ? 'O laboratório está cheio de pesquisadores trabalhando. O tapete vermelho ao sul leva até a saída.'
+              : this.hasStarter()
+                ? 'Use o tapete vermelho ao sul para sair do laboratório e começar sua aventura.'
+                : 'Converse com o cientista Carlos Henrique ou interaja com a mesa das Pokébolas à direita.'
           );
         }
         return;
@@ -7421,12 +8090,26 @@ class RouteScene extends Phaser.Scene {
         else if (facingHousePc) void this.openPokemonStorage();
         else this.showMessage('CASA PARTICULAR', 'Fique diante da máquina de breeding, da máquina de cura, de um baú ou do PC e aperte Enter ou Espaço para usar. Desça pelo tapete ao sul para sair.');
       }
-      else if (this.currentInteriorTitle === 'POKÉ LOJA') {
+      else if (this.currentInteriorTitle === 'POKÉ LOJA' || this.currentInteriorTitle === 'LOJA DE TMs') {
         if (this.gridX === HOUSE_DOOR.x && this.gridY === HOUSE_DOOR.y) this.exitBuilding();
         else if (this.gridY === 5 && this.gridX >= 3 && this.gridX <= 8 && this.facingFrame === 1) {
-          void this.openPokeMart();
+          if (this.currentInteriorTitle === 'LOJA DE TMs' && !this.hasTmCase()) {
+            this.showMessage('ATENDENTE', 'Você precisa da TM Case para comprar TMs.');
+          } else {
+            void this.openPokeMart(this.currentInteriorTitle === 'LOJA DE TMs' ? 'tmshop' : 'pokemart');
+          }
         } else {
-          this.showMessage('POKÉ MART', 'Fique diante do balcão, olhe para a atendente e aperte Enter ou Espaço para comprar. Desça pelo tapete para sair.');
+          this.showMessage(this.currentInteriorTitle === 'LOJA DE TMs' ? 'LOJA DE TMs' : 'POKÉ MART', this.currentInteriorTitle === 'LOJA DE TMs'
+            ? 'Fique diante do balcão e fale com a atendente para ver as TMs. Você precisa da TM Case para comprar.'
+            : 'Fique diante do balcão, olhe para a atendente e aperte Enter ou Espaço para comprar. Desça pelo tapete para sair.');
+        }
+      }
+      else if (this.currentInteriorTitle === 'BOX STORE') {
+        if (this.gridX === HOUSE_DOOR.x && this.gridY === HOUSE_DOOR.y) this.exitBuilding();
+        else if (this.gridY === 5 && this.gridX >= 4 && this.gridX <= 7 && this.facingFrame === 1) {
+          void this.openPokeMart('boxstore');
+        } else {
+          this.showMessage('BOX STORE', 'Fique diante do balcão, olhe para a vendedora e aperte Enter ou Espaço para comprar Boxes. Desça pelo tapete para sair.');
         }
       }
       else if (this.gridY >= 6 && this.gridX === Math.floor(INTERIOR.width / 2)) this.exitBuilding();
@@ -7464,7 +8147,10 @@ class RouteScene extends Phaser.Scene {
     const centerX = this.scale.width / 2;
     const centerY = this.scale.height / 2;
     const panelLeft = centerX - panelWidth / 2;
-    const panelBottom = centerY + (this.scale.height - 28 - centerY) / zoom;
+    const panelBottom = Math.min(
+      centerY + (this.scale.height - 28 - centerY) / zoom,
+      this.scale.height - 8 * uiUnit,
+    );
     const box = this.add.container(0, 0).setDepth(40).setScrollFactor(0);
     const paddingX = 18 * uiUnit;
     const paddingY = 12 * uiUnit;
@@ -7481,12 +8167,13 @@ class RouteScene extends Phaser.Scene {
       color: '#f3f4f6',
       wordWrap: { width: panelWidth - paddingX * 2 },
       lineSpacing: 4 * uiUnit,
+      padding: { top: 4 * uiUnit, bottom: 4 * uiUnit },
       shadow: { offsetX: 1, offsetY: 1, color: '#000000', blur: 0, fill: true },
     });
     const spacing = 8 * uiUnit;
     const choicesHeight = options.choices?.length ? 30 * uiUnit : 0;
-    const panelHeight = Math.max(88 * uiUnit, paddingY * 2 + titleText.height + spacing + messageText.height + choicesHeight + 12 * uiUnit);
-    const panelTop = panelBottom - panelHeight;
+    const panelHeight = Math.max(88 * uiUnit, paddingY * 2 + titleText.height + spacing + messageText.height + choicesHeight + 28 * uiUnit);
+    const panelTop = Math.max(8 * uiUnit, panelBottom - panelHeight);
 
     const bg = this.add.graphics();
     bg.fillStyle(0x11151d, 0.88).fillRoundedRect(panelLeft, panelTop, panelWidth, panelHeight, 4 * uiUnit);
@@ -7585,6 +8272,7 @@ class RouteScene extends Phaser.Scene {
 
   private isPokemartDoorTile(x: number, y: number): boolean {
     if (x < 0 || y <= 0 || x >= this.mapWidth || y >= this.mapHeight) return false;
+    if (this.isSlateportTmShopBuildingTile(x, y)) return false;
     if (this.location === 'rustboro' && x === 16 && y === 45) return true;
     for (const layer of this.mapLayersByGroup['3'] ?? []) {
       const doorIdx = layer.getTileAt(x, y)?.index ?? 0;
@@ -7665,6 +8353,10 @@ class RouteScene extends Phaser.Scene {
   }
 
   private async visitHouse(title: string, propertyId: string) {
+    if (propertyId === 'slateport:1-2' || propertyId.startsWith('slateport:8-') || propertyId.startsWith('slateport:7-')) {
+      this.enterBuilding('BOX STORE');
+      return;
+    }
     if (!this.account) {
       this.showMessage('CASA À VENDA', 'Entre na sua conta para comprar uma casa e salvar a propriedade.');
       return;
@@ -7728,6 +8420,20 @@ class RouteScene extends Phaser.Scene {
     if (this.location === 'littleroot') {
       const { x, y } = LITTLEROOT_LAB_DOOR;
       return frontX === x && frontY === y && this.gridY === y + 1 ? { title: 'LABORATÓRIO' } : undefined;
+    }
+    if (this.isSlateportLabDoorTile(frontX, frontY)) {
+      return { title: 'LABORATÓRIO' };
+    }
+    if (this.isSlateportTmShopDoorTile(frontX, frontY)) {
+      return { title: 'LOJA DE TMs' };
+    }
+    if (this.isSlateportTmShopBuildingTile(frontX, frontY)) return undefined;
+    // O restante da fachada do laboratório não é uma casa comprável.
+    if (this.location === 'slateport'
+      && frontX >= 24 && frontX <= 31
+      && frontY >= 32 && frontY <= 39) return undefined;
+    if (this.location === 'slateport' && frontX >= 8 && frontX <= 13 && frontY >= 8 && frontY <= 12) {
+      return { title: 'BOX STORE' };
     }
     // The replacement Center sprite is not represented by a facade tile, so
     // recognize its actual doorway directly for the standard interact key too.
@@ -7819,6 +8525,7 @@ class RouteScene extends Phaser.Scene {
     this.stopPlayer();
     this.waitForMovementRelease = this.isMovementKeyDown();
     this.inBuildingInterior = true;
+    this.slateportLabBasement = false;
     this.applyWorldTimeTint();
     this.currentInteriorTitle = title;
     this.currentPropertyId = propertyId ?? null;
@@ -7836,7 +8543,8 @@ class RouteScene extends Phaser.Scene {
 
     const isLab = title === 'LABORATÓRIO';
     const isPokecenter = title === 'CENTRO POKÉMON';
-    const isPokemart = title === 'POKÉ LOJA';
+    const isPokemart = title === 'POKÉ LOJA' || title === 'LOJA DE TMs';
+    const isBoxStore = title === 'BOX STORE';
     const isGym = title === 'GINÁSIO POKÉMON';
     const roomW = isLab ? LAB_GRID.width : isPokecenter ? POKECENTER_GRID.width : isGym ? GYM_GRID.width : INTERIOR.width;
     const roomH = isLab ? LAB_GRID.height : isPokecenter ? POKECENTER_GRID.height : isGym ? GYM_GRID.height : INTERIOR.height;
@@ -7865,20 +8573,31 @@ class RouteScene extends Phaser.Scene {
     this.player.setScrollFactor(0).setPosition(
       this.interiorOrigin.x + this.gridX * TILE + TILE / 2,
       this.interiorOrigin.y + (this.gridY + 1) * TILE,
-    ).setDepth(8).setScale(isGym ? this.gymPerspectiveScale(this.gridY) : 1);
+    ).setDepth(isLab ? 7 + this.gridY / 100 : 8).setScale(isGym ? this.gymPerspectiveScale(this.gridY) : 1);
     this.cameras.main.stopFollow().setZoom(1).setScroll(0, 0).setBounds(0, 0, this.scale.width, this.scale.height);
     this.positionHudLabels();
 
     if (isLab) {
-      this.labHandles = buildLabInterior(
-        this,
-        this.interiorOrigin.x,
-        this.interiorOrigin.y,
-        TILE,
-        this.hasStarter()
-      );
-      this.frontierInterior = this.labHandles.room;
-      this.showLocationLabel('LABORATÓRIO  ·  CARLOS HENRIQUE');
+      if (this.location === 'slateport' && this.slateportLabBasement) {
+        const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
+        this.drawSlateportLabBasement(room);
+        this.frontierInterior = room;
+        this.showLocationLabel('LABORATÓRIO DE SLATEPORT  ·  SUBTERRÂNEO');
+      } else {
+        this.labHandles = buildLabInterior(
+          this,
+          this.interiorOrigin.x,
+          this.interiorOrigin.y,
+          TILE,
+          this.hasStarter(),
+          this.location === 'slateport' ? 'slateport' : 'starter'
+        );
+        this.frontierInterior = this.labHandles.room;
+        if (this.location === 'slateport') this.drawSlateportLabStairs(this.labHandles.room, false);
+        this.showLocationLabel(this.location === 'slateport'
+          ? 'LABORATÓRIO DE SLATEPORT  ·  TÉRREO'
+          : 'LABORATÓRIO  ·  CARLOS HENRIQUE');
+      }
     } else if (isPokecenter) {
       this.pokecenterHandles = buildPokecenterInterior(
         this,
@@ -7890,9 +8609,14 @@ class RouteScene extends Phaser.Scene {
       this.showLocationLabel('CENTRO POKÉMON  ·  ENFERMEIRA JOY');
     } else if (isPokemart) {
       const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
-      this.drawPokemartInterior(room);
+      this.drawPokemartInterior(room, title === 'LOJA DE TMs' ? 'LOJA DE TMs' : 'POKÉ MART');
       this.frontierInterior = room;
-      this.showLocationLabel('POKÉ MART  ·  LOJA DE ITENS');
+      this.showLocationLabel(title === 'LOJA DE TMs' ? 'LOJA DE TMs  ·  TÉCNICAS' : 'POKÉ MART  ·  LOJA DE ITENS');
+    } else if (isBoxStore) {
+      const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
+      this.drawBoxStoreInterior(room);
+      this.frontierInterior = room;
+      this.showLocationLabel('BOX STORE  ·  LOJA DE CAIXAS');
     } else if (isGym) {
       const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
           if (this.location === 'rustboro') this.drawPetalburgGymInterior(room, 'grass');
@@ -7928,7 +8652,7 @@ class RouteScene extends Phaser.Scene {
     }
   }
 
-  private drawPokemartInterior(room: Phaser.GameObjects.Container) {
+  private drawPokemartInterior(room: Phaser.GameObjects.Container, signText = 'POKÉ MART') {
     const x = this.interiorOrigin.x;
     const y = this.interiorOrigin.y;
     const width = INTERIOR.width * TILE;
@@ -8060,8 +8784,130 @@ class RouteScene extends Phaser.Scene {
     room.add(counterArt);
     room.add(this.createNpcNameTag('Atendente', clerk.x, clerk.y, 1.95, 6));
 
-    const title = this.add.text(x + width / 2, signY + 13, 'POKÉ MART', {
+    const title = this.add.text(x + width / 2, signY + 13, signText, {
       fontFamily: 'monospace', fontSize: '15px', fontStyle: 'bold', color: '#244f70',
+    }).setOrigin(0.5);
+    room.add(title);
+  }
+
+  private drawBoxStoreInterior(room: Phaser.GameObjects.Container) {
+    const x = this.interiorOrigin.x;
+    const y = this.interiorOrigin.y;
+    const width = INTERIOR.width * TILE;
+    const height = INTERIOR.height * TILE;
+    const tx = (column: number) => x + column * TILE;
+    const ty = (row: number) => y + row * TILE;
+    const g = this.add.graphics();
+
+    // Fundo e paredes da loja de Boxes (tons quentes de boutique com detalhes em vermelho e dourado).
+    g.fillStyle(0x140f16).fillRect(0, 0, this.scale.width, this.scale.height);
+    g.fillStyle(0x0a070c, 0.55).fillRect(x - 14, y - 10, width + 28, height + 24);
+    g.fillStyle(0x4b242c).fillRect(x - 8, y - 8, width + 16, height + 16);
+    g.fillStyle(0x5c2c35).fillRect(x, y, width, height);
+    g.fillStyle(0xead9c3).fillRect(x + 5, y + 5, width - 10, TILE * 3.1);
+    g.fillStyle(0xd9c2a3).fillRect(x + 5, ty(3), width - 10, height - TILE * 3 - 5);
+
+    // Piso quadriculado da loja.
+    for (let row = 3; row < INTERIOR.height - 1; row++) {
+      for (let column = 1; column < INTERIOR.width - 1; column++) {
+        const shade = (row + column) % 2 ? 0xe4d2b8 : 0xd6bfa0;
+        g.fillStyle(shade).fillRect(tx(column), ty(row), TILE, TILE);
+        g.lineStyle(1, 0xb59772, 0.35).strokeRect(tx(column), ty(row), TILE, TILE);
+      }
+    }
+    // Tapete central vermelho e dourado guiando até o balcão.
+    g.fillStyle(0x9e3236).fillRect(tx(5) + 6, ty(5) + 6, TILE * 2 - 12, TILE * 3 - 8);
+    g.lineStyle(2, 0xe5c16c, 0.9).strokeRect(tx(5) + 8, ty(5) + 8, TILE * 2 - 16, TILE * 3 - 12);
+
+    // Rodapés da parede.
+    g.fillStyle(0x7c3138).fillRect(x + 5, ty(3) - 5, width - 10, 9);
+    g.fillStyle(0xe5c16c).fillRect(x + 5, ty(3) - 5, width - 10, 3);
+    g.fillStyle(0xbfa688).fillRect(x + 5, ty(0) + TILE * 2.9, width - 10, 5);
+
+    // Quadros decorativos na parede.
+    for (const column of [1, 10]) {
+      const posterX = tx(column) + 8, posterY = ty(0) + 10;
+      g.fillStyle(0x5c242b).fillRect(posterX - 3, posterY - 3, 32, 29);
+      g.fillStyle(0xfaf3e4).fillRect(posterX, posterY, 26, 23);
+      g.fillStyle(0xd64742).fillRect(posterX + 5, posterY + 5, 16, 13);
+      g.fillStyle(0xe5c16c).fillRect(posterX + 11, posterY + 5, 4, 13);
+      g.fillStyle(0xe5c16c).fillRect(posterX + 5, posterY + 10, 16, 3);
+    }
+
+    // Placa central BOX STORE.
+    const signX = tx(4), signY = ty(0) + 11;
+    g.fillStyle(0x5c242b).fillRoundedRect(signX - 5, signY - 4, TILE * 4 + 10, 39, 4);
+    g.fillStyle(0xfaf3e4).fillRoundedRect(signX, signY, TILE * 4, 31, 3);
+    g.fillStyle(0xc63f43).fillRect(signX + 8, signY + 5, 5, 21);
+    g.fillStyle(0xc63f43).fillRect(signX + TILE * 4 - 13, signY + 5, 5, 21);
+
+    // Prateleiras na parede do fundo.
+    const shelfRows = [1.38, 2.35];
+    const shelfColumns = [1, 2, 3, 8, 9, 10];
+    for (const rowPos of shelfRows) {
+      const shelfY = ty(rowPos);
+      for (const column of shelfColumns) {
+        g.fillStyle(0x4b242c).fillRoundedRect(tx(column) + 2, shelfY - 2, TILE - 4, 36, 3);
+        g.fillStyle(0xf5ead5).fillRect(tx(column) + 6, shelfY + 2, TILE - 12, 25);
+        g.fillStyle(0x8c5c3a).fillRect(tx(column) + 1, shelfY + 29, TILE - 2, 7);
+        g.fillStyle(0xc8935c).fillRect(tx(column) + 4, shelfY + 27, TILE - 8, 3);
+      }
+    }
+
+    // Prateleiras baixas laterais.
+    const lowerShelfY = ty(5) + 5;
+    for (const column of [1, 8]) {
+      g.fillStyle(0x2d151b, 0.28).fillRoundedRect(tx(column) - 2, lowerShelfY + 20, TILE * 3 + 4, 19, 4);
+      g.fillStyle(0x5c242b).fillRoundedRect(tx(column), lowerShelfY, TILE * 3, 24, 4);
+      g.fillStyle(0xf5ead5).fillRect(tx(column) + 5, lowerShelfY + 3, TILE * 3 - 10, 15);
+      g.fillStyle(0xe5c16c).fillRect(tx(column), lowerShelfY + 21, TILE * 3, 3);
+      g.fillStyle(0x8c5c3a).fillRect(tx(column) + 4, lowerShelfY + 25, TILE * 3 - 8, 5);
+    }
+
+    // Expositores centrais com as 3 Boxes em destaque.
+    for (const column of [2, 8]) {
+      const displayY = ty(6) + 7;
+      g.fillStyle(0x2d151b, 0.24).fillRoundedRect(tx(column) - 2, displayY + 19, TILE * 2 + 4, 15, 4);
+      g.fillStyle(0x6b2c35).fillRoundedRect(tx(column), displayY, TILE * 2, 28, 4);
+      g.fillStyle(0xfaf3e4).fillRoundedRect(tx(column) + 5, displayY + 3, TILE * 2 - 10, 19, 3);
+      g.fillStyle(0xe5c16c).fillRect(tx(column), displayY + 26, TILE * 2, 3);
+    }
+
+    // Vasos nos cantos.
+    for (const column of [1, 10]) {
+      const plantX = tx(column) + TILE / 2, plantY = ty(7) + 17;
+      g.fillStyle(0x8c5c3a).fillRoundedRect(plantX - 9, plantY + 4, 18, 14, 3);
+      g.fillStyle(0xc8935c).fillRect(plantX - 9, plantY + 4, 18, 4);
+      g.fillStyle(0x2b7d45).fillCircle(plantX, plantY - 2, 10);
+      g.fillStyle(0x55a85c).fillCircle(plantX - 5, plantY - 4, 6);
+      g.fillStyle(0x7acb64).fillCircle(plantX + 4, plantY - 6, 5);
+    }
+
+    // Tapete da porta de saída.
+    const matX = tx(HOUSE_DOOR.x) + 5;
+    const matY = ty(HOUSE_DOOR.y) + 5;
+    g.fillStyle(0x4b242c).fillRoundedRect(matX - 3, matY - 2, TILE - 4, TILE - 7, 3);
+    g.fillStyle(0xb63d3f).fillRect(matX, matY, TILE - 10, TILE - 13);
+    g.fillStyle(0xe5c16c).fillRect(matX + 5, matY + 5, TILE - 20, 3);
+
+    // Sombra suave sob o balcão da vendedora.
+    g.fillStyle(0x1f0f14, 0.25).fillEllipse(tx(6), ty(4.65), TILE * 3.1, TILE * 0.75);
+    room.add(g);
+
+    // NPC vendedora com seu balcão próprio em tamanho proporcional.
+    if (this.textures.exists('boxstore-vendor')) {
+      const vendorX = tx(6);
+      const vendorY = ty(4.85);
+      const vendor = this.add.image(vendorX, vendorY, 'boxstore-vendor')
+        .setDisplaySize(TILE * 2.6, TILE * 1.66)
+        .setOrigin(0.5, 1)
+        .setDepth(7);
+      room.add(vendor);
+      room.add(this.createNpcNameTag('Vendedora', vendorX, vendorY, 1.66, 7));
+    }
+
+    const title = this.add.text(x + width / 2, signY + 13, 'BOX STORE', {
+      fontFamily: 'monospace', fontSize: '15px', fontStyle: 'bold', color: '#5c242b',
     }).setOrigin(0.5);
     room.add(title);
   }
@@ -8670,6 +9516,8 @@ class RouteScene extends Phaser.Scene {
     if (!this.savedOverworldPosition) return;
     const wasPokecenter = this.currentInteriorTitle === 'CENTRO POKÉMON';
     const wasPokemart = this.currentInteriorTitle === 'POKÉ LOJA';
+    const wasTmShop = this.currentInteriorTitle === 'LOJA DE TMs';
+    const wasBoxStore = this.currentInteriorTitle === 'BOX STORE';
     this.inBuildingInterior = false;
     this.currentInteriorTitle = '';
     this.currentPropertyId = null;
@@ -8685,7 +9533,17 @@ class RouteScene extends Phaser.Scene {
     this.mapHeight = this.savedOverworldPosition.height;
     const savedX = this.savedOverworldPosition.x;
     const savedY = this.savedOverworldPosition.y;
-    if (wasPokecenter || wasPokemart) {
+    if (wasTmShop) {
+      this.gridX = savedX;
+      this.gridY = savedY;
+      this.facingFrame = 0;
+      this.playerSprite.setFlipX(false).setFrame(0);
+    } else if (wasBoxStore) {
+      this.gridX = 10;
+      this.gridY = 13;
+      this.facingFrame = 0;
+      this.playerSprite.setFlipX(false).setFrame(0);
+    } else if (wasPokecenter || wasPokemart) {
       // Centros e lojas devolvem o treinador exatamente em frente à porta.
       const doorFront = wasPokecenter
         ? this.findNearestPokecenterDoorFront(savedX, savedY)
@@ -9435,12 +10293,22 @@ class RouteScene extends Phaser.Scene {
 
   private buildInventoryContext(): InventoryViewContext {
     const character = getCharacter(this.trainer?.character ?? this.selectedCharacter);
-    const nonTm = this.inventoryItems.filter((item) => !tmHmKind(item));
+    const availableInventory = this.inventoryItems.filter((item) => item.quantity > 0);
+    const nonTm = availableInventory.filter((item) => !tmHmKind(item));
     const isBall = (item: InventoryItem) => item.category === 'POKEBALL';
+    const isBox = (item: InventoryItem) => /^box (normal|rara|epica)$/i.test(
+      item.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim(),
+    );
+    const isItemPocket = (item: InventoryItem) => {
+      const name = item.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+      return isBox(item) || name === 'nugget' || name.startsWith('pedra ')
+        || name.startsWith('mega pedra') || name === 'cartao de montaria' || name === 'amuleto de agilidade' || name === 'tm case'
+        || name === 'vale da cidade';
+    };
     const isMedicine = (item: InventoryItem) => item.category === 'POTION'
       || (item.category === 'STATUS' && item.name !== 'Máscara de Poluição'
-        && item.name !== 'Nav Dex' && item.name !== 'Exp. Share');
-    const tmItems = this.inventoryItems
+        && item.name !== 'Nav Dex' && item.name !== 'Exp. Share' && !isItemPocket(item));
+    const tmItems = availableInventory
       .map((item) => ({ item, kind: tmHmKind(item) }))
       .filter((entry): entry is { item: InventoryItem; kind: 'TM' | 'HM' } => entry.kind !== null);
     const exits: InventoryViewContext['exits'] = {};
@@ -9492,11 +10360,22 @@ class RouteScene extends Phaser.Scene {
       teamReorderNotice: this.teamReorderNotice,
       onCloseInventory: () => this.closeInventory(),
       onUseBagItem: async (itemId, pokemonId) => {
-        const usedItem = this.inventoryItems.find((item) => item.id === itemId);
-        const result = await battleApi.useInventoryItem(itemId, pokemonId);
-        if (usedItem) this.showHudActiveItem(usedItem.name);
+        await battleApi.useInventoryItem(itemId, pokemonId);
         this.playPotionHealingSound();
+        this.inventoryItems = (await battleApi.getInventory()).filter((item) => item.quantity > 0);
         await this.refreshPartyIndicator();
+        this.renderInventoryTab();
+        return '';
+      },
+      onOpenBox: async (itemId) => {
+        const result = await battleApi.openInventoryBox(itemId);
+        if (result.money !== undefined) {
+          this.money = result.money;
+          if (this.account) this.account = { ...this.account, money: result.money };
+          this.loadMoney();
+          this.updateAccountControls();
+        }
+        this.inventoryItems = await battleApi.getInventory();
         this.renderInventoryTab();
         return result.message;
       },
@@ -9519,10 +10398,11 @@ class RouteScene extends Phaser.Scene {
       },
       onUseNavDex: () => this.openNavDexScreen(),
       onGiveBagItem: async (itemId, pokemonId) => {
-        const result = await battleApi.giveInventoryItem(itemId, pokemonId);
+        await battleApi.giveInventoryItem(itemId, pokemonId);
+        this.inventoryItems = (await battleApi.getInventory()).filter((item) => item.quantity > 0);
         await this.refreshPartyIndicator();
         this.renderInventoryTab();
-        return result.message;
+        return '';
       },
       onTrashBagItem: async (itemId, quantity) => {
         const result = await battleApi.trashInventoryItem(itemId, quantity);
@@ -10024,6 +10904,59 @@ class RouteScene extends Phaser.Scene {
     const pokemonContent = document.createElement('div');
     pokemonContent.className = 'moves-pokemon-content';
     pokemonContent.append(focusBar);
+    const heldItemCard = document.createElement('section');
+    heldItemCard.className = `moves-held-item-card${selected.held_item ? ' has-item' : ' is-empty'}`;
+    const heldItemHeading = document.createElement('h4');
+    heldItemHeading.textContent = selected.held_item ? 'ITEM SEGURADO' : 'ITEM SEGURADO · NENHUM';
+    heldItemCard.append(heldItemHeading);
+    if (selected.held_item) {
+      const heldItemBody = document.createElement('div');
+      heldItemBody.className = 'moves-held-item-body';
+      const heldItemSprite = document.createElement('img');
+      heldItemSprite.src = itemSpriteUrl(selected.held_item);
+      heldItemSprite.alt = '';
+      heldItemSprite.setAttribute('aria-hidden', 'true');
+      const heldItemInfo = document.createElement('div');
+      heldItemInfo.className = 'moves-held-item-info';
+      const heldItemName = document.createElement('strong');
+      heldItemName.textContent = selected.held_item;
+      const heldItemEffect = document.createElement('p');
+      heldItemEffect.textContent = selected.held_item_description
+        || 'Item equipado neste Pokémon. Consulte a descrição na mochila para ver seu efeito.';
+      heldItemInfo.append(heldItemName, heldItemEffect);
+      heldItemBody.append(heldItemSprite, heldItemInfo);
+      const heldItemStatus = document.createElement('p');
+      heldItemStatus.className = 'moves-held-item-status';
+      heldItemStatus.setAttribute('aria-live', 'polite');
+      const takeHeldItem = document.createElement('button');
+      takeHeldItem.type = 'button';
+      takeHeldItem.className = 'moves-held-item-take';
+      takeHeldItem.textContent = 'PEGAR ITEM · DEVOLVER À MOCHILA';
+      takeHeldItem.addEventListener('click', () => {
+        this.playButtonClick();
+        takeHeldItem.disabled = true;
+        takeHeldItem.textContent = 'RETIRANDO ITEM...';
+        void battleApi.takePokemonHeldItem(selected.id)
+          .then(async () => {
+            await this.refreshPartyIndicator();
+            this.renderInventoryTab();
+          })
+          .catch((error: unknown) => {
+            heldItemStatus.textContent = error instanceof Error
+              ? error.message
+              : 'Não foi possível devolver o item à mochila.';
+            takeHeldItem.disabled = false;
+            takeHeldItem.textContent = 'PEGAR ITEM · DEVOLVER À MOCHILA';
+          });
+      });
+      heldItemCard.append(heldItemBody, takeHeldItem, heldItemStatus);
+    } else {
+      const emptyHeldItem = document.createElement('p');
+      emptyHeldItem.className = 'moves-held-item-empty';
+      emptyHeldItem.textContent = 'Este Pokémon não está segurando nenhum item. Você pode entregar um item pela mochila.';
+      heldItemCard.append(emptyHeldItem);
+    }
+    pokemonContent.append(heldItemCard);
     pokemonPanel.append(pokemonHeading, pokemonContent);
 
     const backToSummary = document.createElement('button');
@@ -10371,7 +11304,7 @@ class RouteScene extends Phaser.Scene {
     void this.startBattleIntro({ type: 'WILD', speciesId: encounterId, speciesName: name, level });
   }
 
-  private async startBattleIntro(encounter: PendingEncounter) {
+  private async startBattleIntro(encounter: PendingEncounter, skipEntrance = false, introFinished?: Promise<void>) {
     if (!this.hasStarter() || this.battleOpen) return;
     this.pvpUi?.close(true);
     pvpSocketService.setStatus('in_battle');
@@ -10387,6 +11320,14 @@ class RouteScene extends Phaser.Scene {
     }
     this.pauseActiveMusic();
     this.tweens.pauseAll();
+
+    if (skipEntrance) {
+      await Promise.all([this.preparePendingBattle(), introFinished]);
+      if (this.pendingBattleIntro !== encounter) return;
+      this.pendingBattleIntro = null;
+      this.battleOverlay.reveal();
+      return;
+    }
 
     const opponent = encounter.type === 'WILD'
       ? {
@@ -10515,7 +11456,9 @@ class RouteScene extends Phaser.Scene {
           trainerKey: encounter.trainerKey,
           trainerName: encounter.trainerName,
           location:
-            encounter.trainerKey === 'yumi-petalburg-gym'
+            encounter.trainerKey === 'dr-zero-slateport'
+              ? 'route102'
+              : encounter.trainerKey === 'yumi-petalburg-gym'
               ? 'petalburg-gym'
               : encounter.trainerKey === 'lee-rustboro-gym'
                 ? 'rustboro-gym'
@@ -10542,7 +11485,12 @@ class RouteScene extends Phaser.Scene {
           this.rememberPokemon(dexNum);
         }
       }
-      if (encounter.type === 'TRAINER' && encounter.trainerKey === 'yumi-petalburg-gym' && result.status === 'PLAYER_WON') {
+      if (encounter.type === 'TRAINER' && encounter.trainerKey === 'dr-zero-slateport' && result.status === 'PLAYER_WON') {
+        try { localStorage.setItem(this.drZeroVictoryKey(), 'true'); } catch { /* armazenamento indisponível */ }
+        this.removeSlateportGatekeeper();
+        if (result.trainerReward) void this.refreshMoneyAfterTrainerBattle();
+        this.showMessage('DR. ZERO', 'Impressionante... Você venceu. Pode prosseguir.');
+      } else if (encounter.type === 'TRAINER' && encounter.trainerKey === 'yumi-petalburg-gym' && result.status === 'PLAYER_WON') {
         const isFirstWin = !this.earnedBadges.has('Lua');
         this.earnedBadges.add('Lua');
         this.saveEarnedBadges();

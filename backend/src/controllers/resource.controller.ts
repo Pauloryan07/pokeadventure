@@ -65,8 +65,16 @@ export class ResourceController {
   async getTeam(req: Request, res: Response, next: NextFunction) {
     try {
       const trainerId = req.auth!.trainerId;
-      const team = await pokemonRepository.findByTrainer(trainerId);
-      res.json(team);
+      const [team, inventory] = await Promise.all([
+        pokemonRepository.findByTrainer(trainerId),
+        inventoryRepository.findByTrainer(trainerId),
+      ]);
+      res.json(team.map((pokemon) => {
+        const heldItem = pokemon.held_item
+          ? inventory.find((item) => item.name === pokemon.held_item)
+          : undefined;
+        return { ...pokemon, held_item_description: heldItem?.description ?? null };
+      }));
     } catch (err) {
       next(err);
     }
@@ -236,9 +244,22 @@ export class ResourceController {
     } catch (err) { next(err); }
   }
 
-  async getShopCatalog(_req: Request, res: Response, next: NextFunction) {
+  async receiveTmCase(req: Request, res: Response, next: NextFunction) {
     try {
-      res.json({ products: shopService.catalog() });
+      res.json(await inventoryRepository.grantTmCase(req.auth!.trainerId));
+    } catch (err) { next(err); }
+  }
+
+  async receiveSlateportCityPass(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json(await inventoryRepository.grantSlateportCityPass(req.auth!.trainerId));
+    } catch (err) { next(err); }
+  }
+
+  async getShopCatalog(req: Request, res: Response, next: NextFunction) {
+    try {
+      const store = req.query.store === 'boxstore' ? 'boxstore' : req.query.store === 'tmshop' ? 'tmshop' : 'pokemart';
+      res.json({ products: shopService.catalog(store) });
     } catch (err) {
       next(err);
     }
@@ -284,11 +305,78 @@ export class ResourceController {
       const pokemon = await pokemonRepository.findById(pokemonId);
       if (!pokemon || pokemon.trainer_id !== trainerId) throw new AppError('Pokémon não encontrado na sua equipe.', 404);
 
+      const stoneTargets: Record<string, Record<number, number>> = {
+        'pedra do fogo': { 37: 38, 58: 59, 133: 136 },
+        'pedra da agua': { 90: 91, 120: 121, 133: 134 },
+        'pedra do trovao': { 25: 26, 133: 135 },
+        'pedra da folha': { 44: 45, 102: 103, 274: 275 },
+        'pedra da lua': { 30: 31, 33: 34, 35: 36, 39: 40 },
+        'pedra do sol': { 44: 182, 191: 192 },
+        'pedra do brilho': { 176: 468, 315: 407 },
+        'pedra da aurora': pokemon.gender === 'F' ? { 361: 478 } : { 281: 475 },
+        'pedra do crepusculo': { 198: 430, 200: 429 },
+      };
+      const targetPokedexNumber = stoneTargets[normalizedName]?.[pokemon.species.pokedex_number];
+      if (targetPokedexNumber) {
+        const targetSpecies = await speciesRepository.findByPokedexNumber(targetPokedexNumber);
+        if (!targetSpecies) throw new AppError('A espécie evoluída ainda não está disponível no jogo.', 404);
+        const stats = calculatePokemonStats(targetSpecies, pokemon.level, pokemon);
+        const hpRatio = pokemon.max_hp > 0 ? pokemon.current_hp / pokemon.max_hp : 1;
+        const evolved = await pokemonRepository.evolvePokemon(pokemon.id, {
+          species_id: targetSpecies.id,
+          nickname: pokemon.nickname.trim().toLowerCase() === pokemon.species.name.trim().toLowerCase()
+            ? targetSpecies.name
+            : pokemon.nickname,
+          current_hp: Math.round(stats.max_hp * hpRatio),
+          max_hp: stats.max_hp,
+          attack: stats.attack,
+          defense: stats.defense,
+          sp_attack: stats.sp_attack,
+          sp_defense: stats.sp_defense,
+          speed: stats.speed,
+        });
+        const consumed = await inventoryRepository.decrementQuantity(item.id);
+        if (!consumed) throw new AppError('A pedra não está mais disponível na mochila.', 409);
+        res.json({ message: `${pokemon.nickname} evoluiu para ${evolved.species.name} com ${item.name}!` });
+        return;
+      }
+      if (normalizedName.startsWith('pedra ')) {
+        throw new AppError(`${pokemon.nickname} não pode evoluir com ${item.name}.`, 400);
+      }
+
+      if (normalizedName.includes('doce raro')) {
+        if (pokemon.level >= 100) throw new AppError(`${pokemon.nickname} já está no nível máximo.`, 400);
+        const nextLevel = pokemon.level + 1;
+        const stats = calculatePokemonStats(pokemon.species, nextLevel, pokemon);
+        const hpGain = Math.max(0, stats.max_hp - pokemon.max_hp);
+        const nextHp = pokemon.current_hp > 0
+          ? Math.min(stats.max_hp, pokemon.current_hp + hpGain)
+          : 0;
+        const consumed = await inventoryRepository.decrementQuantity(item.id);
+        if (!consumed) throw new AppError('O item não está mais disponível na mochila.', 409);
+        await pokemonRepository.updateProgression(pokemon.id, {
+          level: nextLevel,
+          exp: expForLevel(nextLevel),
+          current_hp: nextHp,
+          max_hp: stats.max_hp,
+          attack: stats.attack,
+          defense: stats.defense,
+          sp_attack: stats.sp_attack,
+          sp_defense: stats.sp_defense,
+          speed: stats.speed,
+        });
+        res.json({ message: `${pokemon.nickname} subiu para o nível ${nextLevel}!` });
+        return;
+      }
+
       if (item.category === 'STATUS' && normalizedName.includes('reviv')) {
         if (pokemon.current_hp > 0) throw new AppError(`${pokemon.nickname} não está desmaiado.`, 400);
         const consumed = await inventoryRepository.decrementQuantity(item.id);
         if (!consumed) throw new AppError('O item não está mais disponível na mochila.', 409);
-        const nextHp = Math.max(1, Math.ceil(pokemon.max_hp * Math.max(1, item.effect_value) / 100));
+        const isMaxRevive = normalizedName.includes('reviver maximo');
+        const nextHp = isMaxRevive
+          ? pokemon.max_hp
+          : Math.max(1, Math.ceil(pokemon.max_hp * Math.max(1, item.effect_value) / 100));
         await pokemonRepository.updateHp(pokemon.id, nextHp);
         res.json({ message: `${item.name} reviveu ${pokemon.nickname} com ${nextHp} HP.` });
         return;
@@ -303,6 +391,48 @@ export class ResourceController {
       const nextHp = Math.min(pokemon.max_hp, pokemon.current_hp + Math.max(1, item.effect_value));
       await pokemonRepository.updateHp(pokemon.id, nextHp);
       res.json({ message: `${item.name} foi usado em ${pokemon.nickname}. HP: ${pokemon.current_hp} → ${nextHp}.` });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async openInventoryBox(req: Request, res: Response, next: NextFunction) {
+    try {
+      const itemId = Number(req.params.id);
+      const trainerId = req.auth!.trainerId;
+      const item = Number.isInteger(itemId) && itemId > 0 ? await inventoryRepository.findById(itemId) : null;
+      if (!item || item.trainer_id !== trainerId) throw new AppError('Box não encontrada na sua mochila.', 404);
+      if (!['Box Normal', 'Box Rara', 'Box Épica'].includes(item.name)) {
+        throw new AppError('Este item não é uma Box que possa ser aberta.', 400);
+      }
+      if (item.quantity <= 0) throw new AppError(`Você não possui mais ${item.name}.`, 400);
+      const result = await inventoryRepository.openMysteryBox(trainerId, itemId);
+      const amount = result.quantity > 1 ? `${result.quantity}× ` : '';
+      const balance = result.money === undefined
+        ? ''
+        : ` Saldo atualizado: ₽ ${new Intl.NumberFormat('pt-BR').format(result.money)}.`;
+      res.json({
+        message: `Você abriu ${result.box} e encontrou ${amount}${result.reward}!${balance}`,
+        money: result.money,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async sellNuggets(req: Request, res: Response, next: NextFunction) {
+    try {
+      const itemId = Number(req.params.id);
+      const trainerId = req.auth!.trainerId;
+      const item = Number.isInteger(itemId) && itemId > 0 ? await inventoryRepository.findById(itemId) : null;
+      if (!item || item.trainer_id !== trainerId || item.name !== 'Nugget') {
+        throw new AppError('Nugget não encontrado na sua mochila.', 404);
+      }
+      const result = await inventoryRepository.sellNuggets(trainerId, itemId);
+      res.json({
+        message: `${result.quantity} Nugget${result.quantity === 1 ? '' : 's'} vendido${result.quantity === 1 ? '' : 's'} por ₽ ${new Intl.NumberFormat('pt-BR').format(result.total)}.`,
+        money: result.money,
+      });
     } catch (err) {
       next(err);
     }
@@ -335,6 +465,7 @@ export class ResourceController {
       const item = Number.isInteger(itemId) && itemId > 0 ? await inventoryRepository.findById(itemId) : null;
       if (!item || item.trainer_id !== trainerId) throw new AppError('Item não encontrado na sua mochila.', 404);
       if (item.category === 'POKEBALL') throw new AppError('Pokébolas não podem ser seguradas por Pokémon.', 400);
+      if (item.name === 'TM Case') throw new AppError('A TM Case é um estojo da mochila.', 400);
       if (item.quantity <= 0) throw new AppError(`Você não possui mais ${item.name}.`, 400);
 
       const pokemon = await pokemonRepository.findById(pokemonId);
@@ -357,6 +488,23 @@ export class ResourceController {
     }
   }
 
+  async takePokemonHeldItem(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { pokemonId } = inventoryPokemonSchema.parse(req.body ?? {});
+      const trainerId = req.auth!.trainerId;
+      const pokemon = await pokemonRepository.findById(pokemonId);
+      if (!pokemon || pokemon.trainer_id !== trainerId || pokemon.is_in_box) {
+        throw new AppError('Pokémon não encontrado na sua equipe.', 404);
+      }
+      if (!pokemon.held_item) throw new AppError(`${pokemon.nickname} não está segurando nenhum item.`, 409);
+      const item = await inventoryRepository.returnHeldItemToTrainer(pokemon.id, trainerId);
+      if (!item) throw new AppError('O item segurado mudou. Atualize a tela e tente novamente.', 409);
+      res.json({ message: `${item.name} voltou para a mochila.` });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async trashInventoryItem(req: Request, res: Response, next: NextFunction) {
     try {
       const itemId = Number(req.params.id);
@@ -366,6 +514,7 @@ export class ResourceController {
       const item = await inventoryRepository.findById(itemId);
       if (!item || item.trainer_id !== trainerId) throw new AppError('Item não encontrado na sua mochila.', 404);
       if (quantity > item.quantity) throw new AppError('A quantidade escolhida não está mais disponível.', 409);
+      if (item.name === 'TM Case') throw new AppError('A TM Case não pode ser descartada.', 400);
       const discarded = await inventoryRepository.discardQuantityByTrainer(itemId, trainerId, quantity);
       if (!discarded) throw new AppError('A quantidade escolhida não está mais disponível. Atualize a mochila.', 409);
       const remaining = item.quantity - quantity;

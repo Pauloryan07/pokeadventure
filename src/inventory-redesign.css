@@ -1106,6 +1106,67 @@ button.storage-box-slot { cursor: pointer; }
   scrollbar-width: thin;
   scrollbar-color: #8c2b30 #1b1717;
 }
+#inventory-screen .inv-content[data-sub="moves"] .moves-held-item-card {
+  margin-top: 12px;
+  padding: 13px 14px;
+  border: 1px solid #663035;
+  border-radius: 5px;
+  background: linear-gradient(145deg, #211a1a, #171515);
+  color: #eee6dc;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-held-item-card > h4 {
+  margin: 0 0 11px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #663035;
+  color: #f4c65f;
+  font: 900 11px 'Courier New', monospace;
+  letter-spacing: .08em;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-held-item-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-held-item-body > img {
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-held-item-info { min-width: 0; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-held-item-info strong {
+  color: #fff8e9;
+  font-size: 14px;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-held-item-info p,
+#inventory-screen .inv-content[data-sub="moves"] .moves-held-item-empty {
+  margin: 5px 0 0;
+  color: #c5bdb4;
+  font-size: 12px;
+  line-height: 1.5;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-held-item-take {
+  width: 100%;
+  min-height: 38px;
+  margin-top: 12px;
+  padding: 7px 10px;
+  border: 1px solid #f2535b;
+  border-radius: 3px;
+  background: #bd2630;
+  box-shadow: 0 3px 0 #651a20;
+  color: #fff4e9;
+  cursor: pointer;
+  font: 900 10px 'Courier New', monospace;
+  letter-spacing: .04em;
+}
+#inventory-screen .inv-content[data-sub="moves"] .moves-held-item-take:hover:not(:disabled) { background: #db303b; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-held-item-take:disabled { cursor: wait; opacity: .72; }
+#inventory-screen .inv-content[data-sub="moves"] .moves-held-item-status {
+  margin: 7px 0 0;
+  color: #ffaaa9;
+  font-size: 11px;
+}
 #inventory-screen .inv-content[data-sub="moves"] .moves-summary-back {
   flex: 0 0 auto;
   width: 100%;
@@ -1774,6 +1835,33 @@ body:has(#inventory-screen:not([hidden])) {
   color: #ffe8e6;
 }
 #inventory-screen .bag-action-feedback.is-error .bag-feedback-icon { background: #b6383e; }
+#inventory-screen .bag-action-feedback.is-box-reward {
+  align-items: center;
+  margin: 0 0 14px;
+  padding: 14px;
+  border: 2px solid #3d8959;
+  border-left: 7px solid #23854d;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #e8f7ed, #f5fbf5);
+  box-shadow: 0 3px 12px #244e3026;
+  color: #173b27;
+  font-size: 13px;
+}
+#inventory-screen .bag-action-feedback.is-box-reward .bag-feedback-icon {
+  flex-basis: 32px;
+  width: 32px;
+  height: 32px;
+  background: #23854d;
+  font-size: 18px;
+}
+#inventory-screen .bag-box-result-copy { display: grid; gap: 4px; min-width: 0; }
+#inventory-screen .bag-box-result-copy strong {
+  margin: 0;
+  color: #17683b;
+  font-size: 11px;
+  letter-spacing: .06em;
+}
+#inventory-screen .bag-box-result-copy > span { overflow-wrap: anywhere; }
 
 @media (max-width: 520px) {
   #inventory-screen .inv-panel {
@@ -2246,6 +2334,10 @@ body:has(#inventory-screen:not([hidden])) {
 #game .pookpe-detail-price { margin: 14px 0; color: #26323e; font: 900 20px 'Courier New', monospace; }
 #game .pookpe-detail .bag-action-button { width: 100%; min-height: 42px; border: 1px solid #9e3036; border-radius: 4px; background: #b6383e; box-shadow: 0 3px 0 #753034; color: #fff; cursor: pointer; font: 900 11px 'Montserrat', system-ui, -apple-system, sans-serif; letter-spacing: .06em; }
 #game .pookpe-detail .bag-action-button:hover, #game .pookpe-detail .bag-action-button:focus-visible { background: #cc454b; outline: 2px solid #d6bd70; outline-offset: 2px; }
+#game .pokeimoveis-screen .pokeimoveis-sell-house { width: 100%; min-height: 42px; margin-top: 11px; border: 1px solid #8b6630; border-radius: 4px; background: #f1e3c5; box-shadow: 0 3px 0 #8d7046; color: #46351e; cursor: pointer; font: 900 11px 'Montserrat', system-ui, -apple-system, sans-serif; letter-spacing: .05em; }
+#game .pokeimoveis-screen .pokeimoveis-sell-house:hover, #game .pokeimoveis-screen .pokeimoveis-sell-house:focus-visible { background: #fff0cc; outline: 2px solid #d6bd70; outline-offset: 2px; }
+#game .pokeimoveis-screen .pokeimoveis-sell-house:disabled { cursor: wait; opacity: .68; }
+#game .pokeimoveis-screen .pokeimoveis-sale-note { margin: 10px 0 0; color: #61717f; font: 700 10px/1.45 'Montserrat', system-ui, -apple-system, sans-serif; }
 #game .pookpe-empty-state { display: grid; gap: 7px; grid-column: 1 / -1; padding: 24px 14px; border: 1px dashed #aab8c4; border-radius: 6px; background: rgba(250, 252, 254, .68); color: #61717f; text-align: center; }
 #game .pookpe-empty-state strong { color: #354b5d; font: 800 13px 'Montserrat', system-ui, -apple-system, sans-serif; }
 #game .pookpe-empty-state span { font: 700 11px/1.45 'Montserrat', system-ui, -apple-system, sans-serif; }
@@ -2710,6 +2802,9 @@ body:has(#inventory-screen:not([hidden])) {
 #game .pokemart-buy { width: 100%; min-height: 44px; border: 1px solid #126b91; border-radius: 5px; background: #167fa8; box-shadow: 0 3px 0 #0d5271; color: #fff; cursor: pointer; font: 900 11px 'Montserrat', system-ui, -apple-system, sans-serif; letter-spacing: .06em; }
 #game .pokemart-buy:hover:not(:disabled), #game .pokemart-buy:focus-visible { background: #1995c2; outline: 2px solid #1685b433; }
 #game .pokemart-buy:disabled { opacity: .55; cursor: not-allowed; }
+#game .pokemart-nugget-sale { display: grid; gap: 6px; margin-top: 14px; padding: 10px; border: 1px solid #c5a55f; border-radius: 7px; background: #fff8e8; color: #34495d; }
+#game .pokemart-nugget-sale strong { font: 900 11px 'Montserrat', system-ui, -apple-system, sans-serif; }
+#game .pokemart-nugget-sale span { color: #536a7b; font: 700 11px 'Montserrat', system-ui, -apple-system, sans-serif; }
 #game .pokemart-hint { margin-top: 10px; color: #647787; font: 700 10px/1.4 'Montserrat', system-ui, -apple-system, sans-serif; }
 #game .pokemart-empty { grid-column: 1 / -1; padding: 22px; color: #566c7c; text-align: center; font: 700 12px 'Montserrat', system-ui, -apple-system, sans-serif; }
 #game .pokemart-close { border-color: #7892a9; color: #173e5b; }
@@ -3634,9 +3729,11 @@ body:has(#inventory-screen:not([hidden])) {
 }
 #game .auth-modal {
   position: relative;
+  box-sizing: border-box;
   width: min(94%, 840px);
   max-height: 92%;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: clamp(20px, 3vw, 34px) clamp(22px, 3.4vw, 40px) 22px;
   border: 1px solid #96773f;
   border-radius: 12px;

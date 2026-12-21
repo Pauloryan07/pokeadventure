@@ -7,6 +7,7 @@ housingRouter.use(requireAuth);
 housingRouter.get('/status', (req, res, next) => housingController.status(req, res, next));
 housingRouter.get('/owned', (req, res, next) => housingController.owned(req, res, next));
 housingRouter.post('/buy', (req, res, next) => housingController.buy(req, res, next));
+housingRouter.post('/sell', (req, res, next) => housingController.sell(req, res, next));
 housingRouter.patch('/interior', (req, res, next) => housingController.customize(req, res, next));
 housingRouter.get('/catalog', (req, res) => housingController.catalog(req, res));
 housingRouter.patch('/name', (req, res, next) => housingController.rename(req, res, next));

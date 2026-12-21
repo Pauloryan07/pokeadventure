@@ -60,6 +60,7 @@ export interface PlayerPokemon {
   box_number: number;
   box_position: number;
   held_item: string | null;
+  held_item_description?: string | null;
   species: PokemonSpecies;
 }
 

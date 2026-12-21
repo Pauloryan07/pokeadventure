@@ -27,6 +27,7 @@ const HOUSE_LOCATIONS: Record<string, { title: string; price: number }> = {
   lilycove: { title: 'Lilycove City', price: 30000 },
   mossdeep: { title: 'Mossdeep City', price: 30000 },
 };
+const HOUSE_BUYBACK_PRICE = 20_000;
 
 function readProperty(propertyId: string) {
   const [location, footprint] = propertyId.split(':');
@@ -233,6 +234,19 @@ export class HousingService {
       return { house: toPublic(house), message: `Casa comprada por ₽ ${new Intl.NumberFormat('pt-BR').format(property.price)}.` };
     } catch (error) {
       throw new AppError(error instanceof Error ? error.message : 'Não foi possível comprar esta casa.', 409);
+    }
+  }
+
+  async sell(trainerId: number, propertyId: string) {
+    readProperty(propertyId);
+    try {
+      const { money, chestItemsReturned } = await housingRepository.sellOwned(propertyId, trainerId, HOUSE_BUYBACK_PRICE);
+      return {
+        money,
+        message: `Casa vendida por ₽ ${new Intl.NumberFormat('pt-BR').format(HOUSE_BUYBACK_PRICE)}.${chestItemsReturned ? ` ${chestItemsReturned} item(ns) dos baús voltaram à mochila.` : ''}`,
+      };
+    } catch (error) {
+      throw new AppError(error instanceof Error ? error.message : 'Não foi possível vender esta casa.', 409);
     }
   }
 

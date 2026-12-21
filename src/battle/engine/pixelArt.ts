@@ -339,6 +339,7 @@ export class PixelArtAssets {
   private yumiTrainerSheet: DrawableImage | null = null;
   private leeTrainerSheet: DrawableImage | null = null;
   private magnusTrainerSheet: DrawableImage | null = null;
+  private drZeroTrainerSheet: DrawableImage | null = null;
   private trainerLoadPromise: Promise<void> | null = null;
 
   private directionalCache = new Map<number, DirectionalPokemonPack>();
@@ -367,6 +368,7 @@ export class PixelArtAssets {
           this.preloadYumiTrainerSheet(),
           this.preloadLeeTrainerSheet(),
           this.preloadMagnusTrainerSheet(),
+          this.preloadDrZeroTrainerSheet(),
         ]);
         const activeCharacter = loadTrainer()?.character;
         if (activeCharacter) {
@@ -577,6 +579,17 @@ export class PixelArtAssets {
       void this.preloadMagnusTrainerSheet();
     }
     return this.magnusTrainerSheet;
+  }
+
+  public async preloadDrZeroTrainerSheet(): Promise<void> {
+    if (this.drZeroTrainerSheet) return;
+    try {
+      this.drZeroTrainerSheet = await loadDecodedImage('/assets/characters/dr-zero-battle.png', false);
+    } catch { /* usa o retrato padrão se a imagem não carregar */ }
+  }
+
+  public getDrZeroTrainerSheet(): DrawableImage | null {
+    return this.drZeroTrainerSheet;
   }
 
   public getPlayerTrainerSheet(characterId?: string): DrawableImage | null {

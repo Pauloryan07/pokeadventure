@@ -2,10 +2,17 @@ import Phaser from 'phaser';
 
 export const LAB_GRID = { width: 12, height: 11 };
 export const LAB_CARLOS_POS = { x: 5, y: 3 };
+export const SLATEPORT_LAB_CHIEF_POS = { x: 5, y: 4 };
+export const SLATEPORT_LAB_SCIENTIST_POSITIONS = [
+  { x: 3, y: 4 },
+  { x: 8, y: 4 },
+  { x: 5, y: 7 },
+] as const;
 export const LAB_TABLE_TILES = { xMin: 7, xMax: 9, y: 3 };
 export const LAB_EXIT_TILES = { xMin: 5, xMax: 6, y: 10 };
 
-export type LabInteractionTarget = 'EXIT' | 'CARLOS' | 'TABLE' | 'MACHINE' | 'PC' | 'BOOKSHELF' | 'NONE';
+export type LabLayout = 'starter' | 'slateport';
+export type LabInteractionTarget = 'EXIT' | 'CARLOS' | 'CHIEF' | 'SCIENTIST' | 'TABLE' | 'MACHINE' | 'PC' | 'BOOKSHELF' | 'NONE';
 
 /**
  * Sprite pixel-art 16×34 (perspectiva top-down 3/4 estilo FireRed/Emerald) do cientista
@@ -155,7 +162,7 @@ export function ensureCarlosTexture(scene: Phaser.Scene): string {
   return key;
 }
 
-export function isLabTileBlocked(x: number, y: number): boolean {
+export function isLabTileBlocked(x: number, y: number, layout: LabLayout = 'starter'): boolean {
   // Fora dos limites da sala
   if (x < 0 || x >= LAB_GRID.width || y < 0 || y >= LAB_GRID.height) return true;
   // Parede superior + bancadas de computadores e estantes do fundo
@@ -164,10 +171,15 @@ export function isLabTileBlocked(x: number, y: number): boolean {
   if (x === 0 && (y === 2 || y === 3)) return true;
   // Máquina de laboratório de Pokébolas (esquerda)
   if ((x === 1 || x === 2) && (y === 3 || y === 4)) return true;
-  // Cientista Carlos Henrique
-  if (x === LAB_CARLOS_POS.x && y === LAB_CARLOS_POS.y) return true;
-  // Mesa das Pokébolas (direita)
-  if (x >= LAB_TABLE_TILES.xMin && x <= LAB_TABLE_TILES.xMax && y === LAB_TABLE_TILES.y) return true;
+  if (layout === 'slateport') {
+    if (x === SLATEPORT_LAB_CHIEF_POS.x && y === SLATEPORT_LAB_CHIEF_POS.y) return true;
+    if (SLATEPORT_LAB_SCIENTIST_POSITIONS.some((scientist) => scientist.x === x && scientist.y === y)) return true;
+  } else {
+    // Cientista Carlos Henrique
+    if (x === LAB_CARLOS_POS.x && y === LAB_CARLOS_POS.y) return true;
+    // Mesa das Pokébolas (direita)
+    if (x >= LAB_TABLE_TILES.xMin && x <= LAB_TABLE_TILES.xMax && y === LAB_TABLE_TILES.y) return true;
+  }
   // Fileiras de estantes no meio-inferior (esquerda e direita, corredor central livre em x=4..7)
   if ((y === 6 || y === 7) && (x <= 3 || x >= 8)) return true;
   // Vasos de plantas nos cantos inferiores
@@ -179,7 +191,8 @@ export function getLabInteractionTarget(
   gridX: number,
   gridY: number,
   facingFrame: number,
-  flipX: boolean
+  flipX: boolean,
+  layout: LabLayout = 'starter'
 ): LabInteractionTarget {
   // Tapete de saída ao sul
   if (gridY >= LAB_EXIT_TILES.y && gridX >= LAB_EXIT_TILES.xMin && gridX <= LAB_EXIT_TILES.xMax) {
@@ -192,16 +205,25 @@ export function getLabInteractionTarget(
   else if (facingFrame === 1) frontY--;
   else frontX += flipX ? 1 : -1;
 
-  // Interação direta com Carlos Henrique (virado para ele ou imediatamente adjacente)
-  const facingCarlos = frontX === LAB_CARLOS_POS.x && frontY === LAB_CARLOS_POS.y;
-  const nearCarlos =
-    Math.abs(gridX - LAB_CARLOS_POS.x) + Math.abs(gridY - LAB_CARLOS_POS.y) === 1;
-  if (facingCarlos) return 'CARLOS';
+  const chief = layout === 'slateport' ? SLATEPORT_LAB_CHIEF_POS : LAB_CARLOS_POS;
+  const facingChief = frontX === chief.x && frontY === chief.y;
+  const nearChief = Math.abs(gridX - chief.x) + Math.abs(gridY - chief.y) === 1;
+  if (facingChief) return layout === 'slateport' ? 'CHIEF' : 'CARLOS';
 
-  // Mesa de escolha das Pokébolas
-  const facingTable =
-    frontY === LAB_TABLE_TILES.y && frontX >= LAB_TABLE_TILES.xMin && frontX <= LAB_TABLE_TILES.xMax;
-  if (facingTable) return 'TABLE';
+  if (layout === 'slateport') {
+    const facingScientist = SLATEPORT_LAB_SCIENTIST_POSITIONS.some((scientist) =>
+      frontX === scientist.x && frontY === scientist.y);
+    const nearScientist = SLATEPORT_LAB_SCIENTIST_POSITIONS.some((scientist) =>
+      Math.abs(gridX - scientist.x) + Math.abs(gridY - scientist.y) === 1);
+    if (facingScientist || nearScientist) return 'SCIENTIST';
+  }
+
+  if (layout === 'starter') {
+    // Mesa de escolha das Pokébolas
+    const facingTable =
+      frontY === LAB_TABLE_TILES.y && frontX >= LAB_TABLE_TILES.xMin && frontX <= LAB_TABLE_TILES.xMax;
+    if (facingTable) return 'TABLE';
+  }
 
   // Máquina de laboratório (esquerda)
   if ((frontX === 1 || frontX === 2) && (frontY === 3 || frontY === 4)) return 'MACHINE';
@@ -217,22 +239,24 @@ export function getLabInteractionTarget(
     return 'BOOKSHELF';
   }
 
-  // Fallback confortável: se estiver encostado em Carlos ou na mesa e apertar Espaço
-  if (nearCarlos) return 'CARLOS';
-  const nearTable =
-    (gridY === LAB_TABLE_TILES.y + 1 || gridY === LAB_TABLE_TILES.y - 1) &&
-    gridX >= LAB_TABLE_TILES.xMin &&
-    gridX <= LAB_TABLE_TILES.xMax;
-  if (nearTable) return 'TABLE';
+  // Fallback confortável: se estiver encostado no cientista e apertar Espaço.
+  if (nearChief) return layout === 'slateport' ? 'CHIEF' : 'CARLOS';
+  if (layout === 'starter') {
+    const nearTable =
+      (gridY === LAB_TABLE_TILES.y + 1 || gridY === LAB_TABLE_TILES.y - 1) &&
+      gridX >= LAB_TABLE_TILES.xMin &&
+      gridX <= LAB_TABLE_TILES.xMax;
+    if (nearTable) return 'TABLE';
+  }
 
   return 'NONE';
 }
 
 export interface LabInteriorHandles {
   room: Phaser.GameObjects.Container;
-  tableBallsLayer: Phaser.GameObjects.Container;
-  carlosBadge: Phaser.GameObjects.Container;
-  tableHint: Phaser.GameObjects.Container;
+  tableBallsLayer?: Phaser.GameObjects.Container;
+  carlosBadge?: Phaser.GameObjects.Container;
+  tableHint?: Phaser.GameObjects.Container;
   updateStarterTakenVisual: (taken: boolean) => void;
 }
 
@@ -302,17 +326,18 @@ function drawPottedPlant(g: Phaser.GameObjects.Graphics, px: number, py: number,
 }
 
 /**
- * Renderiza o Laboratório do cientista Carlos Henrique (baseado na referência anexada):
- * piso diagonal claro, equipamentos/computadores ao fundo, máquina de laboratório à esquerda,
- * mesa de Pokébolas à direita, estantes duplas, vasos de planta e tapete vermelho de saída.
+ * Renderiza o laboratório de Hoenn. O modo inicial mantém Carlos e a mesa de iniciais;
+ * o modo Slateport usa pesquisadores espalhados e o cientista-chefe no centro.
  */
 export function buildLabInterior(
   scene: Phaser.Scene,
   originX: number,
   originY: number,
   tile: number,
-  hasChosenStarter: boolean
+  hasChosenStarter: boolean,
+  layout: LabLayout = 'starter'
 ): LabInteriorHandles {
+  const slateportLayout = layout === 'slateport';
   const room = scene.add.container(0, 0).setDepth(6).setScrollFactor(0);
   const g = scene.add.graphics();
   room.add(g);
@@ -461,11 +486,15 @@ export function buildLabInterior(
   g.fillStyle(0xe55c40).fillEllipse(machCx, machTopY + 20, 44, 24);
   g.fillStyle(0xff8e72).fillEllipse(machCx - 6, machTopY + 16, 20, 9);
 
-  // 6. MESA DE ESCOLHA DAS POKÉBOLAS À DIREITA (x = 7..9, y = 3)
-  const tableX = originX + LAB_TABLE_TILES.xMin * tile - 2;
-  const tableY = originY + LAB_TABLE_TILES.y * tile - 6;
-  const tableW = (LAB_TABLE_TILES.xMax - LAB_TABLE_TILES.xMin + 1) * tile + 4;
-  const tableH = tile + 12;
+  let tableBallsLayer: Phaser.GameObjects.Container | undefined;
+  let tableHint: Phaser.GameObjects.Container | undefined;
+  let paintTableBalls: ((taken: boolean) => void) | undefined;
+  if (!slateportLayout) {
+    // 6. MESA DE ESCOLHA DAS POKÉBOLAS À DIREITA (somente no laboratório inicial)
+    const tableX = originX + LAB_TABLE_TILES.xMin * tile - 2;
+    const tableY = originY + LAB_TABLE_TILES.y * tile - 6;
+    const tableW = (LAB_TABLE_TILES.xMax - LAB_TABLE_TILES.xMin + 1) * tile + 4;
+    const tableH = tile + 12;
   // Sombra da mesa
   g.fillStyle(0x7c8696, 0.35).fillRect(tableX + 5, tableY + tableH - 2, tableW - 4, 10);
   // Pés metálicos da mesa
@@ -481,47 +510,48 @@ export function buildLabInterior(
   g.fillStyle(0xa8b4c4).fillRect(tableX + 3, tableY + tableH - 13, tableW - 6, 7);
 
   // Camada dinâmica das Pokébolas sobre a mesa
-  const tableBallsLayer = scene.add.container(0, 0);
-  const ballsGfx = scene.add.graphics();
-  tableBallsLayer.add(ballsGfx);
-  room.add(tableBallsLayer);
+    tableBallsLayer = scene.add.container(0, 0);
+    const ballsGfx = scene.add.graphics();
+    tableBallsLayer.add(ballsGfx);
+    room.add(tableBallsLayer);
 
-  const paintTableBalls = (taken: boolean) => {
-    ballsGfx.clear();
-    const cy = tableY + 23;
-    const xs = [tableX + 34, tableX + tableW / 2, tableX + tableW - 34];
-    xs.forEach((bx, idx) => {
-      if (taken && idx === 1) {
-        // Espaço vazio onde o jogador pegou seu inicial
-        ballsGfx.fillStyle(0x527a57, 0.7).fillEllipse(bx, cy + 4, 18, 8);
-        return;
-      }
-      ballsGfx.fillStyle(0x476b4c, 0.55).fillEllipse(bx, cy + 9, 20, 7);
-      drawPokeballIcon(ballsGfx, bx, cy, 10);
-    });
-  };
-  paintTableBalls(hasChosenStarter);
+    paintTableBalls = (taken: boolean) => {
+      ballsGfx.clear();
+      const cy = tableY + 23;
+      const xs = [tableX + 34, tableX + tableW / 2, tableX + tableW - 34];
+      xs.forEach((bx, idx) => {
+        if (taken && idx === 1) {
+          // Espaço vazio onde o jogador pegou seu inicial
+          ballsGfx.fillStyle(0x527a57, 0.7).fillEllipse(bx, cy + 4, 18, 8);
+          return;
+        }
+        ballsGfx.fillStyle(0x476b4c, 0.55).fillEllipse(bx, cy + 9, 20, 7);
+        drawPokeballIcon(ballsGfx, bx, cy, 10);
+      });
+    };
+    paintTableBalls(hasChosenStarter);
 
   // Indicador sutil acima da mesa antes da escolha
-  const tableHint = scene.add.container(tableX + tableW / 2, tableY - 16);
-  const hintBg = scene.add.rectangle(0, 0, 120, 20, 0x10264a, 0.92).setStrokeStyle(2, 0xffc626);
-  const hintTxt = scene.add.text(0, 0, 'POKÉBOLAS · ESPAÇO', {
-    fontFamily: 'monospace',
-    fontSize: '9px',
-    fontStyle: 'bold',
-    color: '#ffe57f',
-  }).setOrigin(0.5);
-  tableHint.add([hintBg, hintTxt]);
-  tableHint.setVisible(!hasChosenStarter);
-  room.add(tableHint);
-  scene.tweens.add({
-    targets: tableHint,
-    y: tableY - 22,
-    duration: 720,
-    yoyo: true,
-    repeat: -1,
-    ease: 'Sine.inOut',
-  });
+    tableHint = scene.add.container(tableX + tableW / 2, tableY - 16);
+    const hintBg = scene.add.rectangle(0, 0, 120, 20, 0x10264a, 0.92).setStrokeStyle(2, 0xffc626);
+    const hintTxt = scene.add.text(0, 0, 'POKÉBOLAS · ESPAÇO', {
+      fontFamily: 'monospace',
+      fontSize: '9px',
+      fontStyle: 'bold',
+      color: '#ffe57f',
+    }).setOrigin(0.5);
+    tableHint.add([hintBg, hintTxt]);
+    tableHint.setVisible(!hasChosenStarter);
+    room.add(tableHint);
+    scene.tweens.add({
+      targets: tableHint,
+      y: tableY - 22,
+      duration: 720,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.inOut',
+    });
+  }
 
   // 7. FILEIRAS DE ESTANTES NO MEIO-INFERIOR (y = 6..7, esquerda e direita)
   drawBookshelfUnit(g, originX + 4, originY + tile * 6, tile * 2 - 4, tile * 1.9);
@@ -542,59 +572,124 @@ export function buildLabInterior(
   g.fillStyle(0xc94d42).fillRect(matX, matY, matW, matH);
   g.lineStyle(2, 0xf2d4c2).strokeRect(matX + 3, matY + 3, matW - 6, matH - 6);
 
-  // 10. CIENTISTA CARLOS HENRIQUE (x = 5, y = 3)
-  const carlosKey = ensureCarlosTexture(scene);
-  const carlosX = originX + LAB_CARLOS_POS.x * tile + tile / 2;
-  const carlosY = originY + (LAB_CARLOS_POS.y + 1) * tile;
+  let carlosBadge: Phaser.GameObjects.Container | undefined;
+  if (slateportLayout) {
+    // Keep the NPCs on the scene display list instead of inside the room
+    // container, so their world depth can sort correctly against the player.
+    const scientistActors: Phaser.GameObjects.Container[] = [];
+    room.once('destroy', () => scientistActors.forEach((actor) => actor.destroy()));
+    // Cientistas de pesquisa espalhados pela sala, sem a mesa de iniciais.
+    const researchers = [
+      { ...SLATEPORT_LAB_SCIENTIST_POSITIONS[0], texture: 'slateport-scientist', flipX: false },
+      { ...SLATEPORT_LAB_SCIENTIST_POSITIONS[1], texture: 'slateport-tm-case-scientist', flipX: true },
+      { ...SLATEPORT_LAB_SCIENTIST_POSITIONS[2], texture: 'slateport-boxstore-scientist', flipX: false },
+    ];
+    for (const researcher of researchers) {
+      if (!scene.textures.exists(researcher.texture)) continue;
+      const footX = originX + researcher.x * tile + tile / 2;
+      const footY = originY + (researcher.y + 1) * tile;
+      const spriteFootY = footY;
+      const spriteWidth = tile * 2.3;
+      const spriteHeight = tile * 2.2;
+      const depth = 7 + researcher.y / 100;
+      const actor = scene.add.container(0, 0).setDepth(depth).setScrollFactor(0);
+      const shadow = scene.add.ellipse(footX, spriteFootY - 3, tile * 1.05, tile * 0.28, 0x263442, 0.38);
+      const sprite = scene.add.image(footX, spriteFootY, researcher.texture)
+        .setDisplaySize(spriteWidth, spriteHeight)
+        .setOrigin(0.5, 0.8)
+        .setFlipX(researcher.flipX);
+      const tag = scene.add.text(footX, spriteFootY - spriteHeight * 0.65 - 4, 'Cientista', {
+        fontFamily: "'Montserrat', system-ui, -apple-system, sans-serif",
+        fontSize: '9px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        backgroundColor: '#111714',
+        padding: { x: 5, y: 3 },
+        align: 'center',
+        shadow: { offsetX: 1, offsetY: 1, color: '#000000', blur: 0, fill: true },
+      }).setOrigin(0.5, 1);
+      actor.add([shadow.setDepth(-0.01), sprite, tag.setDepth(0.02)]);
+      scientistActors.push(actor);
+    }
 
-  const carlosShadow = scene.add.ellipse(carlosX, carlosY - 6, 30, 10, 0x263442, 0.35);
-  const carlosTex = scene.textures.get(carlosKey).getSourceImage() as HTMLCanvasElement;
-  const carlosH = Math.round(tile * 1.45);
-  const carlosW = carlosTex.height > 0 ? Math.round(carlosH * (carlosTex.width / carlosTex.height)) : Math.round(tile * 1.15);
-  const carlosSprite = scene.add.image(carlosX, carlosY, carlosKey)
-    .setDisplaySize(carlosW, carlosH)
-    .setOrigin(0.5, 1);
-  const carlosNameTag = scene.add.text(carlosX, carlosY - carlosH - 5, 'Professor Carlos', {
-    fontFamily: "'Montserrat', system-ui, -apple-system, sans-serif",
-    fontSize: '10px',
-    fontStyle: 'bold',
-    color: '#ffffff',
-    backgroundColor: '#111714',
-    padding: { x: 5, y: 3 },
-    align: 'center',
-    shadow: { offsetX: 1, offsetY: 1, color: '#000000', blur: 0, fill: true },
-  }).setOrigin(0.5, 1);
-  room.add([carlosShadow, carlosSprite, carlosNameTag]);
+    const chiefKey = scene.textures.exists('slateport-chief-scientist')
+      ? 'slateport-chief-scientist'
+      : ensureCarlosTexture(scene);
+    const chiefX = originX + SLATEPORT_LAB_CHIEF_POS.x * tile + tile / 2;
+    const chiefY = originY + (SLATEPORT_LAB_CHIEF_POS.y + 1) * tile;
+    const chiefH = Math.round(tile * 1.5);
+    const chiefDepth = 7 + SLATEPORT_LAB_CHIEF_POS.y / 100;
+    const chiefActor = scene.add.container(0, 0).setDepth(chiefDepth).setScrollFactor(0);
+    const chiefSprite = scene.add.image(chiefX, chiefY, chiefKey)
+      .setDisplaySize(Math.round(chiefH * 0.647), chiefH)
+      .setOrigin(0.5, 1);
+    const chiefShadow = scene.add.ellipse(chiefX, chiefY - 4, tile * 0.7, tile * 0.22, 0x263442, 0.38);
+    const chiefTag = scene.add.text(chiefX, chiefY - chiefH - 5, 'Cientista-chefe', {
+      fontFamily: "'Montserrat', system-ui, -apple-system, sans-serif",
+      fontSize: '10px',
+      fontStyle: 'bold',
+      color: '#ffffff',
+      backgroundColor: '#111714',
+      padding: { x: 5, y: 3 },
+      align: 'center',
+      shadow: { offsetX: 1, offsetY: 1, color: '#000000', blur: 0, fill: true },
+    }).setOrigin(0.5, 1);
+    chiefActor.add([chiefShadow.setDepth(-0.01), chiefSprite, chiefTag.setDepth(0.02)]);
+    scientistActors.push(chiefActor);
+  } else {
+    // Carlos e o indicador de iniciais ficam somente no laboratório inicial.
+    const carlosKey = ensureCarlosTexture(scene);
+    const carlosX = originX + LAB_CARLOS_POS.x * tile + tile / 2;
+    const carlosY = originY + (LAB_CARLOS_POS.y + 1) * tile;
+    const carlosShadow = scene.add.ellipse(carlosX, carlosY - 6, 30, 10, 0x263442, 0.35);
+    const carlosTex = scene.textures.get(carlosKey).getSourceImage() as HTMLCanvasElement;
+    const carlosH = Math.round(tile * 1.45);
+    const carlosW = carlosTex.height > 0 ? Math.round(carlosH * (carlosTex.width / carlosTex.height)) : Math.round(tile * 1.15);
+    const carlosSprite = scene.add.image(carlosX, carlosY, carlosKey)
+      .setDisplaySize(carlosW, carlosH)
+      .setOrigin(0.5, 1);
+    const carlosNameTag = scene.add.text(carlosX, carlosY - carlosH - 5, 'Professor Carlos', {
+      fontFamily: "'Montserrat', system-ui, -apple-system, sans-serif",
+      fontSize: '10px',
+      fontStyle: 'bold',
+      color: '#ffffff',
+      backgroundColor: '#111714',
+      padding: { x: 5, y: 3 },
+      align: 'center',
+      shadow: { offsetX: 1, offsetY: 1, color: '#000000', blur: 0, fill: true },
+    }).setOrigin(0.5, 1);
+    room.add([carlosShadow, carlosSprite, carlosNameTag]);
 
-  scene.tweens.add({
-    targets: carlosSprite,
-    scaleY: carlosSprite.scaleY * 1.025,
-    duration: 950,
-    yoyo: true,
-    repeat: -1,
-    ease: 'Sine.inOut',
-  });
+    scene.tweens.add({
+      targets: carlosSprite,
+      scaleY: carlosSprite.scaleY * 1.025,
+      duration: 950,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.inOut',
+    });
 
-  // Balão "!" sobre o cientista enquanto o jogador ainda não escolheu o inicial
-  const carlosBadge = scene.add.container(carlosX, carlosY - tile * 2.2 - 8);
-  const badgeCircle = scene.add.circle(0, 0, 11, 0xffc626, 0.96).setStrokeStyle(2, 0x091832);
-  const badgeExcl = scene.add.text(0, 0, '!', {
-    fontFamily: 'monospace',
-    fontSize: '14px',
-    fontStyle: 'bold',
-    color: '#091832',
-  }).setOrigin(0.5);
-  carlosBadge.add([badgeCircle, badgeExcl]);
-  carlosBadge.setVisible(!hasChosenStarter);
-  room.add(carlosBadge);
-  scene.tweens.add({
-    targets: carlosBadge,
-    y: carlosY - tile * 2.2 - 14,
-    duration: 650,
-    yoyo: true,
-    repeat: -1,
-    ease: 'Sine.inOut',
-  });
+    // Balão "!" sobre Carlos enquanto o jogador ainda não escolheu o inicial.
+    carlosBadge = scene.add.container(carlosX, carlosY - tile * 2.2 - 8);
+    const badgeCircle = scene.add.circle(0, 0, 11, 0xffc626, 0.96).setStrokeStyle(2, 0x091832);
+    const badgeExcl = scene.add.text(0, 0, '!', {
+      fontFamily: 'monospace',
+      fontSize: '14px',
+      fontStyle: 'bold',
+      color: '#091832',
+    }).setOrigin(0.5);
+    carlosBadge.add([badgeCircle, badgeExcl]);
+    carlosBadge.setVisible(!hasChosenStarter);
+    room.add(carlosBadge);
+    scene.tweens.add({
+      targets: carlosBadge,
+      y: carlosY - tile * 2.2 - 14,
+      duration: 650,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.inOut',
+    });
+  }
 
   return {
     room,
@@ -602,9 +697,9 @@ export function buildLabInterior(
     carlosBadge,
     tableHint,
     updateStarterTakenVisual: (taken: boolean) => {
-      paintTableBalls(taken);
-      carlosBadge.setVisible(!taken);
-      tableHint.setVisible(!taken);
+      paintTableBalls?.(taken);
+      carlosBadge?.setVisible(!taken);
+      tableHint?.setVisible(!taken);
     },
   };
 }

@@ -49,6 +49,7 @@ export type InventoryViewContext = {
   teamReorderNotice: string;
   onCloseInventory(): void;
   onUseBagItem(itemId: number, pokemonId: number): Promise<string>;
+  onOpenBox(itemId: number): Promise<string>;
   onUseRepelItem(itemId: number): Promise<string>;
   onUseNavDex(): void;
   onGiveBagItem(itemId: number, pokemonId: number): Promise<string>;
@@ -559,6 +560,30 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
   });
 
   const detail = el('div', 'bag-detail');
+  if (bagFeedback) {
+    const isBoxReward = !bagFeedbackIsError && /^Você abriu\s/i.test(bagFeedback);
+    if (isBoxReward) {
+      const feedback = el('div', 'bag-action-feedback is-box-reward');
+      feedback.setAttribute('role', 'status');
+      feedback.setAttribute('aria-live', 'polite');
+      const copy = el('span', 'bag-box-result-copy');
+      copy.append(
+        el('strong', '', 'BOX ABERTA · PRÊMIO RECEBIDO'),
+        el('span', '', bagFeedback),
+      );
+      feedback.append(el('span', 'bag-feedback-icon', '✓'), copy);
+      detail.append(feedback);
+    } else {
+      const feedback = el('p', `bag-action-feedback ${bagFeedbackIsError ? 'is-error' : 'is-success'}`, '');
+      feedback.setAttribute('role', bagFeedbackIsError ? 'alert' : 'status');
+      feedback.setAttribute('aria-live', bagFeedbackIsError ? 'assertive' : 'polite');
+      feedback.append(
+        el('span', 'bag-feedback-icon', bagFeedbackIsError ? '!' : '✓'),
+        document.createTextNode(bagFeedback),
+      );
+      detail.append(feedback);
+    }
+  }
   const chosen = pocketItems[bagItemIndex];
   if (chosen) {
     const chosenTmMove = (pocket.id === 'tmhm' || /^(?:TM|HM)\b/i.test(chosen.name)) ? findMoveByTmName(chosen.name) : undefined;
@@ -571,14 +596,27 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
     const isRepel = chosen.category === 'STATUS' && normalizedItemName.includes('repel');
     const isPollutionMask = normalizedItemName.includes('mascara de poluicao');
     const isNavDex = normalizedItemName.replace(/[^a-z]/g, '') === 'navdex';
+    const isTmCase = normalizedItemName === 'tm case';
     const isRevive = chosen.category === 'STATUS' && normalizedItemName.includes('reviv');
+    const isBox = /^box (normal|rara|epica)$/.test(normalizedItemName);
+    const isRareCandy = normalizedItemName.includes('doce raro');
+    const isEvolutionStone = chosen.category === 'STATUS' && normalizedItemName.startsWith('pedra ');
+    const isNugget = normalizedItemName === 'nugget';
     const canUse = chosen.quantity > 0 && (
       (chosen.category === 'POTION' && ctx.team.some((pokemon) => pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp))
       || (isRevive && ctx.team.some((pokemon) => pokemon.current_hp <= 0))
+      || (isRareCandy && ctx.team.some((pokemon) => pokemon.level < 100))
+      || (isEvolutionStone && ctx.team.length > 0)
       || isRepel || isPollutionMask || isNavDex
     );
     const eligiblePokemon = ctx.team.filter((pokemon) => bagActionMode === 'use'
-      ? isRevive ? pokemon.current_hp <= 0 : pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp
+      ? isRevive
+        ? pokemon.current_hp <= 0
+        : isRareCandy
+          ? pokemon.level < 100
+          : isEvolutionStone
+            ? true
+            : pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp
       : bagActionMode === 'teach' && chosenTmMove
         ? canPokemonLearnTmMove(pokemon.species.pokedex_number, pokemon.species.type_primary, pokemon.species.type_secondary, chosenTmMove)
         : !pokemon.held_item);
@@ -661,7 +699,7 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
           withFallback(sprite, pokemon.species.sprite_icon_url || pokemon.species.sprite_front_url),
           el('span', '', pokemon.nickname),
           el('small', '', bagActionMode === 'use'
-            ? `HP ${pokemon.current_hp}/${pokemon.max_hp}`
+            ? isRareCandy ? `Nv. ${pokemon.level}/100` : `HP ${pokemon.current_hp}/${pokemon.max_hp}`
             : `Nv. ${pokemon.level}`),
         );
         target.addEventListener('click', () => {
@@ -675,10 +713,10 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
             ? ctx.onUseBagItem(chosen.id, pokemon.id)
             : ctx.onGiveBagItem(chosen.id, pokemon.id);
           void task.then((message) => { bagFeedback = message; bagFeedbackIsError = false; rerender(); })
-            .catch((error: unknown) => {
-              bagFeedback = error instanceof Error ? error.message : 'Não foi possível concluir a ação.';
-              bagFeedbackIsError = true;
-              bagActionMode = action;
+            .catch(() => {
+              bagFeedback = '';
+              bagFeedbackIsError = false;
+              bagActionMode = null;
               rerender();
             });
         });
@@ -695,7 +733,24 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
       detail.append(cancel);
     } else {
       const actions = el('div', 'bag-actions');
-      if (canUse && isNavDex) {
+      if (isBox && chosen.quantity > 0) {
+        const open = button('bag-action-button is-primary', 'ABRIR');
+        open.addEventListener('click', () => {
+          ctx.onClick();
+          open.disabled = true;
+          open.textContent = 'ABRINDO...';
+          void ctx.onOpenBox(chosen.id).then((message) => {
+            bagFeedback = message;
+            bagFeedbackIsError = false;
+            rerender();
+          }).catch((error: unknown) => {
+            bagFeedback = error instanceof Error ? error.message : 'Não foi possível abrir a Box.';
+            bagFeedbackIsError = true;
+            rerender();
+          });
+        });
+        actions.append(open);
+      } else if (canUse && isNavDex) {
         const use = button('bag-action-button is-primary', 'USAR');
         use.addEventListener('click', () => {
           ctx.onClick();
@@ -724,7 +779,8 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
         use.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'use'; rerender(); });
         actions.append(use);
       }
-      if (pocket.id !== 'tmhm' && chosen.category !== 'POKEBALL' && !isRepel && !isPollutionMask && !isNavDex && !isRevive && chosen.quantity > 0) {
+      if (pocket.id !== 'tmhm' && chosen.category !== 'POKEBALL' && !isRepel && !isPollutionMask
+        && !isNavDex && !isTmCase && !isRevive && !isBox && !isRareCandy && !isEvolutionStone && !isNugget && chosen.quantity > 0) {
         const give = button('bag-action-button', 'DAR');
         give.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'give'; rerender(); });
         actions.append(give);
@@ -744,18 +800,10 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
         bagFeedbackIsError = false;
         rerender();
       });
-      actions.append(trash);
+      if (!isTmCase) actions.append(trash);
       detail.append(actions);
     }
   } else detail.append(el('p', '', 'Selecione um bolso para ver seus itens.'));
-  if (bagFeedback) {
-    const feedback = el('p', `bag-action-feedback ${bagFeedbackIsError ? 'is-error' : 'is-success'}`);
-    feedback.setAttribute('role', 'status');
-    feedback.setAttribute('aria-live', 'polite');
-    feedback.append(el('span', 'bag-feedback-icon', bagFeedbackIsError ? '!' : '✓'), el('span', '', bagFeedback));
-    detail.append(feedback);
-  }
-
   root.append(top, grid, detail);
   const discardModal = buildBagDiscardModal(ctx);
   if (discardModal) {

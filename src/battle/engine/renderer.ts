@@ -345,10 +345,13 @@ export class ArenaRenderer {
     const isYumi = side === 'OPPONENT' && trainerKey === 'yumi-petalburg-gym';
     const isLee = side === 'OPPONENT' && trainerKey === 'lee-rustboro-gym';
     const isMagnus = side === 'OPPONENT' && trainerKey === 'magnus-dewford-gym';
+    const isDrZero = side === 'OPPONENT' && trainerKey === 'dr-zero-slateport';
     const sheet =
       side === 'PLAYER'
         ? this.pixelAssets.getPlayerTrainerSheet(playerCharacterId)
-        : isMagnus
+        : isDrZero
+          ? this.pixelAssets.getDrZeroTrainerSheet() ?? this.pixelAssets.getRivalTrainerSheet()
+          : isMagnus
           ? this.pixelAssets.getMagnusTrainerSheet() ?? this.pixelAssets.getRivalTrainerSheet()
           : isYumi
             ? this.pixelAssets.getYumiTrainerSheet() ?? this.pixelAssets.getRivalTrainerSheet()
@@ -377,6 +380,16 @@ export class ArenaRenderer {
     }
 
     const drawH = 56;
+    if (isDrZero && sheet === this.pixelAssets.getDrZeroTrainerSheet()) {
+      const drawW = Math.round(drawH * sheet.width / sheet.height);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(x + rx, y + 6 + ry);
+      ctx.scale((isLeftSide ? -1 : 1) * scaleX, scaleY);
+      ctx.drawImage(sheet, 0, 0, sheet.width, sheet.height, -drawW / 2, -drawH, drawW, drawH);
+      ctx.restore();
+      return;
+    }
     if (isYumi && sheet === this.pixelAssets.getYumiTrainerSheet()) {
       const sw = sheet.width;
       const sh = sheet.height;

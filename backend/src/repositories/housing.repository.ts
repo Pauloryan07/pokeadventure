@@ -80,6 +80,66 @@ export class HousingRepository {
     return this.findStatus(input.propertyId);
   }
 
+  async sellOwned(propertyId: string, trainerId: number, salePrice: number): Promise<{ money: number; chestItemsReturned: number }> {
+    return withTransaction(async (tx) => {
+      const house = await tx.queryOne<{ property_id: string }>(
+        'SELECT property_id FROM trainer_houses WHERE property_id = ? AND owner_trainer_id = ?',
+        [propertyId, trainerId],
+      );
+      if (!house) throw new Error('Você não é o proprietário desta casa.');
+
+      const activeBreeding = await tx.queryOne<{ machine_id: string }>(
+        'SELECT machine_id FROM trainer_house_breedings WHERE property_id = ? LIMIT 1', [propertyId],
+      );
+      if (activeBreeding) throw new Error('Retire o ovo da máquina de breeding antes de vender esta casa.');
+
+      const storedItems = await tx.queryAll<Pick<HouseChestItemRow, 'name' | 'category' | 'effect_value' | 'quantity' | 'description'>>(
+        `SELECT i.name, i.category, i.effect_value, i.quantity, i.description
+         FROM trainer_house_chest_items i
+         JOIN trainer_house_furniture f ON f.id = i.furniture_id
+         WHERE f.property_id = ?`,
+        [propertyId],
+      );
+      for (const item of storedItems) {
+        await tx.execute(
+          `INSERT INTO inventory_items (trainer_id, name, category, effect_value, quantity, description)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(trainer_id, name) DO UPDATE SET
+             category = excluded.category,
+             effect_value = excluded.effect_value,
+             quantity = inventory_items.quantity + excluded.quantity,
+             description = excluded.description,
+             updated_at = CURRENT_TIMESTAMP`,
+          [trainerId, item.name, item.category, item.effect_value, item.quantity, item.description],
+        );
+      }
+
+      const credited = await tx.execute(
+        `UPDATE game_accounts SET money = money + ?, updated_at = CURRENT_TIMESTAMP
+         WHERE trainer_id = ?`,
+        [salePrice, trainerId],
+      );
+      if (credited.changes !== 1) throw new Error('Não foi possível creditar o valor da venda.');
+
+      // Removing the owned property also closes any listing and removes its
+      // furnishings and visitor access through the existing foreign keys.
+      const removed = await tx.execute(
+        'DELETE FROM trainer_houses WHERE property_id = ? AND owner_trainer_id = ?',
+        [propertyId, trainerId],
+      );
+      if (removed.changes !== 1) throw new Error('A propriedade mudou. Atualize suas casas e tente novamente.');
+
+      const account = await tx.queryOne<{ money: number }>(
+        'SELECT money FROM game_accounts WHERE trainer_id = ?', [trainerId],
+      );
+      if (!account) throw new Error('Não foi possível consultar o saldo atualizado.');
+      return {
+        money: Number(account.money),
+        chestItemsReturned: storedItems.reduce((total, item) => total + Number(item.quantity), 0),
+      };
+    });
+  }
+
   async updateInterior(propertyId: string, trainerId: number, style: HouseStyle): Promise<void> {
     const updated = await execute(
       `UPDATE trainer_houses SET interior_style = ?, updated_at = CURRENT_TIMESTAMP

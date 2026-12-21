@@ -32,6 +32,13 @@ export class HousingController {
     } catch (error) { next(error); }
   }
 
+  async sell(req: Request, res: Response, next: NextFunction) {
+    try {
+      const input = z.object({ propertyId: propertyIdSchema }).parse(req.body ?? {});
+      res.json(await housingService.sell(req.auth!.trainerId, input.propertyId));
+    } catch (error) { next(error); }
+  }
+
   async customize(req: Request, res: Response, next: NextFunction) {
     try {
       const input = z.object({

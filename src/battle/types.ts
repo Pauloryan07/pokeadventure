@@ -58,6 +58,7 @@ export interface PlayerPokemon {
   is_active: boolean;
   slot_position: number;
   held_item?: string | null;
+  held_item_description?: string | null;
   is_in_box?: boolean;
   box_number?: number;
   box_position?: number;

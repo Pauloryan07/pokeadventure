@@ -49,6 +49,7 @@ const TRAINER_NPC_KEYS = new Set([
   'yumi-petalburg-gym',
   'lee-rustboro-gym',
   'magnus-dewford-gym',
+  'dr-zero-slateport',
 ]);
 const TRAINER_PAYOUT_BASE = 120;
 const TRAINER_PAYOUT_PER_LEVEL = 5;
@@ -217,6 +218,15 @@ export class BattleService {
         if (budew) customRoster.push({ species: budew, level: 14 });
         if (bounsweet) customRoster.push({ species: bounsweet, level: 17 });
         if (grovyle) customRoster.push({ species: grovyle, level: 24 });
+      } else if (trainerKey === 'dr-zero-slateport') {
+        const [magnezone, gligar, pawniard] = await Promise.all([
+          pokeApiService.ensureSpecies({ pokedexNumber: 462, name: 'Magnezone' }),
+          pokeApiService.ensureSpecies({ pokedexNumber: 207, name: 'Gligar' }),
+          pokeApiService.ensureSpecies({ pokedexNumber: 624, name: 'Pawniard' }),
+        ]);
+        if (magnezone) customRoster.push({ species: magnezone, level: 28 });
+        if (gligar) customRoster.push({ species: gligar, level: 22 });
+        if (pawniard) customRoster.push({ species: pawniard, level: 19 });
       } else if (trainerKey === 'magnus-dewford-gym') {
         const lairon = await pokeApiService.ensureSpecies({ pokedexNumber: 305, name: 'Lairon' });
         const magneton = await pokeApiService.ensureSpecies({ pokedexNumber: 82, name: 'Magneton' });
@@ -372,6 +382,10 @@ export class BattleService {
     if (!activePlayer || !activeOpponent) {
       throw new AppError('Estado inválido da batalha: Pokémon ativo ausente.', 500);
     }
+    const battleSpeed = (pokemon: PlayerPokemon) => {
+      const base = Math.max(1, pokemon.speed);
+      return pokemon.held_item === 'Amuleto de Agilidade' ? Math.floor(base * 1.2) : base;
+    };
 
     const turnNumber = battle.current_turn;
     const events: TurnEvent[] = [];
@@ -618,9 +632,9 @@ export class BattleService {
         });
       } else {
         const escapeChance =
-          activePlayer.speed >= activeOpponent.speed
+          battleSpeed(activePlayer) >= battleSpeed(activeOpponent)
             ? 1
-            : Math.min(0.95, 0.5 + (activePlayer.speed / Math.max(1, activeOpponent.speed)) * 0.4);
+            : Math.min(0.95, 0.5 + (battleSpeed(activePlayer) / battleSpeed(activeOpponent)) * 0.4);
 
         if (Math.random() <= escapeChance) {
           await battleRepository.updateState(battle.id, { status: 'ESCAPED' });
@@ -812,9 +826,9 @@ export class BattleService {
       }
 
       let playerGoesFirst: boolean;
-      if (activePlayer.speed > activeOpponent.speed) {
+      if (battleSpeed(activePlayer) > battleSpeed(activeOpponent)) {
         playerGoesFirst = true;
-      } else if (activeOpponent.speed > activePlayer.speed) {
+      } else if (battleSpeed(activeOpponent) > battleSpeed(activePlayer)) {
         playerGoesFirst = false;
       } else {
         playerGoesFirst = Math.random() < 0.5;

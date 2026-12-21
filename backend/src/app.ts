@@ -21,7 +21,7 @@ export function createApp() {
   app.use(express.json({ limit: '1mb' }));
 
   app.get(['/health', '/api/health'], (_req, res) => {
-    res.json({ status: 'ok', service: 'pokeadventure-battle-backend' });
+    res.json({ status: 'ok', service: 'pokeadventure-battle-backend', port: env.port });
   });
 
   app.use('/auth', authRouter);
