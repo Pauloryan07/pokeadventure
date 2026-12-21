@@ -44,6 +44,40 @@ export class InventoryRepository {
     return item;
   }
 
+  async grantNavDex(trainerId: number): Promise<InventoryItem> {
+    await execute(
+      `INSERT INTO inventory_items (trainer_id, name, category, effect_value, quantity, description)
+       VALUES (?, 'Nav Dex', 'STATUS', 0, 1, 'Aparelho que informa quais Pokémon estão disponíveis em cada rota.')
+       ON CONFLICT(trainer_id, name) DO UPDATE SET
+         quantity = CASE WHEN inventory_items.quantity > 0 THEN inventory_items.quantity ELSE 1 END,
+         updated_at = CURRENT_TIMESTAMP`,
+      [trainerId]
+    );
+    const item = await queryOne<InventoryItem>(
+      `SELECT id, trainer_id, name, category, effect_value, quantity, description
+       FROM inventory_items WHERE trainer_id = ? AND name = 'Nav Dex'`, [trainerId]
+    );
+    if (!item) throw new Error('Não foi possível adicionar o Nav Dex ao inventário.');
+    return item;
+  }
+
+  async grantExpShare(trainerId: number): Promise<InventoryItem> {
+    await execute(
+      `INSERT INTO inventory_items (trainer_id, name, category, effect_value, quantity, description)
+       VALUES (?, 'Exp. Share', 'STATUS', 0, 1, 'Quando segurado por um Pokémon, ele recebe metade da experiência ganha pelo Pokémon que participou da batalha.')
+       ON CONFLICT(trainer_id, name) DO UPDATE SET
+         quantity = CASE WHEN inventory_items.quantity > 0 THEN inventory_items.quantity ELSE 1 END,
+         updated_at = CURRENT_TIMESTAMP`,
+      [trainerId]
+    );
+    const item = await queryOne<InventoryItem>(
+      `SELECT id, trainer_id, name, category, effect_value, quantity, description
+       FROM inventory_items WHERE trainer_id = ? AND name = 'Exp. Share'`, [trainerId]
+    );
+    if (!item) throw new Error('Não foi possível adicionar o Exp Share ao inventário.');
+    return item;
+  }
+
   async copyStarterInventory(sourceTrainerId: number, targetTrainerId: number): Promise<void> {
     await execute(
       `INSERT INTO inventory_items (trainer_id, name, category, effect_value, quantity, description)

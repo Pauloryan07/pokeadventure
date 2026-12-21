@@ -118,6 +118,8 @@ const itemSpriteUrl = (name: string) => {
   const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   if (slug === 'mascara-de-poluicao') return '/assets/items/pollution-mask.png';
+  if (slug === 'nav-dex') return '/assets/items/nav-dex.png';
+  if (slug === 'exp-share') return '/assets/items/exp-share.png';
   const machine = /^(tm|hm)-?\d/.exec(slug);
   if (machine) return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${machine[1]}-normal.png`;
   const aliases: Record<string, string> = {
@@ -227,6 +229,25 @@ const STATION = {
 const INTERIOR = { width: 12, height: 10 };
 const GYM_GRID = { width: 20, height: 11 };
 const HOUSE_DOOR = { x: Math.floor(INTERIOR.width / 2), y: INTERIOR.height - 2 };
+const CLARA_HOME_FURNITURE: HouseFurniture[] = [
+  { id: 'clara-bed', property_id: 'petalburg-clara', item_key: 'single-bed-blue', grid_x: 1, grid_y: 1 },
+  { id: 'clara-wardrobe', property_id: 'petalburg-clara', item_key: 'wardrobe', grid_x: 1, grid_y: 4 },
+  { id: 'clara-desk', property_id: 'petalburg-clara', item_key: 'desk', grid_x: 3, grid_y: 5 },
+  { id: 'clara-chair', property_id: 'petalburg-clara', item_key: 'chair', grid_x: 4, grid_y: 5 },
+  { id: 'clara-rug', property_id: 'petalburg-clara', item_key: 'rug-red', grid_x: 5, grid_y: 5 },
+  { id: 'clara-plant', property_id: 'petalburg-clara', item_key: 'plant', grid_x: 10, grid_y: 1 },
+  { id: 'clara-bookcase', property_id: 'petalburg-clara', item_key: 'bookcase', grid_x: 10, grid_y: 4 },
+  { id: 'clara-chest', property_id: 'petalburg-clara', item_key: 'small-chest', grid_x: 9, grid_y: 6 },
+];
+const CARLOS_GARDEN_FURNITURE: HouseFurniture[] = [
+  { id: 'carlos-plant-west', property_id: 'rustboro-carlos', item_key: 'plant', grid_x: 1, grid_y: 1 },
+  { id: 'carlos-plant-east', property_id: 'rustboro-carlos', item_key: 'plant', grid_x: 10, grid_y: 1 },
+  { id: 'carlos-plant-southwest', property_id: 'rustboro-carlos', item_key: 'plant', grid_x: 1, grid_y: 6 },
+  { id: 'carlos-plant-southeast', property_id: 'rustboro-carlos', item_key: 'plant', grid_x: 10, grid_y: 6 },
+  { id: 'carlos-desk', property_id: 'rustboro-carlos', item_key: 'desk', grid_x: 3, grid_y: 5 },
+  { id: 'carlos-chair', property_id: 'rustboro-carlos', item_key: 'chair', grid_x: 4, grid_y: 5 },
+  { id: 'carlos-chest', property_id: 'rustboro-carlos', item_key: 'small-chest', grid_x: 9, grid_y: 6 },
+];
 const HOUSE_BLOCKED_TILES = new Set<string>();
 const houseFurnitureWidth = (itemKey: string) => itemKey === 'poke-pc' ? 2 : 1;
 const STARTING_MONEY = 3000;
@@ -560,6 +581,7 @@ class RouteScene extends Phaser.Scene {
   }>;
   private interiorOrigin = { x: 0, y: 0 };
   private inventoryOpen = false;
+  private navDexOverlay?: HTMLElement;
   private storageOpen = false;
   private storageTeam: PlayerPokemon[] = [];
   private storedPokemon: PlayerPokemon[] = [];
@@ -697,6 +719,8 @@ class RouteScene extends Phaser.Scene {
     this.load.image('vines-sheet', '/assets/overworld/vines-sheet.png');
     this.load.image('route116-helicopter', '/assets/overworld/helicopter-side.png');
     this.load.image('slateport-ferryman', '/assets/characters/slateport-ferryman.png');
+    this.load.image('clara-npc', '/assets/characters/clara.png');
+    this.load.image('carlos-gardener-npc', '/assets/characters/carlos-gardener.png');
     this.load.image('route107-train', '/assets/overworld/route107-train.png');
     this.load.image('route107-station', '/assets/overworld/route107-station.png');
     this.load.image('route107-conductor', '/assets/characters/route107-conductor.png');
@@ -823,6 +847,7 @@ class RouteScene extends Phaser.Scene {
       this.input.keyboard.on('keydown-ESC', (event: KeyboardEvent) => {
         if (document.querySelector('.bag-discard-overlay')) { event.preventDefault(); return; }
         if (this.changingMap || this.battleOpen || this.battleOverlay.isOpen() || this.pokecenterHealing) return;
+        if (this.navDexOverlay) { event.preventDefault(); this.closeNavDexScreen(); return; }
         if (this.pvpUi?.isModalOpen()) { event.preventDefault(); this.pvpUi.close(false); return; }
         const pookpeScreen = document.getElementById('pookpe-screen');
         if (pookpeScreen && !pookpeScreen.hidden) {
@@ -2553,6 +2578,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private createLocationMap(locationId: LocationId) {
+    if (locationId !== this.location) this.nextPollutionDamageAt = 0;
     this.dewfordDecorationCollisionTiles.clear();
     this.clearOnlineTrainers();
     for (const object of this.mapArt) object.destroy();
@@ -2741,6 +2767,67 @@ class RouteScene extends Phaser.Scene {
         for (const x of [11, 12]) for (const y of [7, 8, 9]) {
           this.collisionLayer.putTileAt(1, x, y, false);
         }
+        const mistKey = 'ow-dark-petalburg-purple-mist';
+        if (!this.textures.exists(mistKey)) {
+          const mistTexture = this.textures.createCanvas(mistKey, this.mapWidth * TILE, this.mapHeight * TILE);
+          if (mistTexture) {
+            const mist = mistTexture.getContext();
+            const width = this.mapWidth * TILE;
+            const height = this.mapHeight * TILE;
+            const fogBanks: Array<[number, number, number, number]> = [];
+            for (let row = 0; row < 5; row++) for (let column = 0; column < 5; column++) {
+              const seed = row * 7 + column * 13;
+              const jitterX = (Math.sin(seed * 12.7) + 1) * 0.5;
+              const jitterY = (Math.sin(seed * 8.3 + 4) + 1) * 0.5;
+              fogBanks.push([
+                (column + 0.15 + jitterX * 0.7) / 5,
+                (row + 0.12 + jitterY * 0.7) / 5,
+                0.18 + jitterX * 0.13,
+                0.48 + jitterY * 0.14,
+              ]);
+            }
+            for (const [centerX, centerY, radius, opacity] of fogBanks) {
+              const cx = centerX * width;
+              const cy = centerY * height;
+              const rx = radius * width;
+              const ry = radius * height * 0.24;
+              const gradient = mist.createRadialGradient(cx, cy, 0, cx, cy, rx);
+              gradient.addColorStop(0, `rgba(151, 58, 190, ${opacity})`);
+              gradient.addColorStop(0.58, `rgba(115, 39, 157, ${opacity * 0.72})`);
+              gradient.addColorStop(1, 'rgba(55, 19, 79, 0)');
+              mist.fillStyle = gradient;
+              mist.beginPath();
+              mist.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+              mist.fill();
+            }
+            mistTexture.refresh();
+          }
+        }
+        const mapWidthPx = this.mapWidth * TILE;
+        const mapHeightPx = this.mapHeight * TILE;
+        const purpleMist = this.add.image(0, 0, mistKey)
+          .setOrigin(0, 0)
+          .setPosition(-mapWidthPx * 0.2, -mapHeightPx * 0.2)
+          .setDisplaySize(mapWidthPx * 1.45, mapHeightPx * 1.45)
+          .setDepth(7.5).setAlpha(0.94);
+        art.push(purpleMist);
+        this.tweens.add({
+          targets: purpleMist,
+          x: -mapWidthPx * 0.06,
+          y: -mapHeightPx * 0.08,
+          duration: 18000,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.inOut',
+        });
+        this.tweens.add({
+          targets: purpleMist,
+          alpha: { from: 0.76, to: 0.96 },
+          duration: 6200,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.inOut',
+        });
       }
       if (locationId === 'route102') {
         const forestVeilKey = `ow-dark-forest-veil-${locationId}`;
@@ -3521,6 +3608,91 @@ class RouteScene extends Phaser.Scene {
     const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
     const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
     return frontX === 5 && frontY === 10;
+  }
+
+  private speakWithClara() {
+    if (this.inventoryItems.some((item) => item.name === 'Nav Dex' && item.quantity > 0)) {
+      this.showMessage('CLARA', 'Você ainda tem o Nav Dex que eu te dei. Ele mostra quais Pokémon podem ser encontrados em cada rota.');
+      return;
+    }
+    this.showMessage('CLARA', '*som de choro* Aqui era uma cidade feliz... mas um dia um monstro chegou e instaurou a escuridão.', {
+      prompt: 'ESPAÇO · CONTINUAR ›',
+      onConfirm: () => this.showMessage('CLARA', '*snif...* Escute, garoto: o que está acontecendo com este mundo ainda é um mistério.', {
+        prompt: 'ESPAÇO · CONTINUAR ›',
+        onConfirm: () => this.showMessage('CLARA', 'Mas, jovem, eu tenho um presente para você: um Nav Dex. Ele informa quais Pokémon estão disponíveis em cada rota.', {
+          prompt: 'ESPAÇO · CONTINUAR ›',
+          onConfirm: () => this.showMessage('CLARA', 'Assim como você, minha filha também saiu para uma aventura. Espero que o Nav Dex ajude você pelo caminho.', {
+            prompt: 'ESPAÇO · RECEBER NAV DEX ›',
+            onConfirm: () => { void this.giveNavDexFromClara(); },
+          }),
+        }),
+      }),
+    });
+  }
+
+  private async giveNavDexFromClara() {
+    try {
+      const item: InventoryItem = this.account
+        ? await battleApi.receiveNavDex()
+        : {
+            id: -Date.now(),
+            trainer_id: 0,
+            name: 'Nav Dex',
+            category: 'STATUS',
+            effect_value: 0,
+            quantity: 1,
+            description: 'Aparelho que informa quais Pokémon estão disponíveis em cada rota.',
+          };
+      const existing = this.inventoryItems.findIndex((entry) => entry.name === item.name);
+      if (existing >= 0) this.inventoryItems[existing] = item;
+      else this.inventoryItems.push(item);
+      this.renderInventoryTab();
+      this.showMessage('CLARA · PRESENTE', 'O Nav Dex foi adicionado à aba ITENS da sua mochila.');
+    } catch (error) {
+      this.showMessage('CLARA', error instanceof Error ? error.message : 'Não consegui entregar o Nav Dex. Tente falar comigo de novo.');
+    }
+  }
+
+  private speakWithCarlos() {
+    const alreadyHasExpShare = this.inventoryItems.some((item) => item.name === 'Exp. Share' && item.quantity > 0)
+      || this.playerTeam.some((pokemon) => pokemon.held_item?.toLowerCase() === 'exp. share');
+    if (alreadyHasExpShare) {
+      this.showMessage('CARLOS · JARDINEIRO', 'Hahahahaha! Celebi realizou meu desejo! Já te dei um Exp Share: entregue-o a um Pokémon para ele também receber parte da experiência das batalhas.');
+      return;
+    }
+    this.showMessage('CARLOS · JARDINEIRO', 'Hahahahahaha! Celebi realizou meu desejo! Hahahah, a cidade virou uma floresta para eu cuidar!', {
+      prompt: 'ESPAÇO · CONTINUAR ›',
+      onConfirm: () => this.showMessage('CARLOS · JARDINEIRO', 'Ei, garoto, comprei umas coisas no Poké Mart, mas vieram brindes. Pegue este para você; talvez use alguma hora.', {
+        prompt: 'ESPAÇO · CONTINUAR ›',
+        onConfirm: () => this.showMessage('CARLOS · JARDINEIRO', 'É um Exp Share. Se você entregar para um Pokémon, ele também receberá parte da experiência que seu time ganhar nas batalhas.', {
+          prompt: 'ESPAÇO · RECEBER EXP SHARE ›',
+          onConfirm: () => { void this.giveExpShareFromCarlos(); },
+        }),
+      }),
+    });
+  }
+
+  private async giveExpShareFromCarlos() {
+    try {
+      const item: InventoryItem = this.account
+        ? await battleApi.receiveExpShare()
+        : {
+            id: -Date.now(),
+            trainer_id: 0,
+            name: 'Exp. Share',
+            category: 'STATUS',
+            effect_value: 0,
+            quantity: 1,
+            description: 'Quando segurado por um Pokémon, ele recebe metade da experiência ganha pelo Pokémon que participou da batalha.',
+          };
+      const existing = this.inventoryItems.findIndex((entry) => entry.name === item.name);
+      if (existing >= 0) this.inventoryItems[existing] = item;
+      else this.inventoryItems.push(item);
+      this.renderInventoryTab();
+      this.showMessage('CARLOS · BRINDE', 'O Exp Share foi adicionado à aba ITENS da sua mochila. Entregue-o a um Pokémon para compartilhar experiência.');
+    } catch (error) {
+      this.showMessage('CARLOS · JARDINEIRO', error instanceof Error ? error.message : 'Não consegui entregar o Exp Share. Tente falar comigo de novo.');
+    }
   }
 
   private async speakWithKarl() {
@@ -4379,6 +4551,7 @@ class RouteScene extends Phaser.Scene {
     for (const object of this.mapArt) {
       const textureKey = object.texture?.key ?? '';
       if (textureKey.startsWith('ow-dark-forest-veil')
+        || textureKey.startsWith('ow-dark-petalburg-purple-mist')
         || textureKey === 'dewford-lamp-glow'
         || textureKey.startsWith('dewford-decoration-lamp')) continue;
       tintSprite(object);
@@ -6296,6 +6469,22 @@ class RouteScene extends Phaser.Scene {
         this.movePlayerTo(nextGridX, nextGridY, direction);
         return;
       }
+      if (this.currentInteriorTitle === 'CASA DO MORADOR' || this.currentInteriorTitle === 'CASA DO CARLOS') {
+        const steppingOut = dy === 1 && this.gridX === HOUSE_DOOR.x && this.gridY === HOUSE_DOOR.y;
+        const insideRoom = nextGridX >= 1 && nextGridX <= INTERIOR.width - 2
+          && nextGridY >= 1 && nextGridY <= INTERIOR.height - 3;
+        const atSouthDoor = nextGridY === HOUSE_DOOR.y && nextGridX === HOUSE_DOOR.x;
+        if (steppingOut) {
+          this.exitBuilding();
+          return;
+        }
+        if ((!insideRoom && !atSouthDoor) || (insideRoom && this.isInteriorBlocked(nextGridX, nextGridY))) {
+          this.stopPlayer();
+          return;
+        }
+        this.movePlayerTo(nextGridX, nextGridY, direction);
+        return;
+      }
       if (this.currentPropertyId) {
         if (dy === 1 && this.gridX === HOUSE_DOOR.x
           && this.gridY === HOUSE_DOOR.y) {
@@ -6453,6 +6642,9 @@ class RouteScene extends Phaser.Scene {
 
   private isInteriorBlocked(x: number, y: number) {
     if (this.currentPropertyId) return HOUSE_BLOCKED_TILES.has(`${x},${y}`) || this.currentHouseFurniture.some((item) =>
+      item.grid_x !== null && item.grid_y === y && !item.item_key.startsWith('rug-')
+      && x >= item.grid_x && x < item.grid_x + houseFurnitureWidth(item.item_key));
+    if (this.currentInteriorTitle === 'CASA DO MORADOR' || this.currentInteriorTitle === 'CASA DO CARLOS') return (x === 6 && y === 2) || this.currentHouseFurniture.some((item) =>
       item.grid_x !== null && item.grid_y === y && !item.item_key.startsWith('rug-')
       && x >= item.grid_x && x < item.grid_x + houseFurnitureWidth(item.item_key));
     if (this.currentInteriorTitle === 'POKÉ LOJA') {
@@ -7173,6 +7365,30 @@ class RouteScene extends Phaser.Scene {
         }
         return;
       }
+      if (this.currentInteriorTitle === 'CASA DO MORADOR') {
+        const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
+        const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
+        if (frontX === 6 && frontY === 2) {
+          this.speakWithClara();
+        } else if (this.gridY >= 6 && this.gridX === Math.floor(INTERIOR.width / 2)) {
+          this.exitBuilding();
+        } else {
+          this.showMessage('CASA DO MORADOR', 'Fique diante da Clara e aperte Enter ou Espaço para conversar. A saída fica ao sul.');
+        }
+        return;
+      }
+      if (this.currentInteriorTitle === 'CASA DO CARLOS') {
+        const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
+        const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
+        if (frontX === 6 && frontY === 2) {
+          this.speakWithCarlos();
+        } else if (this.gridY >= 6 && this.gridX === Math.floor(INTERIOR.width / 2)) {
+          this.exitBuilding();
+        } else {
+          this.showMessage('CASA DO CARLOS', 'Fique diante do Carlos e aperte Enter ou Espaço para conversar. A saída fica ao sul.');
+        }
+        return;
+      }
       if (this.currentPropertyId) {
         const atDoor = this.gridX === HOUSE_DOOR.x && this.gridY === HOUSE_DOOR.y;
         if (atDoor) {
@@ -7520,6 +7736,22 @@ class RouteScene extends Phaser.Scene {
       && (frontY === 38 || frontY === 39)) {
       return { title: 'CENTRO POKÉMON' };
     }
+    if (this.location === 'rustboro' && frontX === 9 && frontY === 38) {
+      return { title: 'CASA DO CARLOS' };
+    }
+    // A casa grande a oeste do Centro Pokémon usa fachada própria do mapa; a porta não é um tile clicável.
+    if (this.location === 'rustboro' && frontX === 9 && frontY === 38) {
+      return { title: 'CASA DO MORADOR' };
+    }
+    // Petalburg's replacement Gym facade has no Tiled doorway tile, so
+    // recognize its visible doorway before checking the map collision layer.
+    if (this.location === 'petalburg' && frontX >= 14 && frontX <= 16 && frontY >= 7 && frontY <= 9) {
+      return { title: 'GINÁSIO POKÉMON' };
+    }
+    // A casa pequena a oeste do ginásio é a residência de um morador, não um imóvel à venda.
+    if (this.location === 'petalburg' && frontX >= 6 && frontX <= 8 && frontY === 5) {
+      return { title: 'CASA DO MORADOR' };
+    }
     const isBuildingTile = (x: number, y: number) => this.collisionLayer.getTileAt(x, y)?.index === 1
       || this.hasSolidMapObjectAt(x, y);
     if (!isBuildingTile(frontX, frontY)) return undefined;
@@ -7543,9 +7775,6 @@ class RouteScene extends Phaser.Scene {
       ];
       const home = oldaleHouses.find(({ x1, x2, y1, y2 }) => frontX >= x1 && frontX <= x2 && frontY >= y1 && frontY <= y2);
       if (home) return { title: 'CASA DE HOENN', propertyId: `${this.location}:${home.x1}-${home.y1}` };
-    }
-    if (this.location === 'petalburg' && frontX >= 14 && frontX <= 16 && frontY >= 7 && frontY <= 9) {
-      return { title: 'GINÁSIO POKÉMON' };
     }
     if (this.location === 'rustboro' && frontX >= 24 && frontX <= 29 && frontY >= 15 && frontY <= 19) {
       return { title: 'GINÁSIO POKÉMON' };
@@ -7594,7 +7823,9 @@ class RouteScene extends Phaser.Scene {
     this.currentInteriorTitle = title;
     this.currentPropertyId = propertyId ?? null;
     this.currentInteriorStyle = interiorStyle;
-    this.currentHouseFurniture = furniture;
+    this.currentHouseFurniture = title === 'CASA DO MORADOR'
+      ? CLARA_HOME_FURNITURE
+      : title === 'CASA DO CARLOS' ? CARLOS_GARDEN_FURNITURE : furniture;
     this.savedOverworldPosition = { x: this.gridX, y: this.gridY, width: this.mapWidth, height: this.mapHeight };
     for (const layer of this.mapLayers) layer.setVisible(false);
     for (const art of this.mapArt) art.setVisible(false);
@@ -7676,7 +7907,21 @@ class RouteScene extends Phaser.Scene {
     } else {
       const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
       const g = this.add.graphics();
-      this.drawHouseInterior(room, g, interiorStyle, furniture);
+      this.drawHouseInterior(room, g, interiorStyle, this.currentHouseFurniture, title === 'CASA DO CARLOS');
+      if (title === 'CASA DO MORADOR') {
+        const npcX = this.interiorOrigin.x + 6 * TILE + TILE / 2;
+        const npcY = this.interiorOrigin.y + 3 * TILE;
+        room.add(this.add.image(npcX, npcY, 'clara-npc')
+          .setDisplaySize(TILE * 2, TILE * 2).setOrigin(0.5, 1).setDepth(7));
+        room.add(this.createNpcNameTag('CLARA', npcX, npcY, 2, 7));
+      }
+      if (title === 'CASA DO CARLOS') {
+        const npcX = this.interiorOrigin.x + 6 * TILE + TILE / 2;
+        const npcY = this.interiorOrigin.y + 3 * TILE;
+        room.add(this.add.image(npcX, npcY, 'carlos-gardener-npc')
+          .setDisplaySize(TILE * 1.5, TILE * 1.56).setOrigin(0.5, 1).setDepth(7));
+        room.add(this.createNpcNameTag('CARLOS · JARDINEIRO', npcX, npcY, 1.56, 7));
+      }
       this.frontierInterior = room;
       const roomTitle = propertyId ? `CASA · ${title.toUpperCase()}` : title;
       this.showLocationLabel(`${roomTitle}  ·  INTERIOR${this.currentPropertyId ? ' · SUA CASA' : ''}`);
@@ -8315,7 +8560,7 @@ class RouteScene extends Phaser.Scene {
     return frames[itemKey] ?? null;
   }
 
-  private drawHouseInterior(room: Phaser.GameObjects.Container, g: Phaser.GameObjects.Graphics, style: HouseInteriorStyle, furniture: HouseFurniture[] = []) {
+  private drawHouseInterior(room: Phaser.GameObjects.Container, g: Phaser.GameObjects.Graphics, style: HouseInteriorStyle, furniture: HouseFurniture[] = [], grassFloor = false) {
     const palettes = {
       classic: { wall: 0xe5d6b6, floor: 0xcbb184, plank: 0xb99d70, trim: 0x765746, rug: 0x9f4f43, wood: 0x76543c, accent: 0xe5bd61, glass: 0x76b7d4 },
       modern: { wall: 0xe1e6e5, floor: 0xb9c2c0, plank: 0x9daaa7, trim: 0x56666b, rug: 0x426c92, wood: 0x5b6568, accent: 0x6dc8d2, glass: 0x77c5e1 },
@@ -8338,6 +8583,21 @@ class RouteScene extends Phaser.Scene {
     g.fillStyle(palettes.trim).fillRect(x, y, width, height);
     g.fillStyle(palettes.wall).fillRect(x + 8, y + 8, width - 16, height - 16);
     g.fillStyle(palettes.floor).fillRect(x + TILE, y + TILE, width - TILE * 2, height - TILE * 2);
+    if (grassFloor) {
+      g.fillStyle(0x648b43).fillRect(x + TILE, y + TILE, width - TILE * 2, height - TILE * 2);
+      for (let row = 1; row < INTERIOR.height - 1; row++) {
+        for (let column = 1; column < INTERIOR.width - 1; column++) {
+          const tileX = x + column * TILE;
+          const tileY = y + row * TILE;
+          const shade = (column * 7 + row * 11) % 3;
+          g.fillStyle(shade === 0 ? 0x6f9949 : shade === 1 ? 0x5e8440 : 0x71994a, 0.62)
+            .fillRect(tileX + 3, tileY + 4, TILE - 6, TILE - 8);
+          g.fillStyle(0x8eae58, 0.8)
+            .fillRect(tileX + 9 + (row % 3) * 5, tileY + 11 + (column % 4) * 6, 2, 5)
+            .fillRect(tileX + 20 + (column % 3) * 4, tileY + 16 + (row % 3) * 5, 2, 4);
+        }
+      }
+    }
 
     // Warm floorboards and a clean wall-to-floor seam make the walkable area clear.
     for (let row = 1; row < INTERIOR.height - 1; row++) {
@@ -9112,6 +9372,41 @@ class RouteScene extends Phaser.Scene {
     this.renderInventoryTab();
   }
 
+  private openNavDexScreen() {
+    const content = this.inventoryContent;
+    if (this.navDexOverlay || !this.inventoryOpen || !content) return;
+    const locationName = LOCATIONS[this.location]?.title ?? this.location;
+    const pokemonIds = [...new Set(WILD_BY_LOCATION[this.location] ?? [])];
+    this.navDexOverlay = content;
+    this.inventoryTab = 'dex';
+    this.inventoryScreen?.setAttribute('data-navdex', 'true');
+    renderInventoryScreen(content, 'dex', {
+      ...this.buildInventoryContext(),
+      dexIds: pokemonIds,
+      discovered: new Set(pokemonIds),
+      dexPresentation: {
+        title: 'NAV DEX',
+        progressLabel: `${locationName.toUpperCase()} · ${pokemonIds.length} ESPÉCIES DISPONÍVEIS`,
+        catalogTitle: `CATÁLOGO DE ${locationName.toUpperCase()}`,
+        entryStatus: 'DISPONÍVEL NESTA ÁREA',
+        entryDescription: (_id, name) => `${name} pode aparecer em ${locationName}.`,
+        footerPrompt: 'SELECIONE UM POKÉMON PARA CONSULTAR',
+        footerCount: `${pokemonIds.length} ENCONTROS POSSÍVEIS`,
+      },
+      onCloseInventory: () => this.closeNavDexScreen(),
+    });
+  }
+
+  private closeNavDexScreen() {
+    if (!this.navDexOverlay) return;
+    this.navDexOverlay = undefined;
+    this.inventoryScreen?.removeAttribute('data-navdex');
+    if (this.inventoryOpen) {
+      this.inventoryTab = 'bag';
+      this.renderInventoryTab();
+    }
+  }
+
   private renderInventoryTab() {
     const content = this.inventoryContent;
     if (!content) return;
@@ -9143,7 +9438,8 @@ class RouteScene extends Phaser.Scene {
     const nonTm = this.inventoryItems.filter((item) => !tmHmKind(item));
     const isBall = (item: InventoryItem) => item.category === 'POKEBALL';
     const isMedicine = (item: InventoryItem) => item.category === 'POTION'
-      || (item.category === 'STATUS' && item.name !== 'Máscara de Poluição');
+      || (item.category === 'STATUS' && item.name !== 'Máscara de Poluição'
+        && item.name !== 'Nav Dex' && item.name !== 'Exp. Share');
     const tmItems = this.inventoryItems
       .map((item) => ({ item, kind: tmHmKind(item) }))
       .filter((entry): entry is { item: InventoryItem; kind: 'TM' | 'HM' } => entry.kind !== null);
@@ -9221,6 +9517,7 @@ class RouteScene extends Phaser.Scene {
         this.renderInventoryTab();
         return `Repelente ativo por ${this.repelStepsRemaining} passos.`;
       },
+      onUseNavDex: () => this.openNavDexScreen(),
       onGiveBagItem: async (itemId, pokemonId) => {
         const result = await battleApi.giveInventoryItem(itemId, pokemonId);
         await this.refreshPartyIndicator();
@@ -10011,6 +10308,8 @@ class RouteScene extends Phaser.Scene {
   private closeInventory() {
     this.resetMovementKeys();
     this.stopPlayer();
+    this.navDexOverlay = undefined;
+    this.inventoryScreen?.removeAttribute('data-navdex');
     this.inventoryOpen = false;
     if (this.inventoryScreen) this.inventoryScreen.hidden = true;
     if (this.returnToTitleAfterInventory) {

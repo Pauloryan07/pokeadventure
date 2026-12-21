@@ -943,6 +943,17 @@ export class BattleService {
         expByPlayerId.set(award.victorId, (expByPlayerId.get(award.victorId) ?? 0) + gained);
       }
 
+      const expShareHolders = playerPokemon.filter((pokemon) =>
+        (pokemon.held_item ?? '').toLowerCase().replace(/[^a-z]/g, '') === 'expshare');
+      for (const [recipientId, totalExpGained] of [...expByPlayerId.entries()]) {
+        if (totalExpGained <= 0) continue;
+        const sharedExp = Math.max(1, Math.floor(totalExpGained / 2));
+        for (const holder of expShareHolders) {
+          if (holder.id === recipientId) continue;
+          expByPlayerId.set(holder.id, (expByPlayerId.get(holder.id) ?? 0) + sharedExp);
+        }
+      }
+
       for (const [playerPokemonId, totalExpGained] of expByPlayerId.entries()) {
         const target = playerById.get(playerPokemonId);
         if (!target || totalExpGained <= 0) continue;

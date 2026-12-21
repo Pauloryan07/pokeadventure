@@ -224,6 +224,18 @@ export class ResourceController {
     } catch (err) { next(err); }
   }
 
+  async receiveNavDex(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json(await inventoryRepository.grantNavDex(req.auth!.trainerId));
+    } catch (err) { next(err); }
+  }
+
+  async receiveExpShare(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json(await inventoryRepository.grantExpShare(req.auth!.trainerId));
+    } catch (err) { next(err); }
+  }
+
   async getShopCatalog(_req: Request, res: Response, next: NextFunction) {
     try {
       res.json({ products: shopService.catalog() });

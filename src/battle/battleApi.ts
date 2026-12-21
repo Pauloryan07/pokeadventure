@@ -269,6 +269,12 @@ export const battleApi = {
   receivePollutionMask(): Promise<InventoryItem> {
     return request<InventoryItem>('/inventory/karl-mask', { method: 'POST' });
   },
+  receiveNavDex(): Promise<InventoryItem> {
+    return request<InventoryItem>('/inventory/clara-nav-dex', { method: 'POST' });
+  },
+  receiveExpShare(): Promise<InventoryItem> {
+    return request<InventoryItem>('/inventory/carlos-exp-share', { method: 'POST' });
+  },
   getInventory(): Promise<InventoryItem[]> {
     return request<InventoryItem[]>('/inventory');
   },

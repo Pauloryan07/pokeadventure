@@ -22,6 +22,15 @@ export type InventoryViewContext = {
   tmItems: TmView[];
   dexIds: number[];
   discovered: Set<number>;
+  dexPresentation?: {
+    title?: string;
+    progressLabel?: string;
+    catalogTitle?: string;
+    entryStatus?: string;
+    entryDescription?: (id: number, name: string) => string;
+    footerPrompt?: string;
+    footerCount?: string;
+  };
   badges: string[];
   earnedBadges?: Set<string>;
   exits: Partial<Record<'north' | 'south' | 'east' | 'west', string>>;
@@ -41,6 +50,7 @@ export type InventoryViewContext = {
   onCloseInventory(): void;
   onUseBagItem(itemId: number, pokemonId: number): Promise<string>;
   onUseRepelItem(itemId: number): Promise<string>;
+  onUseNavDex(): void;
   onGiveBagItem(itemId: number, pokemonId: number): Promise<string>;
   onTrashBagItem(itemId: number, quantity: number): Promise<string>;
   onOpenMoves(): void;
@@ -560,11 +570,12 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
     const normalizedItemName = chosen.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const isRepel = chosen.category === 'STATUS' && normalizedItemName.includes('repel');
     const isPollutionMask = normalizedItemName.includes('mascara de poluicao');
+    const isNavDex = normalizedItemName.replace(/[^a-z]/g, '') === 'navdex';
     const isRevive = chosen.category === 'STATUS' && normalizedItemName.includes('reviv');
     const canUse = chosen.quantity > 0 && (
       (chosen.category === 'POTION' && ctx.team.some((pokemon) => pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp))
       || (isRevive && ctx.team.some((pokemon) => pokemon.current_hp <= 0))
-      || isRepel || isPollutionMask
+      || isRepel || isPollutionMask || isNavDex
     );
     const eligiblePokemon = ctx.team.filter((pokemon) => bagActionMode === 'use'
       ? isRevive ? pokemon.current_hp <= 0 : pokemon.current_hp > 0 && pokemon.current_hp < pokemon.max_hp
@@ -684,7 +695,14 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
       detail.append(cancel);
     } else {
       const actions = el('div', 'bag-actions');
-      if (canUse && (isRepel || isPollutionMask)) {
+      if (canUse && isNavDex) {
+        const use = button('bag-action-button is-primary', 'USAR');
+        use.addEventListener('click', () => {
+          ctx.onClick();
+          ctx.onUseNavDex();
+        });
+        actions.append(use);
+      } else if (canUse && (isRepel || isPollutionMask)) {
         const use = button('bag-action-button is-primary', 'USAR');
         use.addEventListener('click', () => {
           ctx.onClick();
@@ -706,7 +724,7 @@ function buildBag(root: HTMLElement, ctx: InventoryViewContext) {
         use.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'use'; rerender(); });
         actions.append(use);
       }
-      if (pocket.id !== 'tmhm' && chosen.category !== 'POKEBALL' && !isRepel && !isPollutionMask && !isRevive && chosen.quantity > 0) {
+      if (pocket.id !== 'tmhm' && chosen.category !== 'POKEBALL' && !isRepel && !isPollutionMask && !isNavDex && !isRevive && chosen.quantity > 0) {
         const give = button('bag-action-button', 'DAR');
         give.addEventListener('click', () => { ctx.onClick(); bagFeedback = ''; bagFeedbackIsError = false; bagActionMode = 'give'; rerender(); });
         actions.append(give);
@@ -758,10 +776,10 @@ function buildDex(root: HTMLElement, ctx: InventoryViewContext) {
   const head = el('header', 'dex-device-top');
   const lights = el('div', 'dex-device-lights');
   lights.append(el('i', 'is-blue'), el('i', 'is-red'), el('i', 'is-green'));
-  head.append(lights, el('strong', 'dex-device-title', 'POKÉDEX'));
+  head.append(lights, el('strong', 'dex-device-title', ctx.dexPresentation?.title ?? 'POKÉDEX'));
 
   const progress = el('div', 'dex-device-progress');
-  const progressLabel = el('span', '', `HOENN · ${seen} / ${total} REGISTRADOS`);
+  const progressLabel = el('span', '', ctx.dexPresentation?.progressLabel ?? `HOENN · ${seen} / ${total} REGISTRADOS`);
   const track = el('div', 'dex-track');
   const fill = el('span');
   fill.style.width = `${Math.round((seen / total) * 100)}%`;
@@ -772,7 +790,7 @@ function buildDex(root: HTMLElement, ctx: InventoryViewContext) {
   const body = el('div', 'dex-device-body');
   const catalog = el('section', 'dex-catalog-screen');
   const catalogHead = el('header', 'dex-catalog-head');
-  catalogHead.append(el('strong', '', 'CATÁLOGO DE HOENN'), el('span', '', `${ctx.dexIds.length} ESPÉCIES`));
+  catalogHead.append(el('strong', '', ctx.dexPresentation?.catalogTitle ?? 'CATÁLOGO DE HOENN'), el('span', '', `${ctx.dexIds.length} ESPÉCIES`));
   catalog.append(catalogHead);
 
   const grid = el('div', 'dex-grid');
@@ -802,10 +820,10 @@ function buildDex(root: HTMLElement, ctx: InventoryViewContext) {
     entryInfo.append(
       el('span', 'dex-entry-number', `Nº ${pad(selectedId)}`),
       el('strong', 'dex-entry-name', known ? ctx.speciesName(selectedId) : '? ? ?'),
-      el('span', `dex-entry-status${known ? ' is-known' : ''}`, known ? 'REGISTRADO' : 'NÃO DESCOBERTO'),
+      el('span', `dex-entry-status${known ? ' is-known' : ''}`, known ? (ctx.dexPresentation?.entryStatus ?? 'REGISTRADO') : 'NÃO DESCOBERTO'),
     );
     const description = el('p', 'dex-entry-description', known
-      ? 'Dados registrados na Pokédex da região de Hoenn.'
+      ? (ctx.dexPresentation?.entryDescription?.(selectedId, ctx.speciesName(selectedId)) ?? 'Dados registrados na Pokédex da região de Hoenn.')
       : 'Encontre este Pokémon durante a aventura para revelar sua ficha.');
     const bar = el('div', 'dex-entry-meter');
     bar.append(el('span'));
@@ -816,7 +834,10 @@ function buildDex(root: HTMLElement, ctx: InventoryViewContext) {
 
   body.append(catalog, hinge, entry);
   const footer = el('footer', 'dex-device-footer');
-  footer.append(el('span', '', 'SELECIONE UM REGISTRO PARA CONSULTAR'), el('span', '', `${ctx.discovered.size} POKÉMON ENCONTRADOS`));
+  footer.append(
+    el('span', '', ctx.dexPresentation?.footerPrompt ?? 'SELECIONE UM REGISTRO PARA CONSULTAR'),
+    el('span', '', ctx.dexPresentation?.footerCount ?? `${ctx.discovered.size} POKÉMON ENCONTRADOS`),
+  );
   device.append(head, body, footer);
   root.append(device);
 }

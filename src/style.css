@@ -3727,3 +3727,47 @@ body.fullscreen-layout .page-shell {
 @keyframes ferry-flight-takeoff { from { transform: translate(-12vw,45vh) rotate(-8deg); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes ferry-flight-leave { to { transform: translateX(90vw) rotate(6deg); } }
 @media (prefers-reduced-motion: reduce) { .ferry-flight__fly { animation: none; } .ferry-flight__heli--takeoff { animation-duration: .01s; } .ferry-flight__meter span { animation: none; } }
+
+/* Nav Dex uses the exact Pokédex device component with a light shell. */
+#inventory-screen[data-navdex="true"] { background: rgba(8, 11, 17, .82); }
+#inventory-screen[data-navdex="true"] .inv-panel {
+  width: min(980px, calc(100vw - 48px));
+  height: min(570px, calc(100dvh - 60px));
+  max-height: 94%;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#inventory-screen[data-navdex="true"] .inv-header,
+#inventory-screen[data-navdex="true"] .inv-footer { display: none; }
+#inventory-screen[data-navdex="true"] .inv-body { min-height: 0; overflow: visible; border: 0; background: transparent; }
+#inventory-screen[data-navdex="true"] .inv-content { min-height: 0; overflow: visible; background: transparent; }
+#inventory-screen[data-navdex="true"] .inv2-dex { display: grid; min-height: 100%; padding: 0; place-items: center; }
+#inventory-screen[data-navdex="true"] .dex-device {
+  border-color: #cbd3da;
+  background: #eef1f4;
+  box-shadow: inset 0 0 0 3px #fff, 0 10px 0 #aeb8c1, 0 24px 50px #0009;
+  color: #344658;
+}
+#inventory-screen[data-navdex="true"] .dex-device-top { border-bottom-color: #cbd3da; background: #f8fafc; }
+#inventory-screen[data-navdex="true"] .dex-device-lights i { border-color: #81909d; }
+#inventory-screen[data-navdex="true"] .dex-device-lights .is-blue { box-shadow: inset -3px -3px 0 #147795, 0 0 0 3px #fff; }
+#inventory-screen[data-navdex="true"] .dex-device-lights .is-red { background: #e5a8a8; }
+#inventory-screen[data-navdex="true"] .dex-device-lights .is-green { background: #acd0ae; }
+#inventory-screen[data-navdex="true"] .dex-device-title { color: #34495d; text-shadow: 2px 2px 0 #d7dfe5; }
+#inventory-screen[data-navdex="true"] .dex-device-progress { color: #526577; }
+#inventory-screen[data-navdex="true"] .dex-device-progress .dex-track { border-color: #a7b2bc; background: #dce2e7; }
+#inventory-screen[data-navdex="true"] .dex-device-progress .dex-track span { background: #a9c7d7; }
+#inventory-screen[data-navdex="true"] .dex-device-body { background: #f0f3f5; }
+#inventory-screen[data-navdex="true"] .dex-device-hinge { border-color: #b4bec7; background: #d7dde2; box-shadow: inset 0 0 0 2px #f8fafb; }
+#inventory-screen[data-navdex="true"] .dex-grid { scrollbar-color: #9aaab6 #d8e2da; }
+#inventory-screen[data-navdex="true"] .dex-card:hover { border-color: #95adba; background: #f6fafc; }
+#inventory-screen[data-navdex="true"] .dex-card.is-selected { border-color: #849eac; background: #f8fbfd; box-shadow: inset 0 -3px 0 #a5bac5; }
+#inventory-screen[data-navdex="true"] .dex-card b { color: #60798a; }
+#inventory-screen[data-navdex="true"] .dex-entry-head b { color: #8295a1; }
+#inventory-screen[data-navdex="true"] .dex-device-footer { border-top-color: #cbd3da; background: #e4e9ed; color: #526577; }
+@media (max-width: 760px) {
+  #inventory-screen[data-navdex="true"] .inv-panel { width: min(640px, calc(100vw - 24px)); height: min(720px, calc(100dvh - 32px)); }
+}
