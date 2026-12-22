@@ -50,6 +50,7 @@ const TRAINER_NPC_KEYS = new Set([
   'lee-rustboro-gym',
   'magnus-dewford-gym',
   'dr-zero-slateport',
+  'route110-passage-guard',
 ]);
 const TRAINER_PAYOUT_BASE = 120;
 const TRAINER_PAYOUT_PER_LEVEL = 5;
@@ -206,7 +207,15 @@ export class BattleService {
       // Gera um ID exclusivo para o treinador oponente desta sessão
       opponentTrainerId = 1000 + Math.floor(Math.random() * 899000);
       const customRoster: Array<{ species: NonNullable<Awaited<ReturnType<typeof pokeApiService.ensureSpecies>>>; level: number }> = [];
-      if (trainerKey === 'yumi-petalburg-gym') {
+      if (trainerKey === 'route110-passage-guard') {
+        const roster = [
+          [82, 'Magneton', 24], [304, 'Aron', 24], [125, 'Electabuzz', 25], [305, 'Lairon', 26],
+        ] as const;
+        for (const [pokedexNumber, name, level] of roster) {
+          const species = await pokeApiService.ensureSpecies({ pokedexNumber, name });
+          if (species) customRoster.push({ species, level });
+        }
+      } else if (trainerKey === 'yumi-petalburg-gym') {
         const poochyena = await pokeApiService.ensureSpecies({ pokedexNumber: 261, name: 'Poochyena' });
         const purrloin = await pokeApiService.ensureSpecies({ pokedexNumber: 509, name: 'Purrloin' });
         if (poochyena) customRoster.push({ species: poochyena, level: 13 });

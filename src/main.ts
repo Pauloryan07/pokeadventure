@@ -560,6 +560,17 @@ const TRAINERS_BY_LOCATION: Partial<Record<LocationId, TrainerSpec[]>> = {
       tint: 0xf9c8ff,
     },
   ],
+  route110: [
+    {
+      id: 'route110-passage-guard',
+      name: 'Guarda da Passagem',
+      character: 'route110-guard',
+      x: 14,
+      y: 70,
+      challengeText: 'EI! O que você está fazendo aqui? Esta passagem é restrita. Não posso deixar você passar daqui...',
+      tint: 0xffffff,
+    },
+  ],
 };
 
 class RouteScene extends Phaser.Scene {
@@ -735,6 +746,14 @@ class RouteScene extends Phaser.Scene {
   private trainerCooldownCheckPending = false;
   private wildEncounterCancel?: { cancelar: () => void };
   private messageBox?: Phaser.GameObjects.Container;
+  private route110ReinforcementTiles: Array<{ x: number; y: number; direction: 'back' | 'side' | 'front' }> = [];
+  private route110ReinforcementActors: Phaser.GameObjects.Container[] = [];
+  private route110ArrivalActors: Phaser.GameObjects.Container[] = [];
+  private route110ArrivalTiles: Array<{ x: number; y: number }> = [];
+  private route110TravelActive = false;
+  private route110CutsceneTimer?: Phaser.Time.TimerEvent;
+  private route110CutsceneCleanup?: () => void;
+  private route110Surrounded = false;
   private lastEncounter = 0;
   private lastWildId?: number;
   private mapLayers: Phaser.Tilemaps.TilemapLayer[] = [];
@@ -788,6 +807,12 @@ class RouteScene extends Phaser.Scene {
     this.load.image('slateport-tm-case-scientist', '/assets/characters/slateport-tm-case-scientist.png');
     this.load.image('slateport-boxstore-scientist', '/assets/characters/slateport-boxstore-scientist.png');
     this.load.image('slateport-elder-guard', '/assets/characters/slateport-elder-guard.png');
+    this.load.image('route110-guard', '/assets/characters/route110-guard.png');
+    this.load.image('route110-astra-guest', '/assets/characters/route110-astra-guest.png');
+    this.load.spritesheet('route110-charizard', '/assets/montarias/charizard.png', { frameWidth: 64, frameHeight: 64 });
+    for (const direction of ['back', 'side', 'front'] as const) {
+      this.load.image(`route110-reinforcement-${direction}`, `/assets/characters/route110-reinforcement-${direction}.png`);
+    }
     this.load.image('boxstore-vendor', '/assets/characters/boxstore-vendor.png?v=2');
     this.load.image('box-normal', '/assets/items/box-normal.png');
     this.load.image('box-rare', '/assets/items/box-rare.png');
@@ -2655,6 +2680,16 @@ class RouteScene extends Phaser.Scene {
   }
 
   private createLocationMap(locationId: LocationId) {
+    this.route110CutsceneTimer?.remove();
+    this.route110CutsceneTimer = undefined;
+    this.route110CutsceneCleanup?.();
+    for (const actor of this.route110ArrivalActors) actor.destroy(true);
+    this.route110ArrivalActors = [];
+    this.route110ArrivalTiles = [];
+    for (const actor of this.route110ReinforcementActors) actor.destroy(true);
+    this.route110ReinforcementActors = [];
+    this.route110ReinforcementTiles = [];
+    this.route110Surrounded = false;
     if (locationId !== this.location) this.nextPollutionDamageAt = 0;
     this.dewfordDecorationCollisionTiles.clear();
     this.clearOnlineTrainers();
@@ -2935,6 +2970,7 @@ class RouteScene extends Phaser.Scene {
         this.addSlateportTmShopTag(art);
       }
       if (locationId === 'route104') this.addOvergrownVines(art);
+      if (locationId === 'route110') this.addDestroyedRoute110Bridge(art);
       if (locationId === 'rustboro') {
         // Replace Rustboro's gym facade while leaving the larger house to its west untouched.
         for (const group of ['3', '4']) {
@@ -4680,6 +4716,49 @@ class RouteScene extends Phaser.Scene {
         await activeContext.close();
       },
     };
+  }
+
+  private addDestroyedRoute110Bridge(art: Phaser.GameObjects.GameObject[]) {
+    // A collapsed section of the cycling bridge, across its full width.
+    const left = 10;
+    const top = 40;
+    for (let y = top; y <= 43; y++) {
+      for (let x = left; x <= 14; x++) {
+        for (const group of ['3', '4', '5']) {
+          for (const layer of this.mapLayersByGroup[group] ?? []) layer.removeTileAt(x, y, true, false);
+        }
+        this.collisionLayer.putTileAt(1, x, y, false);
+      }
+    }
+    const key = 'route110-collapsed-bridge';
+    if (!this.textures.exists(key)) {
+      const g = this.make.graphics({ x: 0, y: 0 });
+      g.fillStyle(0x287eaa).fillRect(0, 0, 80, 64);
+      for (let y = 4; y < 64; y += 8) {
+        for (let x = (y % 3) * 3; x < 76; x += 15) {
+          g.fillStyle(0x409abd).fillRect(x, y, 7, 2);
+          g.fillStyle(0x63b1c7).fillRect(x + 2, y, 3, 1);
+        }
+      }
+      const edge = [0, 5, 3, 8, 4, 10, 6, 3, 8, 5, 9, 2, 0];
+      for (let x = 0; x < 80; x += 4) {
+        const a = edge[(x / 4) % edge.length];
+        const b = edge[(x / 4 + 5) % edge.length];
+        g.fillStyle(0x39495a).fillRect(x, 0, 4, a + 4);
+        g.fillStyle(0x8997a3).fillRect(x, 0, 4, a + 1);
+        g.fillStyle(0xb2bec4).fillRect(x, 0, 4, 2);
+        g.fillStyle(0x39495a).fillRect(x, 60 - b, 4, b + 4);
+        g.fillStyle(0x8997a3).fillRect(x, 63 - b, 4, b + 1);
+      }
+      for (const [x, y] of [[14, 22], [35, 39], [58, 24], [70, 44]]) {
+        g.fillStyle(0x445567).fillRect(x, y, 5, 4);
+        g.fillStyle(0x9daab0).fillRect(x, y, 4, 2);
+      }
+      g.generateTexture(key, 80, 64);
+      g.destroy();
+    }
+    art.push(this.add.image(left * TILE, top * TILE, key).setOrigin(0)
+      .setDisplaySize(5 * TILE, 4 * TILE).setDepth(3.9));
   }
 
   private addOvergrownVines(art: Phaser.GameObjects.GameObject[]) {
@@ -6969,7 +7048,8 @@ class RouteScene extends Phaser.Scene {
         console.warn('[Dewford] Não foi possível aplicar o dano da poluição.', error);
       }).finally(() => { this.pollutionDamagePending = false; });
     }
-    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pvpUi?.isModalOpen() || this.inventoryOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || document.getElementById('pokemart-screen')?.hidden === false || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox) return;
+    if (this.changingMap || !this.gameStarted || this.menuOpen || this.pvpUi?.isModalOpen() || this.inventoryOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || document.getElementById('pokemart-screen')?.hidden === false || this.starterModalOpen || this.healConfirmBox || this.pokecenterHealing || !this.player || this.moving || this.battleOpen || this.messageBox || this.trainerCooldownCheckPending || this.route110Surrounded) return;
+    if (this.route110TravelActive) return;
     if (this.waitForMovementRelease) {
       if (this.isMovementKeyDown()) return;
       this.waitForMovementRelease = false;
@@ -7113,6 +7193,11 @@ class RouteScene extends Phaser.Scene {
       this.speakWithSlateportGatekeeper();
       return;
     }
+    if (this.location === 'slateport' && this.hasDefeatedDrZero() && dy === -1
+      && nextGridY === 8 && nextGridX >= 17 && nextGridX <= 19) {
+      this.changeLocation('route110', 'south', nextGridX, this.mapWidth);
+      return;
+    }
     if (this.location === 'route107'
       && (nextGridX >= this.mapWidth - 1 || nextGridY <= 0 || nextGridY >= this.mapHeight - 1)) {
       this.stopPlayer();
@@ -7229,6 +7314,24 @@ class RouteScene extends Phaser.Scene {
         : 4 + this.gridY / Math.max(1, this.mapHeight));
       if (!this.isMovementKeyDown()) this.stopPlayer();
       if (this.inBuildingInterior) return;
+      if (this.location === 'route110' && !this.getRoute110Arrival() && this.route110GuardDefeated() && !this.route110ReinforcementTiles.length) {
+        const guard = this.trainers.find((t) => t.id === 'route110-passage-guard');
+        if (guard && Math.abs(guard.gridX - this.gridX) + Math.abs(guard.gridY - this.gridY) <= 2) {
+          this.stopPlayer();
+          this.speakRoute110GuardAfterVictory();
+          return;
+        }
+      }
+      const passageGuard = this.nearbyRoute110Guard();
+      if (passageGuard && !this.messageBox && !this.trainerCooldownCheckPending) {
+        this.stopPlayer();
+        if (!this.hasStarter()) {
+          this.showMessage('GUARDA DA PASSAGEM', 'Volte quando tiver um Pokémon parceiro.');
+        } else {
+          void this.promptTrainerChallenge(passageGuard);
+        }
+        return;
+      }
       const repelActive = this.repelStepsRemaining > 0;
       if (repelActive) this.repelStepsRemaining -= 1;
       const metWild = this.wildPokemon.find((wild) =>
@@ -7317,6 +7420,9 @@ class RouteScene extends Phaser.Scene {
   }
 
   private isExitCell(side: Side, x: number, y: number) {
+    if (this.location === 'slateport' && side === 'north') {
+      return this.hasDefeatedDrZero() && x >= 17 && x <= 19 && !this.isBlocked(x, y);
+    }
     const passage = side === 'north' || side === 'south' ? STARTING_PORTALS[this.location]?.[side] : undefined;
     return (!passage || (x >= passage.minX && x <= passage.maxX)) && !this.isBlocked(x, y);
   }
@@ -7342,8 +7448,14 @@ class RouteScene extends Phaser.Scene {
   }
 
   private isBlocked(x: number, y: number) {
+    if (this.location === 'route110' && this.route110ArrivalTiles.some((t) => t.x === x && t.y === y)) return true;
+    if (this.location === 'route110' && this.route110ReinforcementTiles.some((t) => t.x === x && t.y === y)) return true;
+    if (this.location === 'route110' && x >= 10 && x <= 14 && y >= 40 && y <= 43) return true;
     if (this.trainers.some((t) => t.gridX === x && t.gridY === y)) return true;
     if (this.isSlateportGatekeeperTile(x, y)) return true;
+    // The north gate's Tiled collision spans the corridor under the awning.
+    if (this.location === 'slateport' && this.hasDefeatedDrZero()
+      && x >= 17 && x <= 19 && y >= 0 && y <= 9) return false;
     if (this.location === 'route107'
       && (x >= this.mapWidth - 2 || y <= 1 || y >= this.mapHeight - 2)) return true;
     if (this.location === 'dewford' && y === 0) return true;
@@ -7514,6 +7626,9 @@ class RouteScene extends Phaser.Scene {
   }
 
   private findEntryPoint(side: Side, sourceAlong: number, sourceEdgeLength: number) {
+    if (this.location === 'slateport' && side === 'north') {
+      return this.hasDefeatedDrZero() ? { x: 18, y: 9 } : undefined;
+    }
     // Route 107 enters Dewford through its east edge, beside the open plaza.
     if (this.location === 'dewford' && side === 'east') {
       return this.isBlocked(18, 8) ? undefined : { x: 18, y: 8 };
@@ -7735,23 +7850,34 @@ class RouteScene extends Phaser.Scene {
 
   private spawnTrainers() {
     this.clearTrainers();
+    if (this.location === 'route110') this.migrateRoute110RescueScene();
+    const arrival = this.location === 'route110' ? this.getRoute110Arrival() : undefined;
     const specs = TRAINERS_BY_LOCATION[this.location] ?? [];
     for (const spec of specs) {
-      const pos = this.findNearestWalkable(spec.x, spec.y);
+      if (arrival && spec.id === 'route110-passage-guard') continue;
+      // The Route 110 guard stands on the grass immediately west of the bridge.
+      // Do not relocate him based on the bridge's decorative tile collisions.
+      const pos = spec.id === 'route110-passage-guard'
+        ? { x: spec.x, y: spec.y }
+        : this.findNearestWalkable(spec.x, spec.y);
       const px = pos.x * TILE + TILE / 2;
       const py = (pos.y + 1) * TILE;
       const charDef = getCharacter(spec.character ?? 'youngster');
       const textures = resolveSprites(this.textures, charDef);
       const outerShadow = this.add.ellipse(1, -11, 28, 9, 0x0a1a0e, 0.22);
       const innerShadow = this.add.ellipse(0, -11, 19, 6, 0x08140c, 0.36);
-      const figure = this.add.sprite(0, 0, textures.walk, charDef.frames.down[0])
-        .setDisplaySize(TILE, TILE * 2)
+      const figure = (spec.character === 'route110-guard' && this.textures.exists('route110-guard')
+        ? this.add.image(0, 0, 'route110-guard')
+        : this.add.sprite(0, 0, textures.walk, charDef.frames.down[0]))
+        .setDisplaySize(spec.character === 'route110-guard' ? TILE * 1.05 : TILE,
+          spec.character === 'route110-guard' ? TILE * 1.55 : TILE * 2)
         .setOrigin(0.5, 1);
       // Aplica tint apenas em fallback (quando usa o próprio spritesheet, preserva as cores originais da batalha)
-      if (textures.walk === 'player-brendan' && charDef.id !== 'brendan') {
+      if (spec.character !== 'route110-guard' && textures.walk === 'player-brendan' && charDef.id !== 'brendan') {
         figure.setTint(spec.tint);
       }
-      const nameText = this.add.text(0, -TILE * 2 - 2, spec.name, {
+      const trainerHeight = spec.character === 'route110-guard' ? TILE * 1.55 : TILE * 2;
+      const nameText = this.add.text(0, -trainerHeight - 2, spec.name, {
         fontFamily: "'Montserrat', system-ui, -apple-system, sans-serif",
         fontSize: '11px',
         fontStyle: 'bold',
@@ -7761,7 +7887,7 @@ class RouteScene extends Phaser.Scene {
       const tagW = Math.max(54, nameText.width + 14);
       const tagH = 18;
       const nameTagBg = this.add.graphics();
-      nameTagBg.fillStyle(0x111714, 0.74).fillRoundedRect(-tagW / 2, -TILE * 2 - 2 - tagH / 2, tagW, tagH, 4);
+      nameTagBg.fillStyle(0x111714, 0.74).fillRoundedRect(-tagW / 2, -trainerHeight - 2 - tagH / 2, tagW, tagH, 4);
       const container = this.add.container(px, py, [outerShadow, innerShadow, figure, nameTagBg, nameText])
         .setDepth(4 + pos.y / Math.max(1, this.mapHeight));
 
@@ -7782,6 +7908,209 @@ class RouteScene extends Phaser.Scene {
         container,
       });
     }
+    if (this.location === 'route110') {
+      if (arrival) this.placeRoute110Arrival(arrival);
+      else this.restoreRoute110Reinforcements();
+    }
+  }
+
+  private route110SceneKey() {
+    return `pokeadventure:route110-reinforcements:${this.account?.trainerId ?? 'guest'}`;
+  }
+
+  private placeRoute110Reinforcements(tiles: typeof this.route110ReinforcementTiles) {
+    if (this.location !== 'route110' || this.route110ReinforcementTiles.length) return;
+    this.route110ReinforcementTiles = tiles;
+    for (const tile of tiles) {
+      const key = `route110-reinforcement-${tile.direction}`;
+      const x = (tile.x + 0.5) * TILE;
+      const y = (tile.y + 1) * TILE;
+      const shadow = this.add.ellipse(0, -11, 28, 9, 0x0a1a0e, 0.35);
+      const sprite = this.add.image(0, 0, key).setOrigin(0.5, 1).setDisplaySize(TILE * 1.05, TILE * 1.55);
+      const actor = this.add.container(x, y, [shadow, sprite]).setDepth(4 + tile.y / Math.max(1, this.mapHeight));
+      this.route110ReinforcementActors.push(actor);
+    }
+  }
+
+  private restoreRoute110Reinforcements() {
+    try {
+      const saved = localStorage.getItem(this.route110SceneKey());
+      if (!saved) return;
+      const tiles = JSON.parse(saved) as typeof this.route110ReinforcementTiles;
+      if (Array.isArray(tiles) && tiles.length === 3 && tiles.every((t) =>
+        Number.isInteger(t.x) && Number.isInteger(t.y) && ['back', 'side', 'front'].includes(t.direction))) {
+        this.placeRoute110Reinforcements(tiles);
+        this.route110Surrounded = tiles.some((t) => t.x === this.gridX && Math.abs(t.y - this.gridY) <= 1)
+          && tiles.some((t) => t.y === this.gridY && t.x === this.gridX - 1);
+        if (this.route110Surrounded) this.scheduleRoute110Cutscene();
+      }
+    } catch { /* armazenamento indisponível */ }
+  }
+
+  private showRoute110Reinforcements() {
+    const tiles = [
+      { x: this.gridX, y: this.gridY + 1, direction: 'back' as const },
+      { x: this.gridX - 1, y: this.gridY, direction: 'side' as const },
+      { x: this.gridX, y: this.gridY - 1, direction: 'front' as const },
+    ];
+    this.stopPlayer();
+    this.route110Surrounded = true;
+    this.cameras.main.flash(350, 255, 255, 255);
+    this.placeRoute110Reinforcements(tiles);
+    try { localStorage.setItem(this.route110SceneKey(), JSON.stringify(tiles)); } catch { /* armazenamento indisponível */ }
+    this.scheduleRoute110Cutscene();
+  }
+
+  private getRoute110Arrival(): { x: number; y: number } | undefined {
+    try {
+      const saved = localStorage.getItem(this.route110SceneKey() + ':arrival:rescue');
+      if (!saved) return;
+      const point = JSON.parse(saved);
+      if (Number.isInteger(point.x) && Number.isInteger(point.y)) return point;
+    } catch { /* armazenamento indisponível */ }
+  }
+
+  private migrateRoute110RescueScene() {
+    try {
+      const key = this.route110SceneKey();
+      if (this.account?.trainerId === 1000000 && !localStorage.getItem(key + ':reset-before-guard')) {
+        localStorage.removeItem(`pokeadventure:route110-guard:${this.account.trainerId}`);
+        localStorage.removeItem(key + ':arrival');
+        localStorage.removeItem(key + ':arrival:rescue');
+        localStorage.removeItem(key);
+        localStorage.setItem(key + ':reset-before-guard', 'true');
+      }
+      // A cena antiga podia marcar a entrada como concluída antes de O Resgate.
+      if (localStorage.getItem(key + ':arrival') && !localStorage.getItem(key + ':arrival:rescue')) {
+        localStorage.removeItem(key + ':arrival');
+        localStorage.removeItem(key);
+      }
+    } catch { /* armazenamento indisponível */ }
+  }
+
+  private scheduleRoute110Cutscene() {
+    if (this.route110CutsceneTimer || this.route110CutsceneCleanup) return;
+    this.route110CutsceneTimer = this.time.delayedCall(1800, () => {
+      this.route110CutsceneTimer = undefined;
+      if (this.location !== 'route110' || !this.route110Surrounded) return;
+      this.playRoute110Cutscene();
+    });
+  }
+
+  private playRoute110Cutscene() {
+    const frame = document.createElement('iframe');
+    frame.title = 'Entrada da Equipe Astra';
+    frame.src = `/route110-rescue.html${this.musicMuted ? '?muted=1' : ''}`;
+    frame.allow = 'autoplay';
+    Object.assign(frame.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', border: '0', zIndex: '10000', background: '#000' });
+    const cleanup = () => {
+      window.clearTimeout(timeout);
+      window.removeEventListener('message', onMessage);
+      frame.remove();
+      this.route110CutsceneCleanup = undefined;
+    };
+    const finish = () => {
+      if (this.route110CutsceneCleanup !== cleanup) return;
+      cleanup();
+      if (this.location !== 'route110') return;
+      const front = this.route110ReinforcementTiles.find((t) => t.direction === 'front');
+      const center = front ? { x: front.x, y: front.y + 1 } : { x: this.gridX, y: this.gridY };
+      for (const actor of this.route110ReinforcementActors) actor.destroy(true);
+      this.route110ReinforcementActors = [];
+      this.route110ReinforcementTiles = [];
+      const guard = this.trainers.find((t) => t.id === 'route110-passage-guard');
+      if (guard) {
+        guard.container.destroy(true);
+        this.trainers = this.trainers.filter((t) => t !== guard);
+      }
+      try { localStorage.setItem(this.route110SceneKey() + ':arrival:rescue', JSON.stringify(center)); } catch { /* armazenamento indisponível */ }
+      this.placeRoute110Arrival(center);
+      this.route110Surrounded = false;
+      this.cameras.main.flash(250, 255, 255, 255);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin === window.location.origin && event.source === frame.contentWindow && event.data?.type === 'route110-rescue-end') finish();
+    };
+    const timeout = window.setTimeout(finish, 30000);
+    this.route110CutsceneCleanup = cleanup;
+    window.addEventListener('message', onMessage);
+    frame.addEventListener('error', finish, { once: true });
+    document.body.append(frame);
+  }
+
+  private placeRoute110Arrival(center: { x: number; y: number }) {
+    if (this.route110ArrivalActors.length) return;
+    const guest = { x: center.x - 2, y: center.y };
+    const charizard = { x: center.x - 4, y: center.y };
+    this.route110ArrivalTiles = [guest, charizard];
+    const guestSprite = this.add.image(0, 0, 'route110-astra-guest').setOrigin(0.5, 1)
+      .setDisplaySize(TILE * 0.9, TILE * 1.33);
+    const guestActor = this.add.container((guest.x + 0.5) * TILE, (guest.y + 1) * TILE, [
+      this.add.ellipse(0, -9, 26, 8, 0x0a1a0e, 0.35), guestSprite,
+    ]).setDepth(4 + guest.y / Math.max(1, this.mapHeight));
+    const dragon = this.add.sprite(0, 0, 'route110-charizard', 8).setOrigin(0.5, 1)
+      .setDisplaySize(TILE * 2.2, TILE * 2.2);
+    const dragonActor = this.add.container((charizard.x + 0.5) * TILE, (charizard.y + 1) * TILE, [
+      this.add.ellipse(0, -7, 38, 11, 0x0a1a0e, 0.32), dragon,
+    ]).setDepth(4 + charizard.y / Math.max(1, this.mapHeight));
+    this.route110ArrivalActors = [dragonActor, guestActor];
+  }
+
+  private isFacingRoute110Guest() {
+    if (this.location !== 'route110' || !this.route110ArrivalTiles.length) return false;
+    const guest = this.route110ArrivalTiles[0];
+    const frontX = this.gridX + (this.facingFrame === 2 ? (this.playerSprite.flipX ? 1 : -1) : 0);
+    const frontY = this.gridY + (this.facingFrame === 0 ? 1 : this.facingFrame === 1 ? -1 : 0);
+    return guest.x === frontX && guest.y === frontY;
+  }
+
+  private speakWithRoute110Guest() {
+    const next = (message: string, onConfirm: () => void) =>
+      this.showMessage('DESCONHECIDO', message, { prompt: 'ESPAÇO · CONTINUAR ›', onConfirm });
+    next('Ufa, ainda bem que eu estava por perto, ksksksksk! Ah, desculpa se te assustei.', () =>
+      next('Meu nome é... deixa pra lá. Por enquanto, não vou me apresentar. Agora, uma coisa.', () =>
+        next('Não vá por esse caminho. Está cheio de membros da Equipe Astra. A cidade acima virou o centro deles.', () =>
+          next('Não é interessante você ir lá agora. O próximo ginásio fica em Lavaridge Town. Venha, vou te levar no meu amigão!', () => {
+            void this.travelToLavaridgeWithGuest();
+          })
+        )
+      )
+    );
+  }
+
+  private travelToLavaridgeWithGuest() {
+    if (this.route110TravelActive || this.changingMap) return;
+    this.route110TravelActive = true;
+    this.stopPlayer();
+    const frame = document.createElement('iframe');
+    frame.title = 'Viagem para Lavaridge Town';
+    frame.src = '/route110-travel.html';
+    Object.assign(frame.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', border: '0', zIndex: '10000', background: '#000' });
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timeout);
+      window.removeEventListener('message', onMessage);
+      const close = () => { frame.remove(); this.route110TravelActive = false; };
+      if (this.location !== 'route110' || this.changingMap) { close(); return; }
+      this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_IN_COMPLETE, close);
+      this.changeLocation('lavaridge', 'south', 0, 1);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin === window.location.origin && event.source === frame.contentWindow && event.data?.type === 'route110-travel-loaded') finish();
+    };
+    const timeout = window.setTimeout(finish, 12000);
+    window.addEventListener('message', onMessage);
+    frame.addEventListener('error', finish, { once: true });
+    document.body.append(frame);
+  }
+
+  private speakRoute110GuardAfterVictory() {
+    this.showMessage('GUARDA DA PASSAGEM', 'Droga... Hahahahahah! Vou ter que chamar reforço. ASTRAAAAAA!', {
+      prompt: 'ESPAÇO · CONTINUAR ›',
+      onConfirm: () => this.showRoute110Reinforcements(),
+    });
   }
 
   private findAdjacentTrainer(): ActiveTrainer | undefined {
@@ -7790,12 +8119,26 @@ class RouteScene extends Phaser.Scene {
     );
   }
 
+  private route110GuardDefeated() {
+    try { return localStorage.getItem(`pokeadventure:route110-guard:${this.account?.trainerId ?? 'guest'}`) === 'true'; }
+    catch { return false; }
+  }
+
+  private nearbyRoute110Guard() {
+    if (this.location !== 'route110' || this.route110GuardDefeated()) return undefined;
+    return this.trainers.find((t) => t.id === 'route110-passage-guard'
+      && Math.abs(t.gridX - this.gridX) + Math.abs(t.gridY - this.gridY) <= 2);
+  }
+
   private async promptTrainerChallenge(trainer: ActiveTrainer) {
+    if (trainer.id === 'route110-passage-guard' && this.route110GuardDefeated()) return;
     if (this.trainerCooldownCheckPending || this.messageBox) return;
     this.trainerCooldownCheckPending = true;
     try {
       const cooldown = await battleApi.getTrainerCooldown(trainer.id);
-      if (!this.gameStarted || this.changingMap || this.battleOpen || this.findAdjacentTrainer()?.id !== trainer.id) return;
+      const nearby = () => trainer.id === 'route110-passage-guard'
+        ? this.nearbyRoute110Guard()?.id === trainer.id : this.findAdjacentTrainer()?.id === trainer.id;
+      if (!this.gameStarted || this.changingMap || this.battleOpen || !nearby()) return;
       if (cooldown.remainingMs > 0) {
         const seconds = Math.ceil(cooldown.remainingMs / 1000);
         this.showMessage(
@@ -7817,7 +8160,7 @@ class RouteScene extends Phaser.Scene {
         borderColor: 0xfca5a5,
       });
     } catch (error) {
-      if (!this.messageBox && !this.changingMap && this.findAdjacentTrainer()?.id === trainer.id) {
+      if (!this.messageBox && !this.changingMap && (this.findAdjacentTrainer()?.id === trainer.id || this.nearbyRoute110Guard()?.id === trainer.id)) {
         this.showMessage('TREINADOR', error instanceof Error ? error.message : 'Não foi possível consultar o treinador.');
       }
     } finally {
@@ -7826,6 +8169,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private interact() {
+    if (this.route110TravelActive) return;
     if (document.getElementById('pokemart-screen')?.hidden === false) return;
     if (this.changingMap || !this.gameStarted || this.menuOpen || this.pvpUi?.isModalOpen() || this.starterModalOpen || this.storageOpen || this.houseChestOpen || this.houseBreedingOpen || document.getElementById('pookpe-screen')?.hidden === false || document.getElementById('pokeimoveis-screen')?.hidden === false || this.battleOpen || this.battleOverlay.isOpen()) return;
     if (this.healConfirmBox) {
@@ -7861,6 +8205,10 @@ class RouteScene extends Phaser.Scene {
     }
 
     if (!this.inBuildingInterior) {
+      if (this.isFacingRoute110Guest()) {
+        this.speakWithRoute110Guest();
+        return;
+      }
       const trainer = this.findAdjacentTrainer();
       if (trainer) {
         if (!this.hasStarter()) {
@@ -11363,6 +11711,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private getTrainerPortraitUrl(characterId: string): Promise<string> {
+    if (characterId === 'route110-guard') return Promise.resolve('/assets/characters/route110-guard.png');
     if (characterId === 'magnus') return Promise.resolve('/assets/characters/magnus-battle-sprite.png');
     if (characterId === 'lee') {
       return Promise.resolve('/assets/characters/lee-battle-entrance.png');
@@ -11485,7 +11834,11 @@ class RouteScene extends Phaser.Scene {
           this.rememberPokemon(dexNum);
         }
       }
-      if (encounter.type === 'TRAINER' && encounter.trainerKey === 'dr-zero-slateport' && result.status === 'PLAYER_WON') {
+      if (encounter.type === 'TRAINER' && encounter.trainerKey === 'route110-passage-guard' && result.status === 'PLAYER_WON') {
+        try { localStorage.setItem(`pokeadventure:route110-guard:${this.account?.trainerId ?? 'guest'}`, 'true'); } catch { /* armazenamento indisponível */ }
+        if (result.trainerReward) void this.refreshMoneyAfterTrainerBattle();
+        this.speakRoute110GuardAfterVictory();
+      } else if (encounter.type === 'TRAINER' && encounter.trainerKey === 'dr-zero-slateport' && result.status === 'PLAYER_WON') {
         try { localStorage.setItem(this.drZeroVictoryKey(), 'true'); } catch { /* armazenamento indisponível */ }
         this.removeSlateportGatekeeper();
         if (result.trainerReward) void this.refreshMoneyAfterTrainerBattle();

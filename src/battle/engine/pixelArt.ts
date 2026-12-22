@@ -340,6 +340,7 @@ export class PixelArtAssets {
   private leeTrainerSheet: DrawableImage | null = null;
   private magnusTrainerSheet: DrawableImage | null = null;
   private drZeroTrainerSheet: DrawableImage | null = null;
+  private route110GuardSheet: DrawableImage | null = null;
   private trainerLoadPromise: Promise<void> | null = null;
 
   private directionalCache = new Map<number, DirectionalPokemonPack>();
@@ -369,6 +370,7 @@ export class PixelArtAssets {
           this.preloadLeeTrainerSheet(),
           this.preloadMagnusTrainerSheet(),
           this.preloadDrZeroTrainerSheet(),
+          this.preloadRoute110GuardSheet(),
         ]);
         const activeCharacter = loadTrainer()?.character;
         if (activeCharacter) {
@@ -590,6 +592,16 @@ export class PixelArtAssets {
 
   public getDrZeroTrainerSheet(): DrawableImage | null {
     return this.drZeroTrainerSheet;
+  }
+
+  private async preloadRoute110GuardSheet(): Promise<void> {
+    try {
+      this.route110GuardSheet = await loadDecodedImage('/assets/characters/route110-guard.png', false);
+    } catch { /* usa o sprite padrão */ }
+  }
+
+  public getRoute110GuardSheet(): DrawableImage | null {
+    return this.route110GuardSheet;
   }
 
   public getPlayerTrainerSheet(characterId?: string): DrawableImage | null {

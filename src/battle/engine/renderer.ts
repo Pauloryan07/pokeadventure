@@ -346,9 +346,12 @@ export class ArenaRenderer {
     const isLee = side === 'OPPONENT' && trainerKey === 'lee-rustboro-gym';
     const isMagnus = side === 'OPPONENT' && trainerKey === 'magnus-dewford-gym';
     const isDrZero = side === 'OPPONENT' && trainerKey === 'dr-zero-slateport';
+    const isRoute110Guard = side === 'OPPONENT' && trainerKey === 'route110-passage-guard';
     const sheet =
       side === 'PLAYER'
         ? this.pixelAssets.getPlayerTrainerSheet(playerCharacterId)
+        : isRoute110Guard
+          ? this.pixelAssets.getRoute110GuardSheet() ?? this.pixelAssets.getRivalTrainerSheet()
         : isDrZero
           ? this.pixelAssets.getDrZeroTrainerSheet() ?? this.pixelAssets.getRivalTrainerSheet()
           : isMagnus
@@ -380,6 +383,16 @@ export class ArenaRenderer {
     }
 
     const drawH = 56;
+    if (isRoute110Guard && sheet === this.pixelAssets.getRoute110GuardSheet()) {
+      const drawW = Math.round(drawH * sheet.width / sheet.height);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(x + rx, y + 6 + ry);
+      ctx.scale((isLeftSide ? -1 : 1) * scaleX, scaleY);
+      ctx.drawImage(sheet, 0, 0, sheet.width, sheet.height, -drawW / 2, -drawH, drawW, drawH);
+      ctx.restore();
+      return;
+    }
     if (isDrZero && sheet === this.pixelAssets.getDrZeroTrainerSheet()) {
       const drawW = Math.round(drawH * sheet.width / sheet.height);
       ctx.save();
