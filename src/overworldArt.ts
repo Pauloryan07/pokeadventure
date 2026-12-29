@@ -97,10 +97,10 @@ export const OVERWORLD_PALETTES = {
 } as const;
 
 const ASH_COLORS = {
-  light: hexToAbgr('#869076'),
-  mid: hexToAbgr('#707b62'),
-  deep: hexToAbgr('#5a644f'),
-  dark: hexToAbgr('#46503f'),
+  light: hexToAbgr('#96908b'),
+  mid: hexToAbgr('#7d7772'),
+  deep: hexToAbgr('#655f5b'),
+  dark: hexToAbgr('#504b48'),
 };
 
 const SAND_COLORS = {
@@ -856,6 +856,7 @@ export function stylizeHoennMap(params: {
   authoredDirt?: CanvasImageSource;
   authoredTree?: CanvasImageSource;
   authoredTreeSlim?: CanvasImageSource;
+  deadTrees?: CanvasImageSource[];
   extraDirtRects?: Array<{ x: number; y: number; w: number; h: number }>;
 }): StylizeHoennResult {
   const {
@@ -873,6 +874,7 @@ export function stylizeHoennMap(params: {
     authoredDirt,
     authoredTree,
     authoredTreeSlim,
+    deadTrees,
     extraDirtRects,
   } = params;
 
@@ -1181,6 +1183,27 @@ export function stylizeHoennMap(params: {
     }
   }
 
+  if (locationId === 'lavaridge') {
+    // The town's second ground layer contains grass-edge autotiles around
+    // buildings. Remove those overlays so the ash ground shows underneath.
+    const grassEdges = new Set([12, 13, 125, 126, 237, 238, 239, 350, 351, 352]);
+    for (const layer of l1) {
+      for (let y = 0; y < mapHeight; y++) {
+        for (let x = 0; x < mapWidth; x++) {
+          if (grassEdges.has(layer.getTileAt(x, y)?.index ?? 0)) layer.removeTileAt(x, y, true, false);
+        }
+      }
+    }
+    for (let i = 0; i < terrainByTile.length; i++) {
+      if (!waterCells[i]) terrainByTile[i] = 2;
+    }
+    tallGrassCells.clear();
+    flowerCells.length = 0;
+    extraProps.length = 0;
+    dirtCells.fill(0);
+    hasDirt = false;
+    canopyShadeByTile.fill(0);
+  }
   if (hideNaturalDecorations) {
     trees.length = 0;
     landRocks.length = 0;
@@ -1305,7 +1328,11 @@ export function stylizeHoennMap(params: {
       getOrCreatePixelImage(scene, `ow-${locationId}-canopy`, pxW, pxH, scale, 6.2, (ctx) => {
         for (const tree of trees) {
           const sprite = sharedNatureSprites.getTree(tree.style);
-          if (authoredTree) {
+          if (deadTrees?.length) {
+            const variant = Math.floor(hash2d(Math.round(tree.x), Math.round(tree.y), seed) * deadTrees.length);
+            const sprite = deadTrees[variant];
+            ctx.drawImage(sprite, Math.round(tree.x - 24), Math.round(tree.y - 54), 48, 56);
+          } else if (authoredTree) {
             const mirrored = hash2d(Math.round(tree.x / 16), Math.round(tree.y / 16), seed + 907) > 0.5;
             const treeSprite = authoredTreeSlim && hash2d(Math.round(tree.x / 16), Math.round(tree.y / 16), seed + 1103) > 0.55
               ? authoredTreeSlim : authoredTree;

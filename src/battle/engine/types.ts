@@ -204,6 +204,8 @@ export interface FighterAnim {
 export interface Fighter {
   side: TeamSide;
   pokemon: PlayerPokemon;
+  visualOverrideUrl?: string;
+  visualOverrideFormId?: number;
   x: number;
   y: number;
   z: number;

@@ -42,6 +42,7 @@ export type BattleFinishResult = BattleStateDTO & {
 };
 
 const TRAINER_NPC_KEYS = new Set([
+  'kaien-lavaridge-gym',
   'rival-littleroot',
   'youngster-101',
   'bugcatcher-102',
@@ -211,6 +212,13 @@ export class BattleService {
         const roster = [
           [82, 'Magneton', 24], [304, 'Aron', 24], [125, 'Electabuzz', 25], [305, 'Lairon', 26],
         ] as const;
+        for (const [pokedexNumber, name, level] of roster) {
+          const species = await pokeApiService.ensureSpecies({ pokedexNumber, name });
+          if (species) customRoster.push({ species, level });
+        }
+      } else if (trainerKey === 'kaien-lavaridge-gym') {
+        const roster = [[59, 'Arcanine', 40], [126, 'Magmar', 38], [324, 'Torkoal', 37],
+          [229, 'Houndoom', 39], [323, 'Camerupt', 38], [6, 'Charizard', 42]] as const;
         for (const [pokedexNumber, name, level] of roster) {
           const species = await pokeApiService.ensureSpecies({ pokedexNumber, name });
           if (species) customRoster.push({ species, level });
@@ -1053,7 +1061,14 @@ export class BattleService {
       });
       if (awarded) {
         trainerReward = { amount: awarded.amount, cooldownUntil: awarded.availableAt };
-        if (battle.trainer_key === 'lee-rustboro-gym') {
+        if (battle.trainer_key === 'kaien-lavaridge-gym') {
+          const itemName = 'Pedra-Chave Mega';
+          await inventoryRepository.upsert({
+            trainer_id: trainerId, name: itemName, category: 'STATUS',
+            effect_value: 0, quantity: 1, description: 'Pedra-chave recebida de Kaien.',
+          });
+          trainerItemReward = { name: itemName };
+        } else if (battle.trainer_key === 'lee-rustboro-gym') {
           const itemName = 'TM Bullet Seed';
           await inventoryRepository.upsert({
             trainer_id: trainerId,

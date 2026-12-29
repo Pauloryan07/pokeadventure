@@ -8,7 +8,7 @@ import {
 } from './types';
 
 const CONFIGURED_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
-const DIRECT_BACKEND_FALLBACK = 'http://localhost:3002';
+const DIRECT_BACKEND_FALLBACK = 'http://localhost:3001';
 const AUTH_TOKEN_KEY = 'pokeadventure:session-token';
 const REQUEST_TIMEOUT_MS = 20_000;
 

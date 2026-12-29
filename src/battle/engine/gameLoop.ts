@@ -218,6 +218,12 @@ export class ArenaGameLoop {
   private hpLevelBonusByPokemonId = new Map<number, number>();
   private newlyUnlockedMovesByPokemonId = new Map<number, string[]>();
   private destroyed = false;
+  private megaXTriggered = false;
+  private megaXIntroActive = false;
+  private megaXIntroFrame: HTMLIFrameElement | null = null;
+  private megaXIntroMessageHandler: ((event: MessageEvent) => void) | null = null;
+  private megaXIntroTimeout: number | null = null;
+  private pendingMegaXTarget: Fighter | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -240,7 +246,7 @@ export class ArenaGameLoop {
     const worldHeight = Math.max(420, window.innerHeight);
     const bounds = computeArenaBounds(worldWidth, worldHeight);
 
-    const theme = trainerKey === 'magnus-dewford-gym'
+    const theme = trainerKey === 'kaien-lavaridge-gym' ? 'CAVE' : trainerKey === 'magnus-dewford-gym'
       ? 'METAL_GYM'
       : pvpConfig ? pvpConfig.arenaTheme : resolveArenaTheme(location);
     const obstacles = theme === 'METAL_GYM' ? [] : generateObstacles(theme, bounds);
@@ -402,6 +408,7 @@ export class ArenaGameLoop {
 
   public destroy(): void {
     this.destroyed = true;
+    this.closeMegaXIntro();
     this.vfx.clear();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
@@ -1082,6 +1089,7 @@ export class ArenaGameLoop {
 
   private handleMouseDown = (e: MouseEvent): void => {
     if (
+      this.megaXIntroActive ||
       this.state.status !== 'ONGOING' ||
       this.state.countdownTimer > 0.78 ||
       this.state.pendingKnockoutSide
@@ -1115,7 +1123,7 @@ export class ArenaGameLoop {
       e.stopPropagation();
     }
 
-    if (this.state.status !== 'ONGOING') return;
+    if (this.megaXIntroActive || this.state.status !== 'ONGOING') return;
 
     this.keysDown.add(isSpace ? ' ' : key);
 
@@ -1708,6 +1716,7 @@ export class ArenaGameLoop {
   ): void {
     if (target.hp <= 0 || (!bypassInvuln && target.invulnTimer > 0) || target.anim.state === 'FAINT') return;
 
+    const previousHp = target.hp;
     const mult = opts?.typeMultiplier ?? 1;
     const adjustedDamage =
       authoritativeHpOverride !== undefined
@@ -1724,6 +1733,24 @@ export class ArenaGameLoop {
       authoritativeHpOverride !== undefined
         ? Math.max(0, Math.min(target.maxHp, authoritativeHpOverride))
         : Math.max(0, target.hp - adjustedDamage);
+    const megaXThreshold = target.maxHp * 0.5;
+    const isKaienCharizard =
+      !this.pvp &&
+      this.state.trainerKey === 'kaien-lavaridge-gym' &&
+      target.side === 'OPPONENT' &&
+      target.pokemon.species.pokedex_number === 6;
+    if (
+      !this.megaXTriggered &&
+      isKaienCharizard &&
+      target.hp <= megaXThreshold
+    ) {
+      // Um golpe letal que cruza a marca não pode pular a transformação: segura o HP em 50%.
+      if (previousHp > megaXThreshold) {
+        target.hp = Math.max(1, Math.ceil(megaXThreshold));
+      }
+      this.megaXTriggered = true;
+      this.playMegaXIntro(target);
+    }
     target.knockVx += Math.cos(hitAngle) * knockback;
     target.knockVy += Math.sin(hitAngle) * knockback;
     if (opts?.slowDuration && opts.slowDuration > 0) {
@@ -1983,6 +2010,61 @@ export class ArenaGameLoop {
     });
   }
 
+  private playMegaXIntro(target: Fighter): void {
+    this.megaXIntroActive = true;
+    this.pendingMegaXTarget = target;
+    // Carrega as animações direcionais do Mega X durante a cena de transformação.
+    void this.renderer.preloadDirectionalForm(6, 1);
+
+    const frame = document.createElement('iframe');
+    frame.src = '/assets/animations/charizard-mega-x-intro.html';
+    frame.title = 'Transformação do Charizard em Mega Charizard X';
+    frame.setAttribute('aria-hidden', 'true');
+    Object.assign(frame.style, {
+      position: 'fixed',
+      inset: '0',
+      width: '100vw',
+      height: '100vh',
+      border: '0',
+      zIndex: '2147483000',
+      background: '#000',
+    });
+    this.megaXIntroFrame = frame;
+    this.megaXIntroMessageHandler = (event: MessageEvent) => {
+      if (event.source === frame.contentWindow && event.data?.type === 'charizard-mega-x-intro-done') {
+        this.finishMegaXIntro();
+      }
+    };
+    window.addEventListener('message', this.megaXIntroMessageHandler);
+    document.body.appendChild(frame);
+    this.megaXIntroTimeout = window.setTimeout(() => this.finishMegaXIntro(), 19000);
+  }
+
+  private finishMegaXIntro(): void {
+    if (!this.megaXIntroActive) return;
+    if (this.pendingMegaXTarget) {
+      this.pendingMegaXTarget.visualOverrideUrl = undefined;
+      this.pendingMegaXTarget.visualOverrideFormId = 1;
+    }
+    this.closeMegaXIntro();
+    this.emitHud();
+  }
+
+  private closeMegaXIntro(): void {
+    if (this.megaXIntroMessageHandler) {
+      window.removeEventListener('message', this.megaXIntroMessageHandler);
+      this.megaXIntroMessageHandler = null;
+    }
+    if (this.megaXIntroTimeout !== null) {
+      window.clearTimeout(this.megaXIntroTimeout);
+      this.megaXIntroTimeout = null;
+    }
+    this.megaXIntroFrame?.remove();
+    this.megaXIntroFrame = null;
+    this.pendingMegaXTarget = null;
+    this.megaXIntroActive = false;
+  }
+
   private tick = (now: number): void => {
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
@@ -2004,6 +2086,7 @@ export class ArenaGameLoop {
 
   private update(dt: number): void {
     const s = this.state;
+    if (this.megaXIntroActive) return;
 
     // Atualiza timers do input buffer mesmo durante hitstop curto
     if (this.dashBufferTimer > 0) {

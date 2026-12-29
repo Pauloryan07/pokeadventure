@@ -45,7 +45,7 @@ export async function preloadBattleAssets(
   const worldWidth = Math.max(640, window.innerWidth);
   const worldHeight = Math.max(420, window.innerHeight);
   const bounds = computeArenaBounds(worldWidth, worldHeight);
-  const theme = trainerKey === 'magnus-dewford-gym' ? 'METAL_GYM' : resolveArenaTheme(location);
+  const theme = trainerKey === 'kaien-lavaridge-gym' ? 'CAVE' : trainerKey === 'magnus-dewford-gym' ? 'METAL_GYM' : resolveArenaTheme(location);
 
   const activePlayer = battleData.activePlayerPokemon;
   const activeOpp = battleData.activeOpponentPokemon;
@@ -80,7 +80,7 @@ export async function preloadBattleAssets(
     await nextFrame();
     if (theme !== 'METAL_GYM') sharedThemeRenderer.warmUp(theme, worldWidth, worldHeight, bounds);
 
-    // Timeout de segurança (2.5s) para nunca travar a entrada caso a rede esteja offline/lenta
+    // Timeout de segurança para nunca travar a entrada caso a rede esteja offline ou lenta.
     await withTimeout(assetLoads, 2500);
   }
 

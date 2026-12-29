@@ -72,6 +72,20 @@ function isFighterBehindTree(f: Fighter, obs: Obstacle, halfCanopyW: number, can
 
 export class ArenaRenderer {
   private pixelAssets = sharedPixelAssets;
+  private visualOverrideImages = new Map<string, HTMLImageElement>();
+
+  public preloadVisualOverride(url: string): void {
+    if (this.visualOverrideImages.has(url)) return;
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.decoding = 'async';
+    image.src = url;
+    this.visualOverrideImages.set(url, image);
+  }
+
+  public preloadDirectionalForm(pokedexNumber: number, formId: number): Promise<void> {
+    return this.pixelAssets.preloadDirectionalForm(pokedexNumber, formId);
+  }
   private themeRenderer = sharedThemeRenderer;
   private metalGymBgCache: { key: string; canvas: HTMLCanvasElement } | null = null;
 
@@ -342,6 +356,14 @@ export class ArenaRenderer {
     ctx.ellipse(x, y + 6, 13, 5.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    if (side === 'OPPONENT' && trainerKey === 'kaien-lavaridge-gym') {
+      const sprite = getKaienBattleImage();
+      if (sprite.complete && sprite.naturalWidth) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(sprite, x - 20, y - 56, 40, 56);
+        return;
+      }
+    }
     const isYumi = side === 'OPPONENT' && trainerKey === 'yumi-petalburg-gym';
     const isLee = side === 'OPPONENT' && trainerKey === 'lee-rustboro-gym';
     const isMagnus = side === 'OPPONENT' && trainerKey === 'magnus-dewford-gym';
@@ -943,9 +965,15 @@ export class ArenaRenderer {
     isOnLeftSide: boolean
   ): void {
     const pokedexId = fighter.pokemon.species.pokedex_number;
-    const dirPack = this.pixelAssets.getDirectionalPokemon(pokedexId);
+    const overrideImage = fighter.visualOverrideUrl
+      ? this.visualOverrideImages.get(fighter.visualOverrideUrl) ?? null
+      : null;
+    const useVisualOverride = Boolean(overrideImage?.complete && overrideImage.naturalWidth > 0);
+    const dirPack = useVisualOverride
+      ? { status: 'missing' as const, refContentHeight: 24, drawScale: 2, clips: {} }
+      : this.pixelAssets.getDirectionalPokemon(pokedexId, fighter.visualOverrideFormId);
     const useDirectional = dirPack.status === 'ready';
-    const fallback = useDirectional ? null : this.resolveFallbackPokemonAsset(fighter);
+    const fallback = useDirectional || useVisualOverride ? null : this.resolveFallbackPokemonAsset(fighter);
     const a = fighter.anim;
 
     // 1. Efeito de impulso e rastro translúcido do Dash na cor do tipo
@@ -1127,7 +1155,14 @@ export class ArenaRenderer {
         ctx.globalAlpha = 0.36;
       }
 
-      if (useDirectional) {
+      if (useVisualOverride && overrideImage) {
+        const drawH = 58;
+        const drawW = Math.min(MAX_POKEMON_WIDTH, drawH * (overrideImage.naturalWidth / Math.max(1, overrideImage.naturalHeight)));
+        visualHeight = drawH;
+        const shouldFlip = fighter.flipX && fighter.facingDir !== 'up';
+        ctx.scale((shouldFlip ? -1 : 1) * a.scaleX * switchScale, a.scaleY * switchScale);
+        ctx.drawImage(overrideImage, -drawW * 0.5, -drawH, drawW, drawH);
+      } else if (useDirectional) {
         const clipSel = this.selectDirectionalClip(dirPack, a.state);
         if (clipSel) {
           const dir8 = angleToDir8(fighter.visualAngle);
@@ -1929,4 +1964,12 @@ export class ArenaRenderer {
     ctx.arcTo(x, y, x + w, y, r);
     ctx.closePath();
   }
+}
+let kaienBattleImage: HTMLImageElement | undefined;
+function getKaienBattleImage(): HTMLImageElement {
+  if (!kaienBattleImage) {
+    kaienBattleImage = new Image();
+    kaienBattleImage.src = '/assets/characters/kaien.png';
+  }
+  return kaienBattleImage;
 }

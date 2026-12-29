@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 
-const backendTarget = process.env.VITE_BACKEND_TARGET || 'http://localhost:3002';
+const backendTarget = process.env.VITE_BACKEND_TARGET || 'http://localhost:3001';
 
 export default defineConfig({
   server: {

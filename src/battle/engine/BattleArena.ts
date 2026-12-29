@@ -112,7 +112,7 @@ export class BattleArena {
     if (!options.hiddenUntilReveal) {
       document.body.classList.add('in-battle');
       this.renderStatusScreen(
-        'Preparando Arena...',
+        'Carregando Arena...',
         params.opponentType === 'WILD'
           ? `Carregando combate contra ${params.opponentName || 'Pokémon selvagem'}...`
           : `Preparando batalha contra ${params.trainerName || 'Treinador'}...`,
@@ -475,6 +475,7 @@ export class BattleArena {
     this.root.innerHTML = `
       <div class="arena-status-screen">
         <div class="arena-status-card">
+          ${!isError ? '<span class="arena-loading-spinner" role="status" aria-label="Carregando arena"></span>' : ''}
           <h3>${esc(title)}</h3>
           <p>${esc(message)}</p>
           ${

@@ -44,6 +44,7 @@ import {
 import { getCachedOrPrimaryDisplaySprite } from './battle/spriteStandard';
 import { formatPokemonTypePT, getTypePalette } from './battle/typeEffectiveness';
 import { iniciarEncontro, setWildEncounterAudioMuted } from './battle/wildEncounterIntro';
+import { playKaienIntro } from './battle/kaienIntro';
 import type { BattleStatus, InventoryItem, PlayerPokemon } from './battle/types';
 import {
   buildLabInterior,
@@ -328,6 +329,7 @@ const LOCATIONS: Record<string, { file: string; title: string }> = {
   everGrande: { file: 'ever-grande-city', title: 'Ever Grande City' },
   pacifidlog: { file: 'pacifidlog-town', title: 'Pacifidlog Town' },
   fortree: { file: 'fortree-city', title: 'Fortree City' },
+  forestTrail: { file: 'forest-trail', title: 'Trilha da Floresta' },
   lilycove: { file: 'lilycove-city', title: 'Lilycove City' },
   mossdeep: { file: 'mossdeep-city', title: 'Mossdeep City' },
   ...Object.fromEntries(Array.from({ length: 34 }, (_, index) => {
@@ -377,6 +379,9 @@ connect('slateport', 'south', 'route109', 'north');
 connect('mauville', 'east', 'route118', 'west');
 connect('route118', 'east', 'route119', 'west');
 connect('route119', 'north', 'fortree', 'south');
+// Atalho terrestre entre a cidade do ginásio de fogo e Fortree.
+connect('lavaridge', 'east', 'forestTrail', 'west');
+connect('forestTrail', 'east', 'fortree', 'west');
 connect('fortree', 'east', 'route120', 'west');
 connect('route120', 'east', 'route121', 'west');
 connect('route121', 'east', 'lilycove', 'west');
@@ -401,7 +406,6 @@ connect('route134', 'north', 'pacifidlog', 'south');
 connect('route114', 'west', 'fallarbor', 'east');
 connect('route114', 'south', 'route115', 'north');
 connect('route115', 'west', 'rustboro', 'north');
-connect('route112', 'north', 'lavaridge', 'south');
 connect('route112', 'west', 'route114', 'east');
 connect('route111', 'north', 'route112', 'south');
 connect('route112', 'east', 'route113', 'west');
@@ -442,6 +446,7 @@ const SPECIES: Record<number, string> = {
 };
 
 const WILD_BY_LOCATION: Record<string, number[]> = {
+  forestTrail: [43, 69, 187, 193, 214, 265, 278, 333, 352],
   route101: [16, 19, 161, 163, 261, 263, 265],
   route102: [10, 13, 16, 19, 43, 92, 161, 163, 165, 167, 183, 198, 200, 215, 228, 261, 263, 265, 270, 276, 278, 280, 285, 290, 353, 355],
   route103: [16, 21, 52, 161, 183, 278, 279, 263],
@@ -772,10 +777,37 @@ class RouteScene extends Phaser.Scene {
   private locationLabelCentered = false;
   private runStateLabel!: Phaser.GameObjects.Text;
 
+  private lavaridgeAsh?: Phaser.GameObjects.Graphics;
+
+  private updateLavaridgeAsh(time: number) {
+    const active = this.location === 'lavaridge' && !this.inBuildingInterior && this.gameStarted;
+    if (!active) {
+      this.lavaridgeAsh?.setVisible(false);
+      return;
+    }
+    if (!this.lavaridgeAsh?.active) {
+      this.lavaridgeAsh = this.add.graphics().setScrollFactor(0).setDepth(19);
+    }
+    const ash = this.lavaridgeAsh.setVisible(true);
+    ash.clear();
+    const width = this.scale.width;
+    const height = this.scale.height;
+    for (let i = 0; i < 110; i++) {
+      const speed = 0.025 + (i % 7) * 0.006;
+      const y = (i * 83.17 + time * speed) % (height + 12) - 6;
+      const x = ((i * 137.51 + time * 0.012 + Math.sin(time / 850 + i) * 12) % (width + 12)) - 6;
+      ash.fillStyle(i % 3 === 0 ? 0xd2c9bb : 0xaaa399, 0.35 + (i % 4) * 0.12);
+      ash.fillRect(Math.round(x), Math.round(y), i % 4 === 0 ? 3 : 2, 2);
+    }
+  }
+
   constructor() { super('route'); }
 
   preload() {
     this.load.image('hoenn-overworld', '/assets/gracidea/tileset.png');
+    this.load.image('kaien-gym-exterior', '/assets/gyms/lavaridge-exterior.png');
+    this.load.image('kaien-gym-interior', '/assets/gyms/lavaridge-interior.png');
+    this.load.image('lavaridge-ash-overworld', '/assets/overworld-custom/lavaridge-ash-tileset.png');
     this.load.image('dewford-metal-floor', '/assets/gracidea/hoenn/dewford-metal-floor.png');
     this.load.image('dewford-road-plate', '/assets/gracidea/hoenn/dewford-road-plate.png');
     this.load.image('dewford-gym-exterior', '/assets/gyms/dewford-gym-exterior.png');
@@ -787,6 +819,7 @@ class RouteScene extends Phaser.Scene {
     this.load.image('authored-overworld-plaza', '/assets/overworld-custom/plaza-sample.png');
     this.load.image('authored-overworld-tree', '/assets/overworld-custom/tree.png');
     this.load.image('authored-overworld-tree-slim', '/assets/overworld-custom/tree-slim.png');
+    for (let i = 0; i < 3; i++) this.load.image(`lavaridge-dead-tree-${i}`, `/assets/overworld-custom/lavaridge-dead-tree-${i}.png`);
     this.load.image('nurse-joy-source', '/assets/characters/nurse-joy-sheet.png');
     this.load.image('pokemart-floor-pokeball', itemSpriteUrl('Pokébola'));
     this.load.image('house-furniture-atlas', '/assets/housing/furniture-atlas.png');
@@ -2715,7 +2748,10 @@ class RouteScene extends Phaser.Scene {
     this.visitedLocations.add(locationId);
 
     const tilemap = this.make.tilemap({ key: `map-${locationId}` });
-    const tileset = tilemap.addTilesetImage('overworld', 'hoenn-overworld', SOURCE_TILE, SOURCE_TILE, 2, 2);
+    const tileset = tilemap.addTilesetImage(
+      'overworld', locationId === 'lavaridge' ? 'lavaridge-ash-overworld' : 'hoenn-overworld',
+      SOURCE_TILE, SOURCE_TILE, 2, 2,
+    );
     if (!tileset) throw new Error(`Tileset não carregado em ${locationId}.`);
 
     const layerDepths: Record<string, number> = { '1': 0, '2': 1, '3': 3, '4': 6 };
@@ -2856,6 +2892,9 @@ class RouteScene extends Phaser.Scene {
         authoredDirt: this.textures.get('authored-overworld-dirt').getSourceImage() as CanvasImageSource,
         authoredTree: this.textures.get('authored-overworld-tree').getSourceImage() as CanvasImageSource,
         authoredTreeSlim: this.textures.get('authored-overworld-tree-slim').getSourceImage() as CanvasImageSource,
+        deadTrees: locationId === 'lavaridge'
+          ? [0, 1, 2].map(i => this.textures.get(`lavaridge-dead-tree-${i}`).getSourceImage() as CanvasImageSource)
+          : undefined,
         extraDirtRects: locationId === 'oldale'
           ? [{ x: 8, y: this.mapHeight - 2, w: 3, h: 2 }]
           : locationId === 'route102'
@@ -2870,6 +2909,21 @@ class RouteScene extends Phaser.Scene {
       // decorations are added, so a failed map transition can clean it up.
       this.mapArt = art;
       this.addServiceBuildingTags(art);
+      if (locationId === 'lavaridge') {
+        // The original gym is southwest of the hot springs. Leave the
+        // Pokémon Center and Poké Mart to the north untouched.
+        for (const layer of [...(this.mapLayersByGroup['1'] ?? []).slice(1),
+          ...(this.mapLayersByGroup['2'] ?? []), ...(this.mapLayersByGroup['3'] ?? []),
+          ...(this.mapLayersByGroup['4'] ?? [])]) {
+          for (let y = 11; y <= 15; y++) for (let x = 2; x <= 7; x++) layer.removeTileAt(x, y, true, false);
+        }
+        art.push(this.add.image(5 * TILE, 16 * TILE, 'kaien-gym-exterior')
+          .setOrigin(.5, 1).setDisplaySize(8.4 * TILE, 8.4 * TILE * 2 / 3).setDepth(4.4));
+        for (let y = 11; y <= 15; y++) for (let x = 2; x <= 7; x++) {
+          if (y === 15 && (x === 4 || x === 5)) this.collisionLayer.removeTileAt(x, y, true, false);
+          else this.collisionLayer.putTileAt(1, x, y, false);
+        }
+      }
       if (locationId === 'petalburg') {
         for (const group of ['3', '4']) {
           for (const layer of this.mapLayersByGroup[group] ?? []) {
@@ -2970,6 +3024,7 @@ class RouteScene extends Phaser.Scene {
         this.addSlateportTmShopTag(art);
       }
       if (locationId === 'route104') this.addOvergrownVines(art);
+      if (locationId === 'forestTrail') this.addForestTrailBridge(art);
       if (locationId === 'route110') this.addDestroyedRoute110Bridge(art);
       if (locationId === 'rustboro') {
         // Replace Rustboro's gym facade while leaving the larger house to its west untouched.
@@ -4716,6 +4771,32 @@ class RouteScene extends Phaser.Scene {
         await activeContext.close();
       },
     };
+  }
+
+  private addForestTrailBridge(art: Phaser.GameObjects.GameObject[]) {
+    // Pixel-art wooden footbridge, aligned with the walkable center row.
+    const bridge = this.add.graphics({ x: 11 * TILE, y: 29 * TILE });
+    bridge.setScale(MAP_SCALE).setDepth(2.8);
+    const length = 9 * SOURCE_TILE;
+    bridge.fillStyle(0x254c51, 0.65).fillRect(0, 5, length, 42);
+    bridge.fillStyle(0x513323).fillRect(0, 9, length, 32);
+    for (let x = 0; x < length; x += 8) {
+      bridge.fillStyle((x / 8) % 2 ? 0xb77d43 : 0xc48d51).fillRect(x + 1, 10, 7, 28);
+      bridge.fillStyle(0xe0aa69).fillRect(x + 2, 12, 1, 22);
+      bridge.fillStyle(0x79502e).fillRect(x + 5, 17, 2, 1);
+      bridge.fillStyle(0x573923).fillRect(x + 3, 13, 2, 2);
+      bridge.fillRect(x + 3, 34, 2, 2);
+    }
+    for (const y of [3, 39]) {
+      bridge.fillStyle(0x513323).fillRect(0, y, length, 5);
+      bridge.fillStyle(0xb87b3f).fillRect(0, y, length, 3);
+      bridge.fillStyle(0xe3ab65).fillRect(0, y, length, 1);
+      for (let x = 2; x < length - 2; x += 24) {
+        bridge.fillStyle(0x583721).fillRect(x, y - 2, 5, 9);
+        bridge.fillStyle(0xc38a49).fillRect(x + 1, y - 2, 3, 6);
+      }
+    }
+    art.push(bridge);
   }
 
   private addDestroyedRoute110Bridge(art: Phaser.GameObjects.GameObject[]) {
@@ -6751,6 +6832,10 @@ class RouteScene extends Phaser.Scene {
   }
 
   private updateLocationLabel() {
+    if (this.location === 'lavaridge') {
+      this.showLocationLabel('LAVARIDGE TOWN', 'CIDADE INFERNO');
+      return;
+    }
     if (this.location === 'rustboro') {
       this.showLocationLabel('RUSTBORO CITY', 'CIDADE DO PÔR DO SOL');
       return;
@@ -7018,6 +7103,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   update(time: number) {
+    this.updateLavaridgeAsh(time);
     this.updateBreedingMachineVisuals(time);
     if (this.gameStarted && (this.location === 'dewford' || this.location === 'route107')
       && !this.inBuildingInterior && !this.changingMap
@@ -7125,7 +7211,9 @@ class RouteScene extends Phaser.Scene {
         }
         const insideGym = nextGridX >= 2 && nextGridX <= GYM_GRID.width - 3
           && nextGridY >= 3 && nextGridY <= GYM_GRID.height - 2;
-        const inPitOrPillar = this.location === 'rustboro'
+        const inPitOrPillar = this.location === 'lavaridge'
+          ? nextGridX >= 9 && nextGridX <= 10 && nextGridY >= 2 && nextGridY <= 3
+          : this.location === 'rustboro'
           ? !(
               // Keep only the marked central aisle and its stairs passable.
               (nextGridX >= 9 && nextGridX <= 10 && nextGridY >= 3 && nextGridY <= 9)
@@ -7205,6 +7293,10 @@ class RouteScene extends Phaser.Scene {
     }
     const side = this.outsideSide(nextGridX, nextGridY);
     if (side) {
+      if (this.location === 'lavaridge' && side === 'south') {
+        this.stopPlayer();
+        return;
+      }
       if (this.location === 'petalburg' && side === 'west' && !this.earnedBadges.has('Lua')) {
         this.stopPlayer();
         this.showMessage(
@@ -7626,6 +7718,9 @@ class RouteScene extends Phaser.Scene {
   }
 
   private findEntryPoint(side: Side, sourceAlong: number, sourceEdgeLength: number) {
+    if (this.location === 'forestTrail' && (side === 'west' || side === 'east')) {
+      return { x: side === 'west' ? 1 : this.mapWidth - 2, y: 30 };
+    }
     if (this.location === 'slateport' && side === 'north') {
       return this.hasDefeatedDrZero() ? { x: 18, y: 9 } : undefined;
     }
@@ -8368,7 +8463,11 @@ class RouteScene extends Phaser.Scene {
         if (this.gridY >= 8 && (this.gridX === 9 || this.gridX === 10)) {
           this.exitBuilding();
         } else if (this.gridY <= 4 && this.gridX >= 8 && this.gridX <= 11) {
-          if (this.location === 'dewford') void this.challengeGymLeaderMagnus();
+          if (this.location === 'lavaridge') {
+            this.pendingEncounter = { type: 'TRAINER', trainerKey: 'kaien-lavaridge-gym', trainerName: 'Líder Kaien', trainerCharacter: 'kaien' };
+            this.showMessage('LÍDER DE GINÁSIO · KAIEN', 'Groudon... maldito... Terei minha vingança contra ele por destruir minha cidade. Mas até lá você receberá a furiaaaaaaa!', { prompt: 'ESPAÇO · BATALHAR ›', titleColor: '#ff7137' });
+          }
+          else if (this.location === 'dewford') void this.challengeGymLeaderMagnus();
           else if (this.location === 'rustboro') void this.challengeGymLeaderLee();
           else void this.challengeGymLeaderYumi();
         } else {
@@ -8609,6 +8708,7 @@ class RouteScene extends Phaser.Scene {
     // explicit entrance because its layered facade tiles can be obscured by
     // the custom town dressing and fail the generic tile-pair check.
     if (this.location === 'dewford' && x === 2 && y === 10) return true;
+    if (this.location === 'lavaridge' && x === 9 && y === 6) return true;
     for (const layer of this.mapLayersByGroup['3'] ?? []) {
       const doorIdx = layer.getTileAt(x, y)?.index ?? 0;
       const aboveIdx = layer.getTileAt(x, y - 1)?.index ?? 0;
@@ -8622,6 +8722,7 @@ class RouteScene extends Phaser.Scene {
     if (x < 0 || y <= 0 || x >= this.mapWidth || y >= this.mapHeight) return false;
     if (this.isSlateportTmShopBuildingTile(x, y)) return false;
     if (this.location === 'rustboro' && x === 16 && y === 45) return true;
+    if (this.location === 'lavaridge' && x === 15 && y === 5) return true;
     for (const layer of this.mapLayersByGroup['3'] ?? []) {
       const doorIdx = layer.getTileAt(x, y)?.index ?? 0;
       const aboveIdx = layer.getTileAt(x, y - 1)?.index ?? 0;
@@ -8636,6 +8737,7 @@ class RouteScene extends Phaser.Scene {
     if (this.location === 'rustboro' && y === 19 && (x === 26 || x === 27)) return true;
     if (this.location === 'petalburg' && y === 8 && x >= 14 && x <= 16) return true;
     if (this.location === 'dewford' && y === 17 && (x === 7 || x === 8)) return true;
+    if (this.location === 'lavaridge' && y === 15 && (x === 4 || x === 5)) return true;
     return false;
   }
 
@@ -8790,6 +8892,12 @@ class RouteScene extends Phaser.Scene {
       && (frontY === 38 || frontY === 39)) {
       return { title: 'CENTRO POKÉMON' };
     }
+    if (this.location === 'lavaridge' && frontX === 9 && frontY === 6) {
+      return { title: 'CENTRO POKÉMON' };
+    }
+    if (this.location === 'lavaridge' && frontX === 15 && frontY === 5) {
+      return { title: 'POKÉ LOJA' };
+    }
     if (this.location === 'rustboro' && frontX === 9 && frontY === 38) {
       return { title: 'CASA DO CARLOS' };
     }
@@ -8902,6 +9010,7 @@ class RouteScene extends Phaser.Scene {
       x: Math.floor((this.scale.width - roomW * TILE) / 2),
       y: Math.floor((this.scale.height - roomH * TILE) / 2),
     };
+    if (isGym && this.location === 'lavaridge') this.cameras.main.setBackgroundColor('#000000');
     this.gridX = isLab
       ? LAB_EXIT_TILES.xMin
       : isPokecenter
@@ -8967,11 +9076,19 @@ class RouteScene extends Phaser.Scene {
       this.showLocationLabel('BOX STORE  ·  LOJA DE CAIXAS');
     } else if (isGym) {
       const room = this.add.container(0, 0).setDepth(6).setScrollFactor(0);
-          if (this.location === 'rustboro') this.drawPetalburgGymInterior(room, 'grass');
+          if (this.location === 'lavaridge') {
+            const x = this.interiorOrigin.x, y = this.interiorOrigin.y;
+            room.add(this.add.rectangle(x, y, GYM_GRID.width * TILE, GYM_GRID.height * TILE, 0x000000).setOrigin(0));
+            room.add(this.add.image(x + GYM_GRID.width * TILE / 2, y, 'kaien-gym-interior')
+              .setOrigin(.5, 0).setDisplaySize(GYM_GRID.height * TILE * 1199 / 1312, GYM_GRID.height * TILE));
+          }
+          else if (this.location === 'rustboro') this.drawPetalburgGymInterior(room, 'grass');
           else if (this.location === 'dewford') this.drawDewfordGymInterior(room);
           else this.drawPetalburgGymInterior(room);
       this.frontierInterior = room;
-      this.showLocationLabel(this.location === 'rustboro'
+      this.showLocationLabel(this.location === 'lavaridge'
+        ? 'GINÁSIO DE LAVARIDGE  ·  LÍDER KAIEN'
+        : this.location === 'rustboro'
         ? 'GINÁSIO DE RUSTBORO  ·  LÍDER LEE'
         : this.location === 'dewford'
           ? 'GINÁSIO METAL  ·  LÍDER MAGNUS'
@@ -9917,6 +10034,7 @@ class RouteScene extends Phaser.Scene {
     this.setOverworldCameraBounds();
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.updateMapZoom();
+    this.cameras.main.setBackgroundColor('#3b8233');
     this.applyWorldTimeTint();
     this.updateLocationLabel();
   }
@@ -11669,6 +11787,17 @@ class RouteScene extends Phaser.Scene {
     this.pauseActiveMusic();
     this.tweens.pauseAll();
 
+    if (encounter.type === 'TRAINER' && encounter.trainerKey === 'kaien-lavaridge-gym') {
+      const [ready] = await Promise.all([
+        this.preparePendingBattle(true),
+        playKaienIntro(this.trainer?.name ?? 'Treinador', this.account?.profileImage || undefined),
+      ]);
+      if (this.pendingBattleIntro !== encounter) return;
+      this.pendingBattleIntro = null;
+      if (ready) this.battleOverlay.reveal();
+      return;
+    }
+
     if (skipEntrance) {
       await Promise.all([this.preparePendingBattle(), introFinished]);
       if (this.pendingBattleIntro !== encounter) return;
@@ -11711,6 +11840,7 @@ class RouteScene extends Phaser.Scene {
   }
 
   private getTrainerPortraitUrl(characterId: string): Promise<string> {
+    if (characterId === 'kaien') return Promise.resolve('/assets/characters/kaien.png');
     if (characterId === 'route110-guard') return Promise.resolve('/assets/characters/route110-guard.png');
     if (characterId === 'magnus') return Promise.resolve('/assets/characters/magnus-battle-sprite.png');
     if (characterId === 'lee') {
@@ -11787,7 +11917,7 @@ class RouteScene extends Phaser.Scene {
     });
   }
 
-  private preparePendingBattle(): Promise<boolean> {
+  private preparePendingBattle(hiddenUntilReveal = true): Promise<boolean> {
     if (!this.battleOpen || !this.pendingBattleIntro) return Promise.resolve(false);
 
     const encounter = this.pendingBattleIntro;
@@ -11843,6 +11973,12 @@ class RouteScene extends Phaser.Scene {
         this.removeSlateportGatekeeper();
         if (result.trainerReward) void this.refreshMoneyAfterTrainerBattle();
         this.showMessage('DR. ZERO', 'Impressionante... Você venceu. Pode prosseguir.');
+      } else if (encounter.type === 'TRAINER' && encounter.trainerKey === 'kaien-lavaridge-gym' && result.status === 'PLAYER_WON') {
+        this.earnedBadges.add('Ira');
+        this.saveEarnedBadges();
+        if (result.trainerReward) void this.refreshMoneyAfterTrainerBattle();
+        if (result.trainerItemReward) void battleApi.getInventory().then(items => { this.inventoryItems = items; }).catch(() => undefined);
+        this.showMessage('KAIEN · INSÍGNIA DA IRA', 'Parabéns, moleque! Você ganhou a Insígnia da Ira e suas recompensas!', { titleColor: '#ff7137' });
       } else if (encounter.type === 'TRAINER' && encounter.trainerKey === 'yumi-petalburg-gym' && result.status === 'PLAYER_WON') {
         const isFirstWin = !this.earnedBadges.has('Lua');
         this.earnedBadges.add('Lua');
@@ -11931,7 +12067,7 @@ class RouteScene extends Phaser.Scene {
         }
       });
     }, {
-      hiddenUntilReveal: true,
+      hiddenUntilReveal,
       onBattleStart: () => {
         this.startBattleMusic();
       },

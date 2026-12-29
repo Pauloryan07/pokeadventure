@@ -1,7 +1,7 @@
 import { COMBAT_SLOTS } from '../movesStore';
 import { CaptureAttemptResult } from '../battleApi';
 import { InventoryItem } from '../types';
-import { getCachedOrPrimaryDisplaySprite } from '../spriteStandard';
+import { getCachedOrPrimaryDisplaySprite, preloadPokemonDisplaySprite } from '../spriteStandard';
 import {
   formatMultiplierBadge,
   formatPokemonTypePT,
@@ -274,7 +274,12 @@ export class BattleHud {
             title="${esc(chipTitle)}"
             ${fainted || slot.active || lockedByCooldown || snap.status !== 'ONGOING' ? 'disabled' : ''}
           >
-            <img src="${esc(slot.pokemon.species.sprite_icon_url)}" alt="${esc(slot.pokemon.nickname)}" />
+            <img
+              src="${esc(getCachedOrPrimaryDisplaySprite(slot.pokemon.species.pokedex_number, { preferAnimated: false, fallbackUrl: slot.pokemon.species.sprite_front_url }))}"
+              data-battle-pokedex="${slot.pokemon.species.pokedex_number}"
+              data-battle-fallback="${esc(slot.pokemon.species.sprite_front_url)}"
+              alt="${esc(slot.pokemon.nickname)}"
+            />
             <div class="th-chip-hp"><div data-hud-ref="party-hp-${idx}" style="width:${pct}%"></div></div>
           </button>
         `;
@@ -512,7 +517,7 @@ export class BattleHud {
           <div class="th-plate-wrap th-plate-wrap--player">
             <div class="th-plate th-plate--player">
               <div class="th-hex-frame" style="--type-bg:${pTypeBg}">
-                <img src="${esc(pPortraitUrl)}" alt="${esc(p.pokemon.nickname)}" />
+                <img src="${esc(pPortraitUrl)}" data-battle-pokedex="${p.pokemon.species.pokedex_number}" data-battle-fallback="${esc(p.pokemon.species.sprite_front_url)}" alt="${esc(p.pokemon.nickname)}" />
               </div>
               <div class="th-plate-body">
                 <div class="th-plate-head">
@@ -586,7 +591,7 @@ export class BattleHud {
                 </div>
               </div>
               <div class="th-hex-frame th-hex-frame--opp" style="--type-bg:${oTypeBg}">
-                <img src="${esc(oPortraitUrl)}" alt="${esc(o.pokemon.nickname)}" />
+                <img src="${esc(oPortraitUrl)}" data-battle-pokedex="${o.pokemon.species.pokedex_number}" data-battle-fallback="${esc(o.pokemon.species.sprite_front_url)}" alt="${esc(o.pokemon.nickname)}" />
               </div>
             </div>
           </div>
@@ -611,6 +616,7 @@ export class BattleHud {
     if (html !== this.lastRenderedHtml) {
       this.lastRenderedHtml = html;
       this.container.innerHTML = html;
+      this.resolveBattlePortraits();
       this.lastStructureKey = structureKey;
       this.domRefs = structureKey ? this.collectDomRefs(snap) : null;
 
@@ -625,6 +631,18 @@ export class BattleHud {
           this.applyFinalVictoryExpBars(snap.expRewards);
         }
       }
+    }
+  }
+
+  private resolveBattlePortraits(): void {
+    const images = this.container.querySelectorAll<HTMLImageElement>('img[data-battle-pokedex]');
+    for (const image of images) {
+      const pokedexNumber = Number(image.dataset.battlePokedex);
+      if (!Number.isInteger(pokedexNumber) || pokedexNumber <= 0) continue;
+      const fallbackUrl = image.dataset.battleFallback || '';
+      void preloadPokemonDisplaySprite(pokedexNumber, { preferAnimated: false, fallbackUrl }).then((url) => {
+        if (image.isConnected && image.getAttribute('src') !== url) image.src = url;
+      });
     }
   }
 

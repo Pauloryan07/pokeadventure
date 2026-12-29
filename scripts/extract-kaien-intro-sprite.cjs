@@ -1,0 +1,11 @@
+const fs = require('node:fs');
+const htmlPath = 'C:/Users/pauli/.codex/attachments/9f2fff1d-87b4-43a5-b941-bb7cd915308b/Texto colado.txt';
+const html = fs.readFileSync(htmlPath, 'utf8');
+const marker = 'const KAIEN_SPRITE=';
+const start = html.indexOf(marker);
+if (start < 0) throw new Error('Não encontrei o sprite do Kaien no HTML.');
+const quoteStart = html.indexOf('data:image/png;base64,', start) + 'data:image/png;base64,'.length;
+const quote = html[quoteStart - 1];
+const quoteEnd = html.indexOf(quote, quoteStart);
+if (quoteStart < 20 || quoteEnd < 0) throw new Error('A imagem do Kaien está incompleta.');
+fs.writeFileSync('public/assets/characters/kaien-intro.png', Buffer.from(html.slice(quoteStart, quoteEnd), 'base64'));

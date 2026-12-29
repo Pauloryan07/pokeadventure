@@ -343,8 +343,8 @@ export class PixelArtAssets {
   private route110GuardSheet: DrawableImage | null = null;
   private trainerLoadPromise: Promise<void> | null = null;
 
-  private directionalCache = new Map<number, DirectionalPokemonPack>();
-  private directionalPromises = new Map<number, Promise<void>>();
+  private directionalCache = new Map<number | string, DirectionalPokemonPack>();
+  private directionalPromises = new Map<number | string, Promise<void>>();
   private animatedPokemonCache = new Map<number, SpriteAsset>();
   private animatedPokemonPromises = new Map<number, Promise<void>>();
   private staticSpriteCache = new Map<string, SpriteAsset>();
@@ -818,8 +818,18 @@ export class PixelArtAssets {
     window.setTimeout(() => void step(0), 120);
   }
 
-  public getDirectionalPokemon(pokedexNumber: number): DirectionalPokemonPack {
-    let pack = this.directionalCache.get(pokedexNumber);
+  public async preloadDirectionalForm(pokedexNumber: number, formId: number): Promise<void> {
+    const key = `${String(pokedexNumber).padStart(4, '0')}/${String(formId).padStart(4, '0')}`;
+    this.getDirectionalPokemon(pokedexNumber, formId);
+    const pending = this.directionalPromises.get(key);
+    if (pending) await pending;
+  }
+
+  public getDirectionalPokemon(pokedexNumber: number, formId?: number): DirectionalPokemonPack {
+    const key = formId === undefined
+      ? pokedexNumber
+      : `${String(pokedexNumber).padStart(4, '0')}/${String(formId).padStart(4, '0')}`;
+    let pack = this.directionalCache.get(key);
     if (pack) return pack;
 
     pack = {
@@ -828,7 +838,7 @@ export class PixelArtAssets {
       drawScale: 2.0,
       clips: {},
     };
-    this.directionalCache.set(pokedexNumber, pack);
+    this.directionalCache.set(key, pack);
 
     if (pokedexNumber <= 0 || pokedexNumber > 1025) {
       pack.status = 'missing';
@@ -836,12 +846,12 @@ export class PixelArtAssets {
     }
 
     const padded = String(pokedexNumber).padStart(4, '0');
-    const baseUrl = `${PMD_SPRITE_BASE}/${padded}`;
+    const baseUrl = `${PMD_SPRITE_BASE}/${padded}${formId === undefined ? '' : `/${String(formId).padStart(4, '0')}`}`;
 
     const promise = this.loadDirectionalPackAsync(pack, baseUrl).finally(() => {
-      this.directionalPromises.delete(pokedexNumber);
+      this.directionalPromises.delete(key);
     });
-    this.directionalPromises.set(pokedexNumber, promise);
+    this.directionalPromises.set(key, promise);
     return pack;
   }
 
